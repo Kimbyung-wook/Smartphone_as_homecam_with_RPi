@@ -139,7 +139,11 @@ class CamService : Service(), CamBackend {
         recRoot = File(getExternalFilesDir(null), "rec").apply { mkdirs() }
         index = RecordingIndex(recRoot)
         call = CallManager(this, object : CallManager.MicHandoff {
-            override fun onCallMic(taken: Boolean) { pipeline?.audio?.useExternal(taken) }
+            override fun onCallMic(taken: Boolean) {
+                pipeline?.audio?.useExternal(taken)
+                // 통화 시작·끝(`call_active`)을 RPi가 10초 주기를 기다리지 않고 바로 알게 한다(IFC-05).
+                pushStatus()
+            }
             override fun onPcm(pcm: ByteArray) { pipeline?.audio?.pushExternal(pcm) }
         })
 
@@ -322,6 +326,15 @@ class CamService : Service(), CamBackend {
 
     // ---- 주기 작업 ----
 
+    /** SSE `status`를 지금 보낸다(10초 주기와 별도로, 상태가 바뀌었을 때). */
+    private fun pushStatus() {
+        try {
+            events.publish(Broadcast.sse("status", status().toString()))
+        } catch (e: Exception) {
+            Log.w(TAG, "status push failed", e)
+        }
+    }
+
     private fun tick() {
         if (!running) return
         ticks++
@@ -330,7 +343,7 @@ class CamService : Service(), CamBackend {
         if (ticks % 10 == 0L) {
             updateFps()
             checkThermal()
-            events.publish(Broadcast.sse("status", status().toString()))
+            pushStatus()
         }
         if (ticks % 60 == 0L) runRetention()
         if (ticks % 600 == 0L && pipeline != null) pipelineErrors = 0
