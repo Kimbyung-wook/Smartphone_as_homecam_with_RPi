@@ -12,7 +12,7 @@
 | SRV-T4 | 공기계 연결 | RPi가 항상 클라이언트. SSE(`/events/stream`)를 붙잡고 감지·상태·하트비트를 받음 | 공기계가 RPi로 POST: 공기계 앱에 클라이언트 기능이 따로 필요해 접음(안드로이드 담당 제안 채택) |
 | SRV-T5 | 웹 화면 | 정적 HTML·CSS·JS 한 벌(빌드 도구 없음). 타임라인은 canvas | React 등: 빌드 체인이 생기고 RPi에서 이득 없음 |
 | SRV-T6 | 로그인 | scrypt 비밀번호 해시 + 서명 쿠키(HttpOnly, SameSite=Strict), IP별 5회 실패 시 5분 잠금 | 세션 DB: 디스크 쓰기 생김 |
-| SRV-T7 | 설정 파일 | TOML(`/etc/homecam/config.toml`, 0640) | — |
+| SRV-T7 | 설정 파일 | TOML(`/etc/homecam/config.toml`, 소유자 `homecam` 0600. 토큰·비밀번호 해시가 여기만 있음, PRT-10) | 환경 변수나 별도 비밀 저장소: RPi 한 대에 과함 |
 | SRV-T8 | 운영 | systemd 서비스 하나(homecam), `Restart=always`, `MemoryMax=96M`, 보안 제한 옵션 | — |
 | SRV-T9 | 로그 | journald `Storage=volatile`(메모리, 16MB 한도). 허브 조회·접근 로그는 남기지 않음 | 파일 로그: SD카드 쓰기 |
 | SRV-T10 | 영상통화 | 스마트폰 브라우저 ↔ 공기계 앱 WebRTC 직접 연결. RPi는 offer/answer를 HTTP 한 번으로 전달하고 로그인·출처·`call_enabled`만 확인(`android-app/IFC.md` IFV-01, 아래 3장) | RPi가 미디어 중계: CPU·메모리 부담. WebSocket 시그널링: trickle 없이 한 번 주고받으면 충분 |

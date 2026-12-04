@@ -9,7 +9,7 @@
 #
 # - 파일 경로와 서버 주소(SAN)는 설정 파일 [tls] 에서 읽는다. 이 스크립트에 IP를 적지 않는다.
 # - CA 개인키는 이 기기에만 둔다(root 600). 저장소, 메시지, 스마트폰으로 옮기지 않는다.
-# - 서버 개인키는 root:homecam 640(서비스가 읽음).
+# - 서버 개인키는 homecam 600(서비스 계정만 읽음, PRT-10).
 # - 기간: CA 3650일(10년), 서버 인증서 800일(Android Chrome 상한 825일보다 짧게).
 # - 실제 RPi 에서는 사용자·PM 확인 뒤에만 실행한다.
 set -eu
@@ -56,10 +56,13 @@ CA=$(echo "$CONF_OUT" | sed -n 3p)
 CA_KEY=$(echo "$CONF_OUT" | sed -n 4p)
 SAN=$(echo "$CONF_OUT" | sed -n 5p)
 
-set_owner() {  # 파일, 모드, 그룹 읽기 여부
+set_owner() {  # 파일, 모드, 소유: root(root 만) | group(root:서비스 그룹) | service(서비스 계정)
   chmod "$2" "$1"
-  if [ "$(id -u)" = 0 ] && [ "$3" = group ] && getent group "$OWNER_GROUP" >/dev/null 2>&1; then
+  [ "$(id -u)" = 0 ] || return 0
+  if [ "$3" = group ] && getent group "$OWNER_GROUP" >/dev/null 2>&1; then
     chown "root:$OWNER_GROUP" "$1"
+  elif [ "$3" = service ] && id "$OWNER_GROUP" >/dev/null 2>&1; then
+    chown "$OWNER_GROUP:$OWNER_GROUP" "$1"
   fi
 }
 
@@ -104,7 +107,7 @@ EOF
   openssl verify -CAfile "$CA" "$TMP/server.crt" >/dev/null
   # 다 만든 뒤에 바꿔 넣는다(중간에 실패해도 쓰던 인증서는 남음)
   mv "$TMP/server.key" "$KEY"
-  set_owner "$KEY" 640 group
+  set_owner "$KEY" 600 service   # 서버 개인키: 서비스 계정만 읽음(PRT-10)
   mv "$TMP/server.crt" "$CERT"
   set_owner "$CERT" 644 group
   echo "서버 인증서를 만들었습니다: $CERT ($SERVER_DAYS 일)"

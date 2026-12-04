@@ -233,8 +233,8 @@ sudo HOMECAM_LAN=<집 대역 CIDR> sh ~/rpi-server/deploy/install.sh
 
 - 하는 일
   - 버전 기록: 저장소 루트 `VERSION`을 `/opt/homecam/VERSION`으로, 설치한 날을 `/opt/homecam/BUILD_DATE`(YYYY-MM-DD)로. `VERSION`을 빠뜨리면 멈춘다
-  - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만, root:homecam 640)
-  - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700)
+  - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만 만듦, 권한은 매번 homecam 600)
+  - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700). 서버 개인키 `server.key`가 있으면 homecam 600으로 맞춤
   - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), journald 메모리 로그, ufw(집 대역에서 8443·8080)
 - 이 시점에는 설정이 비어 있어 서비스가 "설정 오류"로 멈춰 있다. 정상이다
 - `install.sh`는 ufw 규칙만 넣고 ufw를 켜지는 않는다(SSH가 끊길 수 있어서). 처음 한 번 사용자가 직접 켠다
@@ -325,6 +325,53 @@ curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8080/hub/status
 - 코드만 바꿀 때: 5.4의 복사와 `install.sh`를 다시 한다. 설정과 인증서는 그대로 남는다
 - 설정을 바꾼 뒤: `sudo systemctl restart homecam`
 - 세 겹 제한(SEC-04): 앱 허용 목록(`hub.allow`) + systemd `IPAddressAllow`(집 대역) + ufw(집 대역에서만 8080·8443)
+
+### 5.10 토큰 바꾸기(새었을 때, PRT-10)
+- 비밀값 보관 규칙
+  - 토큰과 웹 비밀번호 해시는 `/etc/homecam/config.toml`에만 둔다. 권한 600, 소유자 `homecam`(서비스 계정)
+  - 서버 개인키 `server.key`도 600, 소유자 `homecam`. CA 개인키는 root 600(5.6)
+  - 권한이 바뀌었으면 `install.sh`를 다시 돌리면 맞춰진다
+- 토큰은 두 개이고 서로 따로 바꾼다. 새 값은 메시지, 문서, 사진으로 남기지 않는다
+  - 허브용 토큰: RPi `[hub] token` = SmartThings 드라이버 `hubToken`
+  - 공기계용 토큰: RPi `[camera] token` = 공기계 앱 설치 화면의 토큰
+
+```mermaid
+flowchart LR
+  A["1. RPi: gen-token"] --> B["2. RPi 설정 파일에 넣기"]
+  B --> C["3. 서비스 재시작"]
+  C --> D["4. 허브 드라이버 hubToken"]
+  C --> E["4. 공기계 앱 설치 화면"]
+  D --> F["5. 확인"]
+  E --> F
+```
+
+1. RPi에서 새 토큰을 만든다(바꿀 토큰마다 한 번)
+
+```powershell
+cd /opt/homecam && python3 -m homecam gen-token
+```
+
+2. 설정 파일의 `[hub] token` 또는 `[camera] token`을 새 값으로 바꾼다
+
+```powershell
+sudo nano /etc/homecam/config.toml
+```
+
+3. 서비스를 다시 시작한다. 이때부터 옛 토큰은 거절된다
+
+```powershell
+sudo systemctl restart homecam
+```
+
+4. 상대 쪽도 같은 값으로 바꾼다
+   - 허브용: SmartThings 앱 → 홈캠 기기 → 설정 → 허브 토큰(`hubToken`). 드라이버는 다음 스위치 명령부터 새 값을 쓴다
+   - 공기계용: 공기계 앱 설치 화면에서 토큰을 넣고 저장한다(`android-app/README.md`)
+5. 확인
+   - 허브용: SmartThings에서 "영상통화 허용"을 켠다. 웹 "상태" 탭의 "영상통화 허용"이 "켜짐"이면 된다. 안 바뀌면 허브 토큰이 서로 다르다
+   - 공기계용: 몇 초 뒤 웹 상단 "공기계"가 초록, 상태 탭 연결이 "정상"이면 된다. "끊김"이 이어지면 공기계 토큰이 서로 다르다
+   - 로그에 토큰 값은 나오지 않는다: `journalctl -u homecam -n 30 --no-pager`
+- 3과 4 사이에는 바꾸는 쪽이 잠깐 끊긴다(허브 명령 거절, 또는 공기계 연결 끊김). 4를 마치면 저절로 돌아온다
+- 웹 비밀번호를 바꿀 때: `hash-password`로 새 해시를 만들어 `[web] password_hash`에 넣고 재시작한다. 해시가 바뀌므로 로그인해 있던 스마트폰은 모두 다시 로그인해야 한다
 
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)

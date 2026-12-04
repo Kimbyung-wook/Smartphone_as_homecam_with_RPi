@@ -29,9 +29,11 @@ chmod 0644 /opt/homecam/BUILD_DATE
 echo "홈캠 $(head -n 1 /opt/homecam/VERSION) (빌드 $(cat /opt/homecam/BUILD_DATE)) 설치"
 
 # 설정(없을 때만 만든다)
+# 설정 파일에는 토큰·비밀번호 해시가 있어 서비스 계정만 읽는다(600, PRT-10).
+# 서비스는 ProtectSystem=strict 라 소유자여도 /etc 를 고치지 못한다. 실행할 때마다 권한을 다시 맞춘다
 install -d -m 0750 -o root -g homecam /etc/homecam
 if [ ! -f /etc/homecam/config.toml ]; then
-  install -m 0640 -o root -g homecam "$SRC/config.example.toml" /etc/homecam/config.toml
+  install -m 0600 -o homecam -g homecam "$SRC/config.example.toml" /etc/homecam/config.toml
   echo "/etc/homecam/config.toml 을 만들었습니다. 비밀번호 해시와 토큰, 허브 IP, [tls] san_ips 를 채우세요."
 fi
 
@@ -39,9 +41,17 @@ fi
 # CA 개인키 폴더는 root 만(700). 인증서는 설정을 채운 뒤 make-certs.sh init 으로 만든다
 install -d -m 0750 -o root -g homecam /etc/homecam/tls
 install -d -m 0700 -o root -g root /etc/homecam/ca
+# 서버 개인키도 서비스 계정만(600). 예전 설치(root:homecam 640)도 여기서 맞춘다
+if [ -f /etc/homecam/tls/server.key ]; then
+  chown homecam:homecam /etc/homecam/tls/server.key
+  chmod 0600 /etc/homecam/tls/server.key
+fi
 if [ ! -f /etc/homecam/tls/server.crt ]; then
   echo "HTTPS 인증서가 아직 없습니다. 설정을 채운 뒤: sudo sh /opt/homecam/make-certs.sh init"
 fi
+
+chown homecam:homecam /etc/homecam/config.toml
+chmod 0600 /etc/homecam/config.toml
 
 # systemd
 sed "s|@LAN@|$LAN|" "$SRC/deploy/homecam.service" > /etc/systemd/system/homecam.service
