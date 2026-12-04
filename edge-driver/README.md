@@ -253,7 +253,7 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
 | `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(59개) |
-| `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim에 붙여 보는 시험(감지 포함 18개) |
+| `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
 ### PC 시험
 
@@ -295,6 +295,34 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:8080 --config <설
   - 영상통화 허용: 켜기와 RPi 반영, 만료 타이머, 다시 켜기(연장), 만료 뒤 꺼짐, 허브 재시작 중 만료, 틀린 토큰(401) 재시도와 되돌림, 끄기, RPi 쪽 변경에 맞추기
   - 연결 이상: 공기계 끊김(`camera_ok: false`)과 회복
 - camsim 감지가 안 될 때는 `--no-detect`로 감지 부분만 건너뛴다.
+- 토큰과 시간 값은 `--config`로 준 개발 설정 파일(`rpi-server/config.dev*.toml`, 커밋 안 함)에서 읽는다. 환경 변수(`HOMECAM_HUB_TOKEN`, `HOMECAM_CAM_TOKEN`)가 있으면 그것을 먼저 쓴다. 토큰은 출력하지 않는다.
+- `--hold`, `--allow`, `--offline`을 빼면 설정 파일 값을 쓴다.
+
+**실제 공기계 앱 모드**
+
+- `--camera-url`을 주면 camsim을 띄우지 않고, 이미 떠 있는 공기계 앱(에뮬레이터 + `adb forward`)과 RPi 서버를 쓴다.
+- 준비
+  - 공기계 앱: 에뮬레이터에서 실행하고 `adb forward`로 PC 포트에 연결한다. 설정의 `[camera] base_url`과 같은 포트로 맞춘다.
+  - RPi 서버: 같은 개발 설정으로 켠다. 시험 시작 때 `camera_ok`가 `true`여야 한다.
+
+```powershell
+python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --config <개발 설정 파일> --camera-url http://127.0.0.1:<앱 포트>
+```
+
+- 소리 감지는 앱 설정(IFC-07 `PUT /config`)으로 만든다.
+  - 시험 전 값을 저장하고, 소리 문턱을 -90 dBFS, 최소 길이를 100 ms로 낮춘다.
+  - 감지가 오면(최대 20초) 저장한 값으로 되돌린다. 시험이 실패해도 끝날 때 되돌린다.
+- 움직임 감지는 `--adb <adb 경로>`를 주면 에뮬레이터 화면을 두 번 돌려(`adb emu rotate`) 만든다. 끝나면 두 번 더 돌려 원래 방향으로 둔다.
+- 실제 앱 모드에서 건너뛰는 시험(출력 끝 "건너뜀" 목록에도 나옴)
+  - 움직임 감지 → active, 유지 시간 뒤 inactive: `--adb`가 없을 때만 건너뛴다.
+  - 같은 event_id 재보고 → 이벤트 없음: camsim의 재보고에 기댄다.
+  - 조회 사이 짧은 감지 → active 뒤 inactive: 감지 길이를 정할 수 없다.
+  - 공기계 끊김 → 열림, 공기계 회복 → 닫힘: 시험이 앱을 끄지 않는다.
+  - 조건부: 문턱을 낮춰도 20초 안에 소리 감지가 없으면(에뮬레이터 마이크 무음) 소리 감지와 해제를 건너뛴다. 되돌린 뒤에도 감지가 이어지면(주변 소음) 소리 해제를 건너뛴다.
+- 영상통화 허용 시험은 camsim 모드와 같다. 허용 시간만큼 기다리므로 3~4분 걸린다(허용 60초 기준).
+- 2026-12-04 결과(에뮬레이터, 공기계 앱 0.2.0, `--adb` 사용): 15개 통과, 5개 건너뜀, 실패 없음
+  - 건너뜀: 같은 event_id 재보고, 조회 사이 짧은 감지, 공기계 끊김·회복, 소리 감지
+  - 소리 감지: 에뮬레이터 마이크 바닥 소음이 앱 문턱 하한 -90 dBFS보다 낮아 감지가 없었다. 사람이 PC 마이크 앞에서 소리를 내야 확인된다.
 - 2026-12-04 결과
   - 1분 자동 꺼짐 반영 전: 15개 통과
   - 반영 뒤: 18개 통과(연달아 세 번 실행). camsim 감지 오류가 고쳐진 뒤 감지 5개까지 확인
