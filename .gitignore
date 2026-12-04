@@ -1,1 +1,28 @@
 CLAUDE.md
+
+# Claude 세션 상태
+.claude/
+
+# Android / Gradle 빌드 결과
+.gradle/
+.kotlin/
+build/
+local.properties
+*.apk
+*.aab
+
+# Python
+__pycache__/
+*.pyc
+
+# RPi 서버: 내려받은 도구, 개발용 인증서, 토큰·IP가 들어 있는 개발 설정
+rpi-server/.tools/
+rpi-server/.dev-tls/
+rpi-server/config.dev*.toml
+
+# 인증서·키
+*.key
+*.pem
+*.p12
+*.jks
+*.keystore

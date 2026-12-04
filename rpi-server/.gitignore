@@ -1,0 +1,10 @@
+config.dev.toml
+config.toml
+.tools/
+.sim-cache/
+.srv.log
+.sim.log
+.cj
+__pycache__/
+.dev-tls/
+config.devtls.toml

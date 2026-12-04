@@ -1,0 +1,360 @@
+# 홈캠 RPi 서버
+
+공기계 홈캠의 RPi 쪽 서버. 녹화는 저장하지 않고 공기계에서 받아 중계한다(REC-07).
+
+- 기술 선택과 이유: [TECH.md](TECH.md)
+- 공기계 ↔ RPi 인터페이스(합의, 하나뿐인 기준): [android-app/IFC.md](../android-app/IFC.md)
+
+## 1. 하는 일
+| 경로 | 대상 | 내용 |
+|---|---|---|
+| `GET /hub/status` | 허브 드라이버(IFH-01) | 메모리 상태만 응답. 30초 유지, `*_seq`, `call_enabled`, `call_allow_remaining_s`, `camera_ok` |
+| `POST /hub/call-enable` | 허브 드라이버(IFH-02) | `X-Hub-Token` 헤더 필수. 켜면 60초(`call.allow_s`)만 허용, 다시 켜면 연장, 끝나면 RPi가 끔. 바뀐 값을 공기계에 바로 전달 |
+| `/api/*` | 스마트폰 웹 화면(IFW) | 로그인, 상태, 타임라인, 녹화 재생 중계, 설정, 실시간 영상, 영상통화 시그널링 전달 |
+| `/`, `/login` | 스마트폰 브라우저 | 웹 화면(보기·설정·상태 탭) |
+
+- `/hub/`는 설정의 `hub.allow` 목록 주소만 받는다. 루프백도 목록에 있어야 한다.
+- 포트 두 개(TBD-06, 6·7장)
+  - HTTPS `tls.port`(기본 8443): 스마트폰 웹 화면과 `/api/*`. `/hub/`는 받지 않는다(404)
+  - HTTP `server.port`(기본 8080): 허브 드라이버의 `/hub/*`만. 그 밖의 요청은 HTTPS 포트의 같은 경로로 보낸다(308)
+  - HTTPS를 끄면(`tls.enabled = false`, 이 PC 시험용) HTTP 포트 하나에서 모두 받는다
+- 공기계 앱은 HTTP 서버만 한다. RPi가 클라이언트로 붙는다(SSE 이벤트 스트림, 실시간 fMP4, 녹화 목록·파일, 설정).
+
+### 1.1 웹 API
+| 경로 | 내용 |
+|---|---|
+| `POST /api/login`, `POST /api/logout` | 로그인(비밀번호 하나) |
+| `GET /api/state`, `GET /api/system` | 감지·공기계 상태, RPi 상태(HTTPS 인증서 남은 날, CA 지문 포함) |
+| `GET /api/ca.crt` | 스마트폰에 설치할 공개 CA 인증서 내려받기(로그인 뒤에만) |
+| `GET /api/timeline?from=&to=` | 저화질 구간과 고화질 이벤트(최대 2일 범위) |
+| `GET /api/media/<id>`, `GET /api/thumb/<id>` | 녹화 파일·썸네일 중계(Range) |
+| `GET /api/live?q=lq\|hq` | 실시간 fMP4 중계(기본 저화질). 헤더 `X-Homecam-Mime`에 코덱 |
+| `GET/PUT /api/config` | 공기계 설정 읽기·쓰기 |
+| `POST /api/call/offer`, `POST /api/call/hangup` | 영상통화 시그널링 전달(TECH.md 3장). 허용이 꺼져 있으면 403, 통화 중이면 409 |
+
+## 2. 폴더
+| 파일 | 용도 |
+|---|---|
+| `homecam/server.py` | HTTP 서버와 경로 |
+| `homecam/state.py` | 감지·영상통화 허용·공기계 연결 상태(메모리) |
+| `homecam/camclient.py` | RPi → 공기계 호출, SSE 이벤트 스트림 |
+| `homecam/live.py` | 실시간 fMP4 중계(연결 하나 → 시청자 여러 명) |
+| `homecam/auth.py` | 비밀번호 해시, 세션 쿠키, 로그인 제한 |
+| `homecam/sysinfo.py` | RPi 온도·메모리·전압 부족 |
+| `homecam/web/` | 웹 화면 정적 파일 |
+| `sim/camsim.py` | 공기계 시뮬레이터(`android-app/IFC.md`대로. 통화는 가짜 answer) |
+| `tests/` | 자동 시험(unittest) |
+| `deploy/` | systemd 유닛, journald 설정, 설치 스크립트, HTTPS 인증서 스크립트(`make-certs.sh`) |
+| `config.example.toml` | 설정 예시(비밀값 없음) |
+
+## 3. 이 PC(Windows)에서 실행
+- 준비: Python 3.11 이상. 추가 패키지 없음
+- 녹화 재생과 실시간 영상까지 시험하려면 ffmpeg가 필요하다(3.1절). 없으면 그 둘만 빼고 동작한다
+
+### 3.1 ffmpeg 받기(`.tools/`, 저장소에 올리지 않음)
+- 출처: GitHub `BtbN/FFmpeg-Builds` 릴리스 `latest`의 `ffmpeg-master-latest-win64-gpl.zip`(약 200MB)
+- 같은 릴리스의 `checksums.sha256`으로 확인한다
+- zip 안의 `bin/ffmpeg.exe`, `bin/ffprobe.exe`만 `rpi-server/.tools/ffmpeg/`에 둔다. 시뮬레이터가 알아서 찾는다
+- 시스템에 설치하거나 PATH를 바꾸지 않는다
+
+```powershell
+Get-FileHash .tools\dl\ffmpeg-master-latest-win64-gpl.zip -Algorithm SHA256
+```
+
+### 3.2 시험용 설정 만들기
+- `config.example.toml`을 `config.dev.toml`로 복사하고 아래만 바꾼다(이 파일은 저장소에 올리지 않는다)
+  - `[server] host = "127.0.0.1"`
+  - `[web] password_hash`: 아래 명령 결과
+  - `[hub] allow = ["127.0.0.1"]`, `token`: 아래 명령 결과
+  - `[camera] base_url = "http://127.0.0.1:8090"`, `token`: 아래 명령 결과
+  - `[tls] enabled = false`(HTTPS는 4.4절에서 따로 시험)
+
+```powershell
+python -m homecam hash-password
+```
+
+```powershell
+python -m homecam gen-token
+```
+
+### 3.3 서버와 시뮬레이터 켜기
+- 터미널 두 개에서 `rpi-server` 폴더 기준으로 실행한다
+
+```powershell
+python sim/camsim.py --config config.dev.toml --auto 90
+```
+
+```powershell
+python -m homecam serve --config config.dev.toml
+```
+
+- 시뮬레이터(공기계 흉내)
+  - `camera.base_url` 주소에서 HTTP 서버를 연다. 토큰도 같은 설정 파일에서 읽는다
+  - 지난 48시간의 가짜 저화질 녹화(1분 단위, 끊긴 구간 2곳)와 가짜 고화질 이벤트를 만든다
+  - SSE: heartbeat 5초, status 10초. `--auto 90`이면 평균 90초마다 무작위 감지
+  - 창에 `m` = 움직임 감지, `s` = 소리 감지(같은 event_id로 1초 간격 3번 보냄), `q` = 끝
+  - ffmpeg가 있으면 녹화 파일을 요청 때 만들어 `.sim-cache/`에 두고, `/live`는 0.5초 조각 fMP4를 낸다
+- 브라우저에서 `http://127.0.0.1:8080/` → 로그인
+
+## 4. 시험 방법
+
+### 4.1 자동 시험
+```powershell
+python -m unittest discover -s tests -t .
+```
+- 감지 유지·카운터(ST-10), 짧은 감지 보존, 같은 event_id 반복 보고(카운터 1번만), 공기계 연결 판정
+- 허브 IP 제한, 토큰 헤더(쿼리 토큰 거절), 영상통화 허용의 공기계 즉시 전달
+- 영상통화 허용 시간: 60초 뒤 자동 꺼짐과 공기계 알림, 다시 켜기로 연장, 꺼진 뒤 새 통화 403, 진행 중 통화는 끊지 않음
+- 영상통화 시그널링: 로그인·출처·허용 확인, answer 전달, 통화 중 409, 끊기
+- SSE 감지·상태 반영, 로그인 필요 여부, 다른 출처 요청 거절, 타임라인·설정 중계, 영상통화 허용 꺼짐 시 403
+- ffmpeg가 있을 때: 녹화 Range 재생, 실시간 두 시청자 동시 중계
+
+### 4.2 손으로 하는 허브 경로 시험
+- 서버와 시뮬레이터를 켠 상태에서(토큰은 설정 파일 값)
+
+```powershell
+curl.exe -s http://127.0.0.1:8080/hub/status
+```
+
+```powershell
+curl.exe -s -X POST -H "X-Hub-Token: <hub.token>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://127.0.0.1:8080/hub/call-enable
+```
+
+- 확인할 것
+  - 시뮬레이터 창에서 `m` → `/hub/status`의 `motion`이 `active`, `motion_seq` + 1(감지 메시지가 3번 와도 1만 오름)
+  - 30초 뒤 `inactive`, 카운터는 그대로
+  - `call-enable` 뒤 시뮬레이터 창에 "영상통화 허용 = True", 60초 뒤 "False". 그동안 웹 화면 위에 "통화 허용 N초"
+  - 시뮬레이터를 끄고 15초 뒤 `camera_ok`가 false, 다시 켜면 몇 초 안에 true
+
+### 4.3 웹 화면 시험(스마트폰 크기)
+- 보기: 실시간 영상(지연 약 1초), 타임라인을 끌면 그 시각의 저화질 재생, 꺾쇠나 이벤트 목록을 누르면 고화질 재생, "실시간" 버튼으로 돌아옴
+- 영상통화(WEB-03): HTTPS로 접속해야 한다(4.4절). 시뮬레이터는 가짜 answer만 내므로 실제 연결은 4.5절 방법으로 본다
+  - 허용이 꺼져 있으면 "영상통화" 버튼이 눌리지 않고 안내가 나온다. 허브 흉내로 켜면(4.2절) "지금 걸 수 있습니다 (N초 남음)"
+  - 누르면 전체 화면: 공기계 영상, 내 카메라 작은 화면, 통화 시간, 마이크·카메라 끄기, 끊기
+  - 통화 중에는 실시간 영상(MSE)을 멈추고, 끊으면 다시 붙는다
+- 설정: 공기계 설정(IFC-07 필드)을 읽고 바뀐 값만 저장(버전이 1 오름). 범위 밖 값은 공기계 오류 코드를 보여 줌
+- 상태: 공기계 배터리 온도·저장 공간·화질별 사용량, 감지 누적, 허브 마지막 조회
+
+### 4.4 HTTPS 시험(이 PC)
+- 자동 시험 `tests/test_tls.py`: openssl로 임시 CA를 만들어 HTTPS 포트 접속, CA 없는 클라이언트 거절, HTTP 포트의 웹 요청 308(HTTPS 포트로), 허브는 HTTP 포트만, Secure 쿠키, 로그인 뒤 CA 내려받기, 깨진 핸드셰이크를 확인한다
+- 손으로 할 때: `config.dev.toml`을 복사한 `config.devtls.toml`(저장소에 올리지 않음)에 `[tls]`를 넣고 인증서를 만든다
+  - 경로는 `.dev-tls/`(저장소에 올리지 않음). Git Bash에서는 `MSYS_NO_PATHCONV=1`이 필요하다
+
+```powershell
+$env:MSYS_NO_PATHCONV = '1'; $env:PYTHON = 'python'; & "C:\Program Files\Git\bin\sh.exe" deploy/make-certs.sh init config.devtls.toml
+```
+
+- 앱 안 브라우저나 일반 브라우저는 이 CA를 믿지 않아 경고가 난다. Windows 인증서 저장소에는 넣지 않는다
+
+### 4.5 영상통화 끝에서 끝 시험(이 PC)
+- 머리 없는 Chrome(임시 프로필, 개발 인증서 공개키만 신뢰, 가짜 카메라·마이크)으로 했다. 시험 스크립트는 저장소에 넣지 않았다
+  - 탭 A = 스마트폰 웹 화면, 탭 B = 공기계 흉내(진짜 WebRTC answer 를 만듦)
+  - A 의 offer 는 실제 RPi 서버(로그인·허용 확인)와 시뮬레이터를 거치고, 응답의 가짜 answer 만 B 의 answer 로 바꿔 넣었다
+- 확인한 것
+  - 허용 전 버튼 꺼짐, 허브 흉내로 켠 뒤 버튼 켜짐과 남은 초
+  - "통화 중" 표시, 공기계 영상 640x480과 음성 트랙 수신, 내 카메라 미리보기
+  - 공기계 쪽이 스마트폰의 음성과 영상을 받음(양방향)
+  - 마이크 끄기·켜기, 끊기 → 화면 닫힘, 실시간 영상 다시 붙음, 공기계 `call_active` false
+
+## 5. RPi 배포 절차(사용자·PM 확인 뒤에만)
+- 이 절은 절차만 적는다. 실제 배포는 사용자와 PM이 확인한 뒤에 한다
+- IP, 토큰, 비밀번호는 이 문서에 적지 않는다. `<…>` 자리에 실제 값을 넣는다
+
+```mermaid
+flowchart TD
+  A["5.1 사용자: SD카드에 OS 설치"] --> B["5.2 사용자: 공유기 DHCP 예약<br/>RPi·공기계·허브"]
+  B --> C["5.3 사용자: SSH 접속 확인"]
+  C --> D["5.4 코드 복사, install.sh"]
+  D --> E["5.5 설정 파일 채우기<br/>비밀번호 해시, 토큰, IP"]
+  E --> F["5.6 HTTPS 인증서 만들기"]
+  F --> G["5.7 서비스 시작과 확인"]
+  G --> H["5.8 연결: 공기계 앱, 허브 드라이버,<br/>스마트폰 CA 설치(6장)"]
+```
+
+### 5.1 사용자: SD카드에 OS 설치
+- 준비물: Raspberry Pi 3B, microSD카드(16GB 이상, 가능하면 고내구성), 5V 2.5A 전원, PC
+- PC에 Raspberry Pi Imager를 설치하고 연다
+- 장치 "Raspberry Pi 3", 운영체제 "Raspberry Pi OS (other) → Raspberry Pi OS Lite (64-bit)"를 고른다
+- "설정 편집"에서 다음을 넣는다
+  - 호스트 이름: 예) `homecam`
+  - 사용자 이름과 비밀번호: 홈캠 웹 비밀번호와 다른 값
+  - 무선 LAN: 집 Wi-Fi 이름과 비밀번호, 국가 `KR`(유선 연결이면 생략)
+  - 로케일: 시간대 `Asia/Seoul`
+  - 서비스 탭: "SSH 사용" 켜기. 가능하면 "공개 키 인증만 허용"과 PC의 공개 키
+- SD카드에 쓰고, RPi에 꽂아 전원을 넣는다. 첫 부팅은 몇 분 걸린다
+
+### 5.2 사용자: 공유기 DHCP 예약(주소 고정)
+- 공유기 관리 화면 → DHCP(또는 "고정 IP 할당", "주소 예약")에서 세 기기의 주소를 고정한다
+  - RPi: 홈캠 서버. 이 주소가 HTTPS 인증서(`[tls] san_ips`)와 스마트폰 접속 주소가 된다
+  - 공기계: RPi 설정 `camera.base_url`에 들어간다(IFC-10)
+  - SmartThings 허브: RPi 설정 `hub.allow`에 들어간다(SEC-04)
+- 기기 목록에서 MAC 주소로 기기를 찾는다. 공기계는 Android Wi-Fi 설정에서 "기기 MAC 사용"(무작위 MAC 끄기)으로 바꾼 뒤 예약한다
+- 예약한 뒤 각 기기를 다시 연결해 새 주소를 받게 한다
+- 집 네트워크 대역(CIDR, 예: `<앞 세 자리>.0/24`)을 적어 둔다. 설치 때 `HOMECAM_LAN`으로 쓴다
+- 손님용 Wi-Fi가 있으면 손님 기기는 그쪽에 연결하게 한다(공기계 ↔ RPi는 HTTP, TECH.md 4장)
+
+### 5.3 사용자: SSH 접속 확인
+- PC PowerShell에서 접속한다(처음 접속 때 지문을 묻으면 `yes`)
+
+```powershell
+ssh <사용자>@<RPi 주소>
+```
+
+- 접속한 뒤 패키지를 최신으로 하고, 필요한 것을 확인한다
+
+```powershell
+sudo apt update && sudo apt full-upgrade -y && sudo apt install -y ufw openssl
+```
+
+```powershell
+python3 --version
+```
+
+- Python 3.11 이상이어야 한다(Bookworm 이상이면 충족)
+
+### 5.4 코드 복사와 설치
+- PC에서 `rpi-server` 폴더의 필요한 것만 RPi로 복사한다(`.tools/`, `.sim-cache/`, `.dev-tls/`, `config.dev*.toml`은 필요 없다)
+- 받을 폴더를 먼저 만든다(처음 한 번)
+
+```powershell
+ssh <사용자>@<RPi 주소> mkdir -p rpi-server
+```
+
+```powershell
+scp -r rpi-server/homecam rpi-server/deploy rpi-server/config.example.toml <사용자>@<RPi 주소>:~/rpi-server/
+```
+
+- RPi에서 설치 스크립트를 돌린다
+
+```powershell
+sudo HOMECAM_LAN=<집 대역 CIDR> sh ~/rpi-server/deploy/install.sh
+```
+
+- 하는 일
+  - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만, root:homecam 640)
+  - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700)
+  - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), journald 메모리 로그, ufw(집 대역에서 8443·8080)
+- 이 시점에는 설정이 비어 있어 서비스가 "설정 오류"로 멈춰 있다. 정상이다
+- `install.sh`는 ufw 규칙만 넣고 ufw를 켜지는 않는다(SSH가 끊길 수 있어서). 처음 한 번 사용자가 직접 켠다
+  - SSH(22)를 집 대역에 먼저 열고 켠다. 순서를 바꾸면 SSH가 끊긴다
+
+```powershell
+sudo ufw allow from <집 대역 CIDR> to any port 22 proto tcp comment ssh
+```
+
+```powershell
+sudo ufw default deny incoming && sudo ufw enable && sudo ufw status
+```
+
+  - `status`에 22·8443·8080 세 줄이 모두 집 대역으로만 보이면 된다
+
+### 5.5 설정 파일 채우기
+- 웹 비밀번호 해시와 토큰 두 개를 만든다(RPi에서)
+
+```powershell
+cd /opt/homecam && python3 -m homecam hash-password
+```
+
+```powershell
+cd /opt/homecam && python3 -m homecam gen-token
+```
+
+- `gen-token`은 두 번 돌려 허브용과 공기계용을 따로 만든다. 두 값은 서로 달라야 한다
+- 설정 파일을 연다
+
+```powershell
+sudo nano /etc/homecam/config.toml
+```
+
+| 위치 | 넣을 값 |
+|---|---|
+| `[web] password_hash` | `hash-password` 결과 |
+| `[hub] allow` | 허브 고정 주소 하나. 예: `["<허브 주소>"]` |
+| `[hub] token` | 허브용 토큰. SmartThings 드라이버 설정 `hubToken`에도 같은 값 |
+| `[camera] base_url` | `http://<공기계 주소>:8080` |
+| `[camera] token` | 공기계용 토큰. 공기계 앱 설치 화면에도 같은 값 |
+| `[tls] san_ips` | RPi 고정 주소 하나. 예: `["<RPi 주소>"]` |
+| `[call] allow_s` | 통화 허용 시간(기본 60초). 보통 그대로 |
+
+- 토큰과 비밀번호 해시는 메시지, 문서, 사진으로 남기지 않는다
+
+### 5.6 HTTPS 인증서 만들기
+
+```powershell
+sudo sh /opt/homecam/make-certs.sh init
+```
+
+- 마지막에 나오는 "CA 지문"을 종이 등에 적어 둔다. 스마트폰에 CA를 설치할 때 비교한다(6장)
+- CA 개인키(`/etc/homecam/ca/ca.key`)는 RPi 밖으로 옮기지 않는다. SD카드를 백업할 때도 따로 잘 보관한다
+
+### 5.7 서비스 시작과 확인
+
+```powershell
+sudo systemctl restart homecam
+```
+
+```powershell
+systemctl status homecam --no-pager
+```
+
+```powershell
+journalctl -u homecam -n 30 --no-pager
+```
+
+- 로그에 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8080"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
+- PC에서 허브 경로가 막혀 있는지 확인한다(PC는 `hub.allow`에 없으므로 403이 정상)
+
+```powershell
+curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8080/hub/status
+```
+
+- 로그는 메모리에만 있고 재부팅하면 사라진다(SD카드 쓰기 줄이기)
+
+### 5.8 연결
+- 공기계 앱: 설치 화면에 공기계용 토큰을 넣는다(`android-app/README.md`). 몇 초 뒤 웹 상단 "공기계"가 초록이 된다
+- SmartThings 허브 드라이버: 기기 설정 `rpiAddress` = `<RPi 주소>:8080`, `hubToken` = 허브용 토큰(`edge-driver/README.md`)
+- 가족 스마트폰: 6장대로 CA를 설치하고 `https://<RPi 주소>:8443` 을 홈 화면에 추가한다
+- 끝난 뒤 확인
+  - 웹 "상태" 탭: 공기계 "정상", 허브 마지막 조회가 몇 초 전, HTTPS 인증서 남은 기간
+  - 공기계 앞에서 움직이면 SmartThings 기기의 움직임이 바뀐다
+  - SmartThings에서 "영상통화 허용"을 켜고 1분 안에 웹에서 "영상통화"를 누르면 연결된다
+
+### 5.9 고치거나 다시 설치할 때
+- 코드만 바꿀 때: 5.4의 복사와 `install.sh`를 다시 한다. 설정과 인증서는 그대로 남는다
+- 설정을 바꾼 뒤: `sudo systemctl restart homecam`
+- 세 겹 제한(SEC-04): 앱 허용 목록(`hub.allow`) + systemd `IPAddressAllow`(집 대역) + ufw(집 대역에서만 8080·8443)
+
+## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
+- 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)
+- 순서
+  1. 스마트폰을 집 Wi-Fi에 연결하고 Chrome에서 `https://<RPi 고정 IP>:8443` 을 연다(`http://<RPi 고정 IP>:8080` 으로 들어가도 이 주소로 넘어간다)
+  2. "연결이 비공개로 설정되어 있지 않습니다"가 나오면 "고급" → "(안전하지 않음)으로 이동"을 누른다(처음 한 번만)
+  3. 로그인 → "상태" 탭 → "HTTPS 인증서" 칸의 "CA 인증서 받기"를 누른다. `homecam-ca.crt`가 내려받아진다
+  4. 같은 칸의 CA 지문이 RPi에서 `make-certs.sh` 가 보여 준 값과 같은지 본다. 다르면 설치하지 않는다
+  5. 설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → 기기에 저장된 인증서 설치(또는 "인증서 설치") → **CA 인증서**
+     - 메뉴 이름은 제조사와 Android 버전에 따라 다르다. 설정 검색에서 "인증서"를 찾으면 빠르다
+     - "CA 인증서를 설치하면…" 경고가 나오면 "그래도 설치"를 누른다
+  6. `homecam-ca.crt`를 고르고, 화면 잠금(PIN 등)을 확인한다
+  7. Chrome을 완전히 닫았다가 다시 열고 `https://<RPi 고정 IP>:8443` 에 들어가 경고 없이 열리는지 본다
+- 확인: 설정 → 보안 → 신뢰할 수 있는 자격 증명 → "사용자" 탭에 "Homecam Local CA"가 있다
+- 지우기: 같은 화면에서 "Homecam Local CA" → 삭제
+- 주의
+  - CA 인증서 파일은 공개해도 되는 것이다. CA 개인키(`/etc/homecam/ca/ca.key`)는 RPi 밖으로 옮기지 않는다
+  - 새 스마트폰마다 같은 순서로 설치한다
+
+## 7. HTTPS 인증서 기간과 갱신
+| 항목 | 기간 | 갱신 |
+|---|---|---|
+| CA(`ca.crt`, `ca.key`) | 10년(3650일) | 만료 전에 CA를 새로 만들고 모든 스마트폰에 다시 설치 |
+| 서버 인증서(`server.crt`, `server.key`) | 800일(Android Chrome 상한 825일보다 짧게) | `sudo sh /opt/homecam/make-certs.sh renew` → `sudo systemctl restart homecam`. 같은 CA라 스마트폰 재설치 없음 |
+
+- 남은 기간은 웹 "상태" 탭에 나온다. 60일 아래면 "곧 만료"로 표시한다
+- 확인 명령: `sudo sh /opt/homecam/make-certs.sh show`
+- RPi 고정 IP가 바뀌면 `[tls] san_ips`를 고치고 `renew` 한다
+- 공기계 ↔ RPi(`X-Cam-Token`)는 HTTP 그대로다(TECH.md SRV-T12)
+
+## 8. 아직 안 된 것
+- 음성만 듣기(WEB-06), 말 걸기(WEB-07), 감지 영역 편집, 썸네일 표시
+- 영상통화는 실제 공기계 앱과 아직 맞춰 보지 않았다(시뮬레이터는 가짜 answer)
+- 실제 Android 스마트폰에 CA를 설치해 보는 시험은 하지 않았다(이 PC에서는 머리 없는 Chrome으로 보안 출처와 마이크 허락을 확인)
+- 실기기(RPi 3B, 공기계, Android 스마트폰) 시험은 하지 않았다

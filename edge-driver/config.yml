@@ -1,0 +1,6 @@
+name: 'Homecam RPi'
+packageKey: 'homecam-rpi-hub'
+description: 'Reads homecam detection state from the RPi on the LAN and toggles video-call permission.'
+permissions:
+  lan: {}
+  discovery: {}

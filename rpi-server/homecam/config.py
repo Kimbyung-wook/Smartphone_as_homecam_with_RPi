@@ -1,0 +1,113 @@
+"""설정 파일(TOML) 읽기. 비밀값·IP는 모두 이 파일에서만 온다."""
+
+from __future__ import annotations
+
+import ipaddress
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass
+class Config:
+    # [server]
+    host: str = "0.0.0.0"
+    port: int = 8080
+    # [web]
+    password_hash: str = ""
+    session_days: int = 30
+    # [tls] 스마트폰 ↔ RPi 웹 HTTPS(TBD-06). 허브 /hub/ 는 HTTP 도 받는다
+    tls_enabled: bool = False
+    tls_port: int = 8443  # 웹 HTTPS 포트. HTTP 포트(server.port)는 허브 /hub/ 만
+    tls_cert_file: str = ""
+    tls_key_file: str = ""
+    tls_ca_file: str = ""  # 스마트폰에 설치할 공개 CA 인증서(로그인 뒤 내려받기)
+    # [hub]
+    hub_allow: list[str] = field(default_factory=list)
+    hub_token: str = ""
+    # [camera]
+    camera_token: str = ""
+    camera_base_url: str = ""
+    camera_timeout_s: float = 15.0
+    camera_request_timeout_s: float = 4.0
+    # [detect]
+    hold_s: float = 30.0
+    # [call]
+    call_allow_s: float = 60.0  # 허브 스위치를 켠 뒤 새 통화를 받는 시간
+    # [log]
+    log_level: str = "INFO"
+
+
+def _ips(values, key: str) -> list[str]:
+    out = []
+    for v in values or []:
+        try:
+            out.append(str(ipaddress.ip_address(str(v).strip())))
+        except ValueError as e:
+            raise ConfigError(f"{key}: IP 주소가 아닙니다") from e
+    return out
+
+
+def load(path: str | Path) -> Config:
+    p = Path(path)
+    try:
+        raw = tomllib.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError as e:
+        raise ConfigError(f"설정 파일이 없습니다: {p}") from e
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"설정 파일 형식 오류: {e}") from e
+
+    s, w, h, c = (raw.get(k, {}) for k in ("server", "web", "hub", "camera"))
+    d, call, log, tls = (raw.get(k, {}) for k in ("detect", "call", "log", "tls"))
+    cfg = Config(
+        host=str(s.get("host", "0.0.0.0")),
+        port=int(s.get("port", 8080)),
+        password_hash=str(w.get("password_hash", "")),
+        session_days=int(w.get("session_days", 30)),
+        tls_enabled=bool(tls.get("enabled", False)),
+        tls_port=int(tls.get("port", 8443)),
+        tls_cert_file=str(tls.get("cert_file", "")),
+        tls_key_file=str(tls.get("key_file", "")),
+        tls_ca_file=str(tls.get("ca_file", "")),
+        hub_allow=_ips(h.get("allow"), "hub.allow"),
+        hub_token=str(h.get("token", "")),
+        camera_token=str(c.get("token", "")),
+        camera_base_url=str(c.get("base_url", "")).rstrip("/"),
+        camera_timeout_s=float(c.get("offline_after_s", 15)),
+        camera_request_timeout_s=float(c.get("request_timeout_s", 4)),
+        hold_s=float(d.get("hold_s", 30)),
+        call_allow_s=float(call.get("allow_s", 60)),
+        log_level=str(log.get("level", "INFO")).upper(),
+    )
+    if cfg.camera_base_url and not cfg.camera_base_url.startswith("http://"):
+        raise ConfigError("camera.base_url 은 http://<공기계 주소>:<포트> 형식입니다")
+    if cfg.tls_enabled and cfg.tls_port == cfg.port:
+        raise ConfigError("tls.port 는 server.port(허브용 HTTP)와 달라야 합니다")
+    if not 10 <= cfg.call_allow_s <= 3600:
+        raise ConfigError("call.allow_s 는 10~3600 입니다")
+    if not 1 <= cfg.hold_s <= 600:
+        raise ConfigError("detect.hold_s 는 1~600 입니다")
+    return cfg
+
+
+def check_ready(cfg: Config) -> list[str]:
+    """서비스로 돌리기 전에 반드시 채워야 하는 값. 비어 있으면 문제 목록을 돌려준다."""
+    problems = []
+    if not cfg.password_hash:
+        problems.append("web.password_hash 가 비어 있습니다 (python -m homecam hash-password)")
+    if not cfg.hub_token or len(cfg.hub_token) < 24:
+        problems.append("hub.token 이 비었거나 짧습니다 (python -m homecam gen-token)")
+    if not cfg.camera_base_url:
+        problems.append("camera.base_url 이 비어 있습니다(공기계 주소, DHCP 예약으로 고정)")
+    if not cfg.camera_token or len(cfg.camera_token) < 24:
+        problems.append("camera.token 이 비었거나 짧습니다 (python -m homecam gen-token)")
+    if cfg.tls_enabled:
+        for key, path in (("tls.cert_file", cfg.tls_cert_file), ("tls.key_file", cfg.tls_key_file),
+                          ("tls.ca_file", cfg.tls_ca_file)):
+            if not path or not Path(path).is_file():
+                problems.append(f"{key} 파일이 없습니다 (sudo sh deploy/make-certs.sh init)")
+    return problems

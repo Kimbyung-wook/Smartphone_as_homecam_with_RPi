@@ -1,0 +1,517 @@
+"""공기계 시뮬레이터. 합의 IFC(`android-app/IFC.md`)대로 공기계 흉내를 낸다.
+
+공기계는 HTTP 서버만 한다. RPi가 클라이언트로 붙는다.
+- GET  /events/stream            SSE: detect, status(10초), heartbeat(5초)
+- GET  /live?q=lq|hq             실시간 fMP4(H.264 + AAC). ffmpeg 필요
+- GET  /recordings?q=lq|hq&from&to
+- GET  /recordings/{id}.mp4      Range 지원. ffmpeg 가 있으면 요청 때 만들어 캐시
+- GET  /status, GET/PUT /config, GET/PUT /call-enable, POST /call/offer, POST /call/hangup
+- 모든 요청에 X-Cam-Token
+
+표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import random
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import tomllib
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+SEG_MS = 60_000
+MIN = 60_000
+# IFC-07: 필드 → (기본값, 최소, 최대). bool·str 은 범위 없음
+CONFIG_FIELDS = {
+    "hq_width": (1920, 320, 3840), "hq_height": (1080, 240, 2160), "hq_bitrate": (4_000_000, 200_000, 20_000_000),
+    "lq_width": (848, 320, 1920), "lq_height": (480, 240, 1080), "lq_bitrate": (500_000, 100_000, 4_000_000),
+    "fps": (30, 10, 30), "lq_segment_s": (60, 10, 600), "pre_buffer_s": (5, 0, 15), "post_roll_s": (10, 2, 120),
+    "max_event_s": (600, 30, 3600), "total_quota_gb": (64, 1, 1000), "lq_quota_gb": (38, 0.5, 1000),
+    "lq_retention_days": (7, 1, 365), "min_free_gb": (2, 0.5, 100),
+    "motion_enabled": (True, None, None), "motion_sensitivity": (50, 0, 100), "motion_zones": ("1" * 48, None, None),
+    "sound_enabled": (True, None, None), "sound_threshold_dbfs": (-35, -90, 0), "sound_min_ms": (500, 100, 10000),
+    "thermal_guard": (True, None, None),
+}
+
+
+def config_error(body: dict) -> str | None:
+    """모르는 필드나 범위 밖 값이면 오류 코드(IFC-07)."""
+    for k, v in body.items():
+        if k == "version":
+            continue
+        if k not in CONFIG_FIELDS:
+            return f"unknown_field:{k}"
+        default, lo, hi = CONFIG_FIELDS[k]
+        if isinstance(default, bool):
+            if not isinstance(v, bool):
+                return f"out_of_range:{k}"
+        elif isinstance(default, str):
+            if not (isinstance(v, str) and re.fullmatch(r"[01]{48}", v)):
+                return f"out_of_range:{k}"
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi:
+            return f"out_of_range:{k}"
+    return None
+
+
+FAKE_ANSWER = "v=0\r\no=sim 0 0 IN IP4 0.0.0.0\r\ns=sim-answer\r\nt=0 0\r\n"  # 미디어 없는 가짜 answer
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def find_ffmpeg() -> str | None:
+    env = os.environ.get("HOMECAM_FFMPEG")
+    if env and Path(env).exists():
+        return env
+    for p in sorted((ROOT / ".tools").glob("**/ffmpeg*")):
+        if p.is_file() and p.stem == "ffmpeg":
+            return str(p)
+    return shutil.which("ffmpeg")
+
+
+class FakeCamera:
+    def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
+        self.lock = threading.Lock()
+        self.cache = cache
+        self.ffmpeg = ffmpeg
+        self.started = time.time()
+        self.call_enabled = False
+        self.call_active = False
+        # IFC-07 설정 필드(IFC.md 표와 같은 기본값)
+        self.config = {"version": 1, **{k: v[0] for k, v in CONFIG_FIELDS.items()}}
+        now = now_ms()
+        self.start_ms = (now - int(hours * 3600_000)) // SEG_MS * SEG_MS
+        rnd = random.Random(self.start_ms)
+        self.gaps = []   # 녹화가 끊긴 구간(재부팅 흉내)
+        for _ in range(2):
+            g = rnd.randrange(self.start_ms, max(self.start_ms + 1, now - 30 * MIN)) // SEG_MS * SEG_MS
+            self.gaps.append((g, g + rnd.randint(3, 20) * SEG_MS))
+        self.hq: dict[str, dict] = {}
+        t = self.start_ms
+        while True:   # 과거 이벤트: 평균 25분마다
+            t += int(rnd.expovariate(1 / (25 * MIN)))
+            if t > now - 2 * MIN:
+                break
+            if not self.in_gap(t):
+                self.add_hq(t, t + rnd.randint(8, 70) * 1000,
+                            rnd.choice([["motion"], ["motion"], ["sound"], ["motion", "sound"]]))
+        self.current: dict | None = None   # 진행 중 이벤트
+        self.subscribers: set[queue.Queue] = set()
+        self.seq = {"motion": 0, "sound": 0}
+
+    def in_gap(self, t: int) -> bool:
+        return any(a <= t < b for a, b in self.gaps)
+
+    def add_hq(self, start: int, end: int, triggers: list[str], first_ms: int | None = None) -> dict:
+        # IFC(android-app/IFC.md): hq_<시작>_<끝>_<원인 m|s|ms>_<첫 감지>, event_id = ev_<첫 감지 ms>
+        # 시작은 사전 버퍼를 포함한 녹화 시작
+        first = start if first_ms is None else first_ms
+        cause = ("m" if "motion" in triggers else "") + ("s" if "sound" in triggers else "")
+        ev = {"id": f"hq_{start}_{end}_{cause}_{first}", "start_ms": start, "end_ms": end,
+              "bytes": int((end - start) / 1000 * 4_000_000 / 8), "triggers": list(triggers),
+              "event_id": f"ev_{first}"}
+        self.hq[ev["id"]] = ev
+        return ev
+
+    def lq_list(self, frm: int, to: int) -> list[dict]:
+        now = now_ms()
+        out = []
+        t = max(self.start_ms, frm // SEG_MS * SEG_MS)
+        # 쓰는 중인 파일은 넣지 않는다(IFC-03): 끝난 60초 조각만
+        while t + SEG_MS <= now and t < to:
+            if not self.in_gap(t):
+                end = t + SEG_MS
+                out.append({"id": f"lq_{t}_{end}", "start_ms": t, "end_ms": end,
+                            "bytes": int((end - t) / 1000 * 500_000 / 8)})
+            t += SEG_MS
+        return out
+
+    def hq_list(self, frm: int, to: int) -> list[dict]:
+        with self.lock:
+            # 이벤트가 끝난 고화질 파일만(IFC-03)
+            return sorted((dict(e) for e in self.hq.values()
+                           if e["end_ms"] >= frm and e["start_ms"] <= to),
+                          key=lambda e: e["start_ms"])
+
+    def status(self) -> dict:
+        lq_used = sum(s["bytes"] for s in self.lq_list(self.start_ms, now_ms()))
+        return {"ok": True, "uptime_s": int(time.time() - self.started),
+                "battery_temp_c": round(36 + random.random() * 3, 1), "battery_pct": 80, "plugged": True,
+                "thermal_status": 0, "storage_free_bytes": 120 * 1024**3, "quota_bytes": 64 * 1024**3,
+                "lq_used_bytes": lq_used, "hq_used_bytes": sum(e["bytes"] for e in self.hq.values()),
+                "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
+                "call_enabled": self.call_enabled, "call_active": self.call_active,
+                "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
+                "app_version": "sim-0.2"}
+
+    # ---- SSE ----
+    def publish(self, event: str, data: dict):
+        msg = f"event: {event}\ndata: {json.dumps(data)}\n\n".encode()
+        with self.lock:
+            for q in list(self.subscribers):
+                try:
+                    q.put_nowait(msg)
+                except queue.Full:
+                    self.subscribers.discard(q)
+
+    def detect(self, kind: str):
+        """감지 하나. 진행 중 이벤트가 있으면 늘리고 없으면 새로 만든다.
+        감지가 이어지는 것처럼 같은 event_id 로 1초 간격 3번 보낸다(제안안: 1초에 한 번까지)."""
+        with self.lock:
+            now = now_ms()
+            post = self.config["post_roll_s"] * 1000
+            ev = self.current
+            if ev and now <= ev["end_ms"]:
+                ev["end_ms"] = now + post
+                if kind not in ev["triggers"]:
+                    ev["triggers"].append(kind)
+            else:
+                # 진행 중 이벤트는 목록에 넣지 않는다. 끝나면 id를 정해 목록에 넣는다(IFC-03)
+                ev = {"start_ms": now - self.config["pre_buffer_s"] * 1000, "end_ms": now + post,
+                      "triggers": [kind], "first_ms": now, "event_id": f"ev_{now}"}
+                self.current = ev
+        eid = ev["event_id"]
+
+        def run():
+            for _ in range(3):
+                self.seq[kind] += 1
+                self.publish("detect", {"type": kind, "seq": self.seq[kind], "ts_ms": now_ms(),
+                                        "level": random.randint(20, 80), "event_id": eid})
+                time.sleep(1)
+        threading.Thread(target=run, daemon=True).start()
+        print(f"[sim] 감지 {kind} event_id={eid}")
+
+    def tick(self):
+        """진행 중 이벤트가 끝났는지 본다."""
+        with self.lock:
+            ev = self.current
+            if ev and now_ms() > ev["end_ms"]:
+                self.current = None
+                done = self.add_hq(ev["start_ms"], ev["end_ms"], ev["triggers"], ev["first_ms"])
+                print(f"[sim] 고화질 이벤트 끝: {done['id']}")
+
+    # ---- 녹화 파일 ----
+    def media_file(self, media_id: str) -> Path | None:
+        m = re.fullmatch(r"(lq|hq)_(\d+)(?:_.*)?", media_id)
+        if not m or not self.ffmpeg:
+            return None
+        kind, start = m.group(1), int(m.group(2))
+        if kind == "lq":
+            dur = max(1, min(SEG_MS, now_ms() - start) // 1000)
+        else:
+            ev = self.hq.get(media_id)
+            if not ev:
+                return None
+            dur = max(1, (min(ev["end_ms"], now_ms()) - ev["start_ms"]) // 1000)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        path = self.cache / f"{media_id}-{dur}.mp4"
+        if path.exists():
+            return path
+        size, br = ("848x480", "500k") if kind == "lq" else ("1280x720", "2500k")
+        tmp = path.with_name(path.stem + ".tmp.mp4")
+        cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+               "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
+               "-f", "lavfi", "-i", f"sine=frequency={440 if kind == 'lq' else 880}:sample_rate=48000",
+               "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-g", "30",
+               "-b:v", br, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "1",
+               "-movflags", "+faststart", str(tmp)]
+        try:
+            subprocess.run(cmd, check=True, timeout=180)
+            os.replace(tmp, path)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"[sim] ffmpeg 실패: {e}", file=sys.stderr)
+            return None
+        return path
+
+    def live_cmd(self, q: str) -> list[str]:
+        size, br = ("848x480", "500k") if q == "lq" else ("1280x720", "2500k")
+        return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
+                "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
+                "-profile:v", "baseline" if q == "lq" else "high", "-bf", "0",
+                "-g", "30", "-b:v", br, "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "96k", "-ac", "1",
+                "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+                "-frag_duration", "500000", "pipe:1"]
+
+
+def make_handler(cam: FakeCamera, token: str):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def send_json(self, status, obj):
+            body = json.dumps(obj).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def authed(self) -> bool:
+            if self.headers.get("X-Cam-Token") != token:
+                self.read_json()
+                self.send_json(401, {"ok": False, "error": "token"})
+                return False
+            return True
+
+        def q(self, name, default=None):
+            return urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get(name, [default])[0]
+
+        def read_json(self):
+            n = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                return json.loads(self.rfile.read(n) or b"null")
+            except ValueError:
+                return None
+
+        def do_GET(self):
+            if not self.authed():
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/events/stream":
+                return self.sse()
+            if path == "/live":
+                return self.live(self.q("q", "lq"))
+            if path == "/recordings":
+                frm, to = int(self.q("from") or 0), int(self.q("to") or 0)
+                q = self.q("q", "lq")
+                return self.send_json(200, {"ok": True, "q": q,
+                                            "items": cam.lq_list(frm, to) if q == "lq" else cam.hq_list(frm, to)})
+            m = re.fullmatch(r"/recordings/([A-Za-z0-9_.-]+)\.mp4", path)
+            if m:
+                return self.media(m.group(1))
+            if path == "/status":
+                return self.send_json(200, cam.status())
+            if path == "/config":
+                return self.send_json(200, cam.config)
+            if path == "/call-enable":
+                return self.send_json(200, {"enabled": cam.call_enabled})
+            self.send_json(404, {"ok": False, "error": "not_found"})
+
+        def do_HEAD(self):
+            self.do_GET()
+
+        def do_PUT(self):
+            if not self.authed():
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            body = self.read_json()
+            if path == "/call-enable" and isinstance(body, dict) and isinstance(body.get("enabled"), bool):
+                changed = cam.call_enabled != body["enabled"]
+                cam.call_enabled = body["enabled"]
+                if changed:
+                    print(f"[sim] 영상통화 허용 = {cam.call_enabled}")
+                return self.send_json(200, {"enabled": cam.call_enabled})
+            if path == "/config" and isinstance(body, dict):
+                if "version" in body and body["version"] != cam.config["version"]:
+                    return self.send_json(409, {"ok": False, "error": "config_version_conflict"})
+                err = config_error(body)
+                if err:
+                    return self.send_json(400, {"ok": False, "error": err})
+                for k, v in body.items():
+                    if k != "version":
+                        cam.config[k] = v
+                cam.config["version"] += 1
+                print(f"[sim] 설정 저장 (version {cam.config['version']})")
+                return self.send_json(200, cam.config)
+            self.send_json(400, {"ok": False, "error": "bad_request"})
+
+        def do_POST(self):
+            if not self.authed():
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            body = self.read_json()
+            if path == "/call/offer":
+                if not cam.call_enabled:
+                    return self.send_json(403, {"ok": False, "error": "call_not_enabled"})
+                if cam.call_active:
+                    return self.send_json(409, {"ok": False, "error": "call_busy"})
+                if not isinstance(body, dict):
+                    return self.send_json(400, {"ok": False, "error": "bad_json"})
+                if not body.get("sdp"):
+                    return self.send_json(400, {"ok": False, "error": "sdp_required"})
+                if not isinstance(body["sdp"], str) or not body["sdp"].startswith("v=0"):
+                    return self.send_json(400, {"ok": False, "error": "bad_sdp"})
+                # 시뮬레이터는 미디어를 내지 않는다. 형식만 맞춘 가짜 answer
+                cam.call_active = True
+                print("[sim] 영상통화 offer 받음(가짜 answer)")
+                return self.send_json(200, {"sdp": FAKE_ANSWER})
+            if path == "/call/hangup":
+                cam.call_active = False
+                return self.send_json(200, {"ok": True})
+            self.send_json(404, {"ok": False, "error": "not_found"})
+
+        def sse(self):
+            q: queue.Queue = queue.Queue(200)
+            with cam.lock:
+                cam.subscribers.add(q)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            print("[sim] RPi 이벤트 스트림 연결")
+            try:
+                self.wfile.write(f"event: status\ndata: {json.dumps(cam.status())}\n\n".encode())
+                self.wfile.flush()
+                while True:
+                    try:
+                        msg = q.get(timeout=30)
+                    except queue.Empty:
+                        continue
+                    self.wfile.write(msg)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                with cam.lock:
+                    cam.subscribers.discard(q)
+                print("[sim] RPi 이벤트 스트림 끊김")
+
+        def live(self, q: str):
+            if not cam.ffmpeg or q not in ("lq", "hq"):
+                return self.send_json(503, {"ok": False, "error": "no_live"})
+            proc = subprocess.Popen(cam.live_cmd(q), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("X-Codecs", "avc1.42C01F,mp4a.40.2" if q == "lq" else "avc1.640028,mp4a.40.2")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            print(f"[sim] 실시간({q}) 송출 시작")
+            try:
+                while True:
+                    chunk = proc.stdout.read1(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                proc.kill()
+                proc.wait()
+                print(f"[sim] 실시간({q}) 송출 끝")
+
+        def media(self, media_id: str):
+            p = cam.media_file(media_id)
+            if p is None:
+                return self.send_json(404, {"ok": False, "error": "not_found"})
+            size = p.stat().st_size
+            start, end, status = 0, size - 1, 200
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if m and (m.group(1) or m.group(2)):
+                if m.group(1):
+                    start = int(m.group(1))
+                    end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+                else:
+                    start = max(0, size - int(m.group(2)))
+                if start > end:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+            self.send_response(status)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            with open(p, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+    return H
+
+
+def background(cam: FakeCamera, auto: float):
+    """heartbeat 5초, status 10초, 무작위 감지."""
+    n = 0
+    next_auto = time.time() + (random.expovariate(1 / auto) if auto > 0 else 1e18)
+    while True:
+        time.sleep(5)
+        n += 1
+        cam.tick()
+        cam.publish("heartbeat", {"ts_ms": now_ms()})
+        if n % 2 == 0:
+            cam.publish("status", cam.status())
+        if time.time() >= next_auto:
+            cam.detect(random.choice(["motion", "motion", "sound"]))
+            next_auto = time.time() + random.expovariate(1 / auto)
+
+
+def main():
+    # Windows 콘솔에서도 한글이 깨지지 않게 출력을 UTF-8로
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    ap = argparse.ArgumentParser(description="공기계 시뮬레이터")
+    ap.add_argument("--config", required=True, help="RPi 서버 설정 파일(camera.token, camera.base_url 을 같이 씀)")
+    ap.add_argument("--hours", type=float, default=48, help="가짜 녹화가 있는 과거 시간")
+    ap.add_argument("--auto", type=float, default=0, help="평균 이 초마다 무작위 감지(0이면 끔)")
+    ap.add_argument("--cache", default=str(ROOT / ".sim-cache"))
+    args = ap.parse_args()
+
+    cam_cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8")).get("camera", {})
+    token = cam_cfg.get("token", "")
+    u = urllib.parse.urlsplit(cam_cfg.get("base_url") or "http://127.0.0.1:8090")
+    ffmpeg = find_ffmpeg()
+    print(f"[sim] ffmpeg: {ffmpeg or '없음(녹화 재생과 실시간 영상 없이 동작)'}")
+    cam = FakeCamera(args.hours, Path(args.cache), ffmpeg)
+    srv = ThreadingHTTPServer((u.hostname, u.port or 8090), make_handler(cam, token))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=background, args=(cam, args.auto), daemon=True).start()
+    print(f"[sim] 공기계 HTTP 서버: {u.hostname}:{u.port or 8090}")
+    print("[sim] 명령: m=움직임, s=소리, q=끝")
+    try:
+        for line in sys.stdin:
+            c = line.strip().lower()
+            if c == "m":
+                cam.detect("motion")
+            elif c == "s":
+                cam.detect("sound")
+            elif c == "q":
+                return
+        # 입력이 끝난 실행(백그라운드)이면 Ctrl+C 까지 계속 돈다
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

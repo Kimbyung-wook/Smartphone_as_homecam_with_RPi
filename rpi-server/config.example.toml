@@ -1,0 +1,55 @@
+# 홈캠 RPi 서버 설정 예시.
+# - 실제 파일은 /etc/homecam/config.toml (권한 0600, 소유자 homecam)
+# - 비밀값과 IP는 이 예시 파일에 적지 않는다. 실제 파일에만 넣는다.
+
+[server]
+host = "0.0.0.0"
+port = 8080
+
+[web]
+# python3 -m homecam hash-password 로 만든 값
+password_hash = ""
+session_days = 30
+
+[tls]
+# 스마트폰 ↔ RPi 웹 HTTPS(TBD-06). 웹 화면과 /api/ 는 이 포트(HTTPS)로만 받는다.
+# [server] port(HTTP)는 허브 /hub/ 만 받고, 그 밖의 요청은 이 포트의 https 주소로 보낸다(308).
+# 인증서는 deploy/make-certs.sh 로 만든다.
+enabled = true
+port = 8443
+cert_file = "/etc/homecam/tls/server.crt"
+key_file = "/etc/homecam/tls/server.key"
+# 스마트폰에 설치할 공개 CA 인증서. 웹에서 로그인 뒤 내려받는다
+ca_file = "/etc/homecam/tls/ca.crt"
+# CA 개인키. make-certs.sh 만 쓴다(root 600). 서버는 읽지 않는다
+ca_key_file = "/etc/homecam/ca/ca.key"
+# 서버 인증서에 넣을 RPi 고정 IP(공유기 DHCP 예약 값). 예시 파일에는 적지 않는다
+san_ips = []
+
+[hub]
+# 허브 IP(공유기 DHCP 예약으로 고정한 값). 이 목록의 주소만 /hub/ 를 쓸 수 있다(SEC-04).
+allow = []
+# python3 -m homecam gen-token 으로 만든 홈캠 전용 값. 드라이버 설정 hubToken 과 같게(SEC-05).
+token = ""
+
+[camera]
+# 공기계 앱의 HTTP 서버 주소. 공기계 IP는 공유기 DHCP 예약으로 고정한다. 예: "http://<공기계 IP>:<포트>"
+base_url = ""
+# python3 -m homecam gen-token 으로 만든 값. 공기계 앱 설정에 같은 값을 넣는다(IFC 인증, X-Cam-Token).
+token = ""
+# 이벤트 스트림에서 이 시간 동안 아무 메시지가 없으면 camera_ok = false
+offline_after_s = 15
+request_timeout_s = 4
+
+[detect]
+# 마지막 감지 뒤 active 를 유지하는 시간(ST-10)
+hold_s = 30
+
+[call]
+# 허브 "영상통화 허용" 스위치를 켠 뒤 새 통화를 받는 시간(초). 지나면 자동으로 꺼진다.
+# RPi가 다시 켜지면 허용은 항상 꺼짐에서 시작한다.
+allow_s = 60
+
+[log]
+# INFO 이하는 journald(메모리)로만 간다. 허브 조회는 기록하지 않는다.
+level = "INFO"

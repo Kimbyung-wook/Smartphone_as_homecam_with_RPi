@@ -1,0 +1,311 @@
+"""실시간 영상 중계(IFC-01 → IFW-01).
+
+공기계의 `GET /live?q=lq` (fMP4 스트림) 에 연결 하나만 열고, 여러 스마트폰 브라우저에 나눠 보낸다(VIEW-05).
+- init 세그먼트(ftyp+moov)와 마지막 키프레임부터의 조각(moof+mdat)을 메모리에만 둔다. 디스크에 쓰지 않는다.
+- 새 시청자는 init + 키프레임 조각부터 받아 바로 재생을 시작한다.
+- 보는 사람이 없으면 10초 뒤 공기계 연결을 닫는다.
+- 따라오지 못하는 시청자는 끊는다(브라우저가 다시 연결한다).
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import struct
+import threading
+import time
+
+from .camclient import CameraUnavailable
+
+log = logging.getLogger(__name__)
+
+IDLE_CLOSE_S = 10
+VIEWER_QUEUE = 120          # 조각 수(0.5초 조각이면 약 1분)
+GOP_LIMIT = 64              # 키프레임이 안 오면 쌓아 두는 조각 수 한도
+CONTAINER = {b"moov", b"trak", b"mdia", b"minf", b"stbl", b"moof", b"traf", b"mvex", b"edts", b"dinf"}
+
+
+class Mp4Error(Exception):
+    pass
+
+
+def iter_boxes(buf: bytes, start: int = 0, end: int | None = None):
+    end = len(buf) if end is None else end
+    i = start
+    while i + 8 <= end:
+        size, typ = struct.unpack_from(">I4s", buf, i)
+        hdr = 8
+        if size == 1:
+            if i + 16 > end:
+                raise Mp4Error("잘린 박스")
+            size = struct.unpack_from(">Q", buf, i + 8)[0]
+            hdr = 16
+        elif size == 0:
+            size = end - i
+        if size < hdr or i + size > end:
+            raise Mp4Error("박스 크기 오류")
+        yield typ, i + hdr, i + size
+        i += size
+
+
+def find(buf: bytes, path: list[bytes], start=0, end=None):
+    """경로를 따라 모든 박스(본문 시작, 끝)를 찾는다."""
+    if not path:
+        yield start, end if end is not None else len(buf)
+        return
+    for typ, s, e in iter_boxes(buf, start, end):
+        if typ == path[0]:
+            yield from find(buf, path[1:], s, e)
+
+
+class InitInfo:
+    def __init__(self, data: bytes):
+        self.data = data
+        self.video_tracks: set[int] = set()
+        codecs = []
+        for s, e in find(data, [b"moov", b"trak"]):
+            track_id = None
+            for ts, te in find(data, [b"tkhd"], s, e):
+                ver = data[ts]
+                track_id = struct.unpack_from(">I", data, ts + (20 if ver == 1 else 12))[0]
+            handler = None
+            for hs, he in find(data, [b"mdia", b"hdlr"], s, e):
+                handler = data[hs + 8:hs + 12]
+            for ss, se in find(data, [b"mdia", b"minf", b"stbl", b"stsd"], s, e):
+                for typ, es, ee in iter_boxes(data, ss + 8, se):
+                    if typ in (b"avc1", b"avc3"):
+                        for t2, cs, ce in iter_boxes(data, es + 78, ee):
+                            if t2 == b"avcC":
+                                codecs.append("%s.%02X%02X%02X" % (typ.decode(), data[cs + 1], data[cs + 2], data[cs + 3]))
+                    elif typ == b"mp4a":
+                        codecs.append("mp4a.40.2")
+            if handler == b"vide" and track_id is not None:
+                self.video_tracks.add(track_id)
+        if not codecs:
+            raise Mp4Error("코덱 정보 없음")
+        self.mime = 'video/mp4; codecs="%s"' % ",".join(codecs)
+
+
+def fragment_is_key(buf: bytes, video_tracks: set[int]) -> bool:
+    """moof 안의 영상 트랙 첫 샘플이 키프레임이면 True."""
+    for s, e in find(buf, [b"moof", b"traf"]):
+        track_id, default_flags = None, None
+        for ts, te in find(buf, [b"tfhd"], s, e):
+            flags = int.from_bytes(buf[ts + 1:ts + 4], "big")
+            track_id = struct.unpack_from(">I", buf, ts + 4)[0]
+            o = ts + 8
+            if flags & 0x1:
+                o += 8
+            if flags & 0x2:
+                o += 4
+            if flags & 0x8:
+                o += 4
+            if flags & 0x10:
+                o += 4
+            if flags & 0x20:
+                default_flags = struct.unpack_from(">I", buf, o)[0]
+        if video_tracks and track_id not in video_tracks:
+            continue
+        for rs, re in find(buf, [b"trun"], s, e):
+            flags = int.from_bytes(buf[rs + 1:rs + 4], "big")
+            count = struct.unpack_from(">I", buf, rs + 4)[0]
+            o = rs + 8
+            if flags & 0x1:
+                o += 4
+            if flags & 0x4:
+                first = struct.unpack_from(">I", buf, o)[0]
+            elif flags & 0x400 and count:
+                skip = (4 if flags & 0x100 else 0) + (4 if flags & 0x200 else 0)
+                first = struct.unpack_from(">I", buf, o + skip)[0]
+            elif default_flags is not None:
+                first = default_flags
+            else:
+                return False
+            return not (first & 0x10000)
+    return False
+
+
+class Viewer:
+    def __init__(self):
+        self.q: queue.Queue = queue.Queue(VIEWER_QUEUE)
+        self.mime: str | None = None
+        self.closed = False
+        self.started = False   # 키프레임 조각을 받았는지(그 전 조각은 보내지 않음)
+        self.ready = threading.Event()
+
+    def push(self, item) -> bool:
+        if self.closed:
+            return False
+        try:
+            self.q.put_nowait(item)
+            return True
+        except queue.Full:
+            self.close()
+            return False
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        self.ready.set()
+        try:
+            while True:
+                self.q.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            self.q.put_nowait(None)
+        except queue.Full:
+            pass
+
+
+class LiveRelay:
+    """화질 하나(lq 또는 hq)의 중계."""
+
+    def __init__(self, cam, quality: str):
+        self.cam = cam
+        self.quality = quality
+        self.lock = threading.Lock()
+        self.viewers: set[Viewer] = set()
+        self.init: InitInfo | None = None
+        self.gop: list[bytes] = []
+        self.thread: threading.Thread | None = None
+        self.last_viewer = time.monotonic()
+        self.connected = False
+
+    def join(self) -> Viewer:
+        v = Viewer()
+        with self.lock:
+            self.viewers.add(v)
+            self.last_viewer = time.monotonic()
+            if self.init:
+                v.mime = self.init.mime
+                v.push(self.init.data)
+                for f in self.gop:
+                    v.push(f)
+                v.started = bool(self.gop)
+                v.ready.set()
+            if not self.thread or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, name=f"live-{self.quality}", daemon=True)
+                self.thread.start()
+        return v
+
+    def leave(self, v: Viewer):
+        v.close()
+        with self.lock:
+            self.viewers.discard(v)
+            self.last_viewer = time.monotonic()
+
+    def viewer_count(self) -> int:
+        with self.lock:
+            return len(self.viewers)
+
+    def _idle(self) -> bool:
+        with self.lock:
+            return not self.viewers and time.monotonic() - self.last_viewer > IDLE_CLOSE_S
+
+    def _run(self):
+        delay = 1.0
+        while not self._idle():
+            started = time.monotonic()
+            try:
+                self._stream()
+            except (CameraUnavailable, OSError, Mp4Error) as e:
+                log.info("실시간 영상(%s) 연결 끊김: %s", self.quality, e)
+            self.connected = False
+            self._reset_viewers()
+            if self._idle():
+                break
+            if time.monotonic() - started > 30:
+                delay = 1.0
+            time.sleep(delay)
+            delay = min(delay * 2, 10.0)
+        log.info("실시간 영상(%s) 중계 멈춤(시청자 없음)", self.quality)
+
+    def _reset_viewers(self):
+        """공기계 쪽이 끊기면 init 이 바뀔 수 있으므로 시청자를 모두 끊는다(브라우저가 다시 붙음)."""
+        with self.lock:
+            for v in self.viewers:
+                v.close()
+            self.viewers.clear()
+            self.init = None
+            self.gop = []
+
+    def _stream(self):
+        resp = self.cam.request("GET", "/live", {"q": self.quality}, timeout=10)
+        conn = resp._homecam_conn
+        try:
+            if resp.status != 200:
+                raise CameraUnavailable(f"상태 {resp.status}")
+            self.connected = True
+            log.info("실시간 영상(%s) 연결", self.quality)
+            pending = b""
+            init_parts: list[bytes] = []
+            while True:
+                if self._idle():
+                    return
+                hdr = _read_exact(resp, 8)
+                size, typ = struct.unpack(">I4s", hdr)
+                if size == 1:
+                    ext = _read_exact(resp, 8)
+                    size = struct.unpack(">Q", ext)[0]
+                    hdr += ext
+                if size < len(hdr) or size > 64 * 1024 * 1024:
+                    raise Mp4Error("박스 크기 오류")
+                box = hdr + _read_exact(resp, size - len(hdr))
+                if self.init is None:
+                    if typ == b"moof":
+                        raise Mp4Error("init 세그먼트 없이 조각이 왔습니다")
+                    init_parts.append(box)
+                    if typ == b"moov":
+                        info = InitInfo(b"".join(init_parts))
+                        self._set_init(info)
+                    continue
+                if typ == b"moof":
+                    pending = box
+                elif typ == b"mdat" and pending:
+                    self._fragment(pending + box)
+                    pending = b""
+                elif typ in (b"styp", b"sidx", b"prft"):
+                    continue
+        finally:
+            conn.close()
+
+    def _set_init(self, info: InitInfo):
+        with self.lock:
+            self.init = info
+            self.gop = []
+            for v in self.viewers:
+                v.mime = info.mime
+                v.push(info.data)
+                v.ready.set()
+
+    def _fragment(self, frag: bytes):
+        key = fragment_is_key(frag, self.init.video_tracks if self.init else set())
+        with self.lock:
+            if key:
+                self.gop = [frag]
+            elif self.gop:
+                self.gop.append(frag)
+                if len(self.gop) > GOP_LIMIT:
+                    self.gop = []
+            dead = []
+            for v in self.viewers:
+                if not v.started:
+                    if not key:
+                        continue
+                    v.started = True
+                if not v.push(frag):
+                    dead.append(v)
+            for v in dead:
+                self.viewers.discard(v)
+
+
+def _read_exact(resp, n: int) -> bytes:
+    out = bytearray()
+    while len(out) < n:
+        chunk = resp.read(n - len(out))
+        if not chunk:
+            raise CameraUnavailable("스트림이 끝났습니다")
+        out += chunk
+    return bytes(out)

@@ -1,0 +1,293 @@
+# 공기계 홈캠 앱 (android-app)
+
+공기계(Galaxy S20 Ultra, Android 13)에서 돌아가는 홈캠 앱이다. 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장, RPi용 IFC 서버, WebRTC 영상통화를 맡는다.
+
+- 관련 설계: `docs/design.md` 2.1절 CAM, 3.1절 IFC, 3.4절 IFV
+- 공기계↔RPi 인터페이스(유일한 기준, PM 확정): [IFC.md](IFC.md)
+- 바탕: `prototypes/dual-encode-test/` (Camera2 세션 하나 + MediaCodec 두 개 + AAC 하나)
+- 상태: 1차 구현. 빌드와 단위 시험까지 했다. **실기기 시험은 아직 안 했다**(아래 "실기기 시험 체크리스트").
+
+## 구성
+
+```mermaid
+flowchart LR
+  subgraph CAM["CameraPipeline (카메라 1대)"]
+    HQE["고화질 인코더<br/>1080p 4Mbps"]
+    LQE["저화질 인코더<br/>480p 0.5Mbps"]
+    AN["분석 ImageReader<br/>YUV 640x480"]
+    AUD["AudioCapture<br/>AAC 1회 인코딩"]
+  end
+  HQE --> PB["PreBuffer<br/>사전 버퍼"] --> REC["Recorder"]
+  LQE --> REC
+  AUD --> REC
+  REC --> FS[("rec/lq, rec/hq<br/>공기계 내부 저장소")]
+  LQE --> LIVE["LiveHub<br/>fMP4 조각"]
+  HQE --> LIVE
+  AUD --> LIVE
+  AN --> MD["MotionDetector"]
+  AUD --> SD["SoundDetector"]
+  MD --> ET["EventTracker"]
+  SD --> ET
+  ET --> REC
+  ET --> SSE["SSE detect"]
+  AN --> CALL["CallManager<br/>WebRTC"]
+  FS --> RET["Retention<br/>1분마다 정리"]
+  API["HttpServer + CamApi<br/>(IFC 서버)"] --- LIVE
+  API --- SSE
+  API --- FS
+  API --- CALL
+  RPI["RPi"] -->|"X-Cam-Token"| API
+```
+
+| 파일 | 역할 | 설계 항목 |
+|---|---|---|
+| `CamService.kt` | 포그라운드 서비스. 모든 부품을 묶고 IFC 백엔드(`CamBackend`)를 구현 | CAM-01~08 |
+| `media/CameraPipeline.kt` | Camera2 세션 하나에 고화질·저화질 인코더와 분석용 ImageReader 연결 | CAM-01, CAM-03 |
+| `media/Encoders.kt` | H.264 인코더, 마이크 + AAC 인코더(PCM은 소리 감지로도 넘김) | CAM-03 |
+| `media/MuxerSegment.kt` | MediaMuxer로 MP4 파일 하나 쓰기 | CAM-05 |
+| `media/LiveHub.kt` | 실시간 fMP4 스트림(화질별) | CAM-06, IFC-01 |
+| `core/Recorder.kt` | 저화질 60초 분할, 고화질 이벤트 파일(사전 버퍼 포함) | CAM-03~05 |
+| `core/Media.kt` | 패킷, 사전 버퍼(키프레임 단위), Annex-B → AVCC 변환 | CAM-04 |
+| `core/Fmp4.kt` | 조각 MP4 작성기와 GOP 단위 조각 만들기 | IFC-01 |
+| `core/Detectors.kt` | 움직임·소리 감지, 이벤트 묶기, 감지 알림 간격 제한, 과열 관리 | CAM-02, CAM-04, CAM-08 |
+| `core/Recordings.kt` | 녹화 이름 규칙, 목록(색인), 보관 정책 | CAM-05, IFC-03 |
+| `core/CamConfig.kt` | 설정 항목, 부분 변경, 값 검사 | IFC-07 |
+| `http/HttpServer.kt` | 작은 HTTP/1.1 서버(Range, chunked 지원) | IFC |
+| `http/CamApi.kt` | IFC 엔드포인트, 토큰 확인 | IFC-01~09, IFV-01 |
+| `http/Broadcast.kt` | 여러 연결로 나눠 보내기(실시간, SSE). 느린 연결은 끊음 | IFC-01, IFC-02 |
+| `call/CallManager.kt` | WebRTC 영상통화. 허용 상태일 때만 한 통화 | CAM-07, IFV |
+| `Launcher.kt` | 부팅 뒤 자동 시작 | CAM-08, REL-01 |
+| `Stores.kt` | 토큰·포트(SharedPreferences), 설정 파일(JSON) | IFC-09, TBD-09 |
+| `MainActivity.kt` | 설치·점검 화면(토큰 입력, 권한, 시작·중지) | — |
+
+- `core/`와 `http/`는 안드로이드 API를 쓰지 않는다. 그래서 JVM 단위 시험으로 확인할 수 있다.
+
+## 동작 요약
+- **녹화(REC-01~04)**
+  - 저화질은 항상 녹화한다. 60초가 지난 뒤 첫 키프레임에서 다음 파일로 넘어간다.
+  - 고화질은 항상 인코딩해 메모리 사전 버퍼에 7초(사전 5초 + 여유 2초)를 들고 있는다.
+  - 감지가 생기면 감지 5초 전 키프레임부터 파일로 쓴다. 마지막 감지 뒤 10초가 지나면 닫는다. 최대 10분이면 끊고 새 파일로 이어 간다.
+  - 쓰는 중에는 `.part` 이름이다. 닫을 때 시작·끝 시각이 든 이름으로 바꾼다. 비정상 종료로 남은 `.part`는 다음 시작 때 지운다.
+- **파일 이름(TBD-07 승인)**
+  - 저화질: `rec/lq/<UTC 날짜>/lq_<시작ms>_<끝ms>.mp4`
+  - 고화질: `rec/hq/<UTC 날짜>/hq_<시작ms>_<끝ms>_<원인>_<이벤트 시작ms>.mp4`
+    - 원인: `m` 움직임, `s` 소리, `ms` 둘 다
+    - 시작ms는 사전 버퍼를 포함한 녹화 시작, 이벤트 시작ms는 첫 감지 시각이다.
+    - 이벤트 ID는 `ev_<이벤트 시작ms>`다. 감지 메시지와 고화질 목록에 같은 값이 들어간다.
+  - 이름만으로 목록을 만들 수 있어 DB가 없다.
+- **감지(CAM-02)**
+  - 움직임: 분석 프레임을 10fps로, 64x48 격자 밝기를 배경과 비교한다. 두 번 연속 넘어야 감지로 본다. 화면 80% 이상이 한꺼번에 바뀌면 조명 변화로 보고 무시한다.
+  - 감지 영역: 8x6 격자(`motion_zones`, 48글자 `0`/`1`)
+  - 소리(TBD-14 1차 승인: 음량 기준): 100ms 단위 RMS가 `sound_threshold_dbfs`(기본 -35)를 `sound_min_ms`(기본 500ms) 이상 넘으면 감지
+- **보관(REC-06, REC-08, TBD-08 승인)**
+  - 전체 64GB 중 저화질 38GB, 고화질 26GB(나머지)
+  - 저화질은 7일이 지났거나 38GB를 넘으면 오래된 것부터 지운다. 일수와 용량 중 먼저 걸리는 쪽을 따른다.
+  - 고화질은 26GB를 넘으면 오래된 것부터 지운다.
+  - 기기 여유 공간이 2GB보다 작으면 화질과 상관없이 가장 오래된 것부터 지운다.
+  - 1분마다, 그리고 설정을 바꿀 때 정리한다.
+- **과열 관리(HW-01)**: `thermal_status`가 3(심함) 이상으로 30초 이어지면 고화질 인코더를 끈다. 1(약함) 이하로 5분 이어지면 다시 켠다. 끈 동안에는 고화질 이벤트 파일이 생기지 않는다(저화질은 계속).
+- **영상통화(CAM-07, VIEW-08)**: 스마트폰 브라우저와 공기계 앱이 집 안에서 WebRTC로 직접 연결한다. RPi는 시그널링만 전달한다.
+  - 카메라: 분석용 출력(YUV 640x480)을 15fps로 통화 영상에 넘긴다. 녹화 인코더는 건드리지 않는다.
+  - 마이크: 한 곳만 연다. 통화가 시작되면 앱이 직접 연 마이크를 닫고, WebRTC가 연 마이크(VOICE_COMMUNICATION)의 PCM을 받아 같은 AAC 인코더와 소리 감지에 넣는다. 통화가 끝나면 다시 직접 연다.
+    - 넘겨받는 틈은 무음으로 채우고, 시각이 0.2초 넘게 어긋나면 실제 시계에 다시 맞춘다(`PtsClock`).
+  - 스피커: 통화 중에는 통화 모드로 바꾸고 내장 스피커로 최대 음량을 낸다. 끝나면 되돌린다.
+  - 에코: 하드웨어 에코 제거(VOICE_COMMUNICATION)를 쓴다. 없으면 WebRTC 소프트웨어 에코 제거가 대신 동작한다. 잡음 억제는 꺼서 울음소리가 깎이지 않게 한다.
+  - 허용이 꺼지면 새 통화만 막고 진행 중인 통화는 유지한다(IFV-04). 허용은 스위치를 켠 뒤 1분이며, 시간은 RPi가 잰다.
+- **동작 유지(REL-01, REL-02)**
+  - 포그라운드 서비스(camera|microphone), 부분 웨이크락, Wi-Fi 고성능 잠금을 쓴다.
+  - 부팅이 끝나면 화면을 띄우고, 화면이 서비스를 시작한다. Android 11부터는 백그라운드에서 시작한 서비스가 카메라를 못 쓰기 때문이다(TBD-13 승인). "다른 앱 위에 표시" 권한이 있어야 한다.
+  - 카메라 오류가 나면 5초, 10초, … 최대 60초 간격으로 다시 시도한다.
+
+## IFC 서버 (공기계 쪽)
+- RPi 서버 담당과 합의한 안이다(2026-12-04). PM 확정 전이다.
+  - 실시간 방식(fMP4 + MSE)은 PM이 앞서 채택한 mediamtx(RTSP + WebRTC) 안과 다르다. PM 결정에 따라 바뀔 수 있다.
+- 공기계는 HTTP 서버만 한다. RPi가 항상 요청한다.
+- 모든 요청에 `X-Cam-Token` 헤더가 필요하다. 틀리면 401, 토큰을 아직 안 정했으면 503이다. 쿼리 문자열의 토큰은 받지 않는다.
+- 시각은 모두 Unix epoch 밀리초다. 오류는 `{"ok":false,"error":"<코드>"}`다.
+
+| ID | 요청 | 응답 |
+|---|---|---|
+| IFC-01 | `GET /live?q=lq\|hq` | fMP4 스트림(chunked). init 세그먼트 뒤, 키프레임으로 시작하는 조각부터 보낸다. 조각은 0.5초 이하(키프레임 1초 간격은 그대로). 코덱 문자열은 `X-Codecs` 헤더 |
+| IFC-02, 05, 08 | `GET /events/stream` | SSE. `status`(연결 직후, 10초마다), `detect`(감지마다, 종류별 1초에 한 번까지), `heartbeat`(5초 동안 보낸 것이 없을 때) |
+| IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `{"ok":true,"q":"hq","items":[{"id","start_ms","end_ms","bytes","triggers","event_id"}]}` (`triggers`, `event_id`는 hq만) |
+| IFC-04 | `GET /recordings/{id}.mp4` | MP4 파일. `Range` 지원(206, 416) |
+| IFC-04 | `GET /recordings/{id}/thumb.jpg` | 첫 화면 썸네일(가로 320) |
+| IFC-05 | `GET /status` | 상태 JSON(아래) |
+| IFC-06 | `GET`/`PUT /call-enable` `{"enabled":true}` | `{"enabled":true}`. 앱 시작 때는 false |
+| IFC-07 | `GET`/`PUT /config` | 전체 설정(`version` 포함). `PUT`은 바꿀 필드만 보내도 된다. `version`을 함께 보내면 지금 값과 다를 때 409. 성공하면 `version`이 1 오른다. 틀린 값이면 400과 `out_of_range:<필드>` 같은 코드 |
+| IFV-01 | `POST /call/offer` `{"sdp":"..."}` | `{"sdp":"<answer>"}`. 허용 꺼짐 403, 통화 중 409 |
+| IFV | `POST /call/hangup` | `{"ok":true}` |
+
+- 감지 메시지: `{"type":"motion","seq":12,"ts_ms":1733300000000,"level":37,"event_id":"ev_1733300000000"}`
+  - 같은 이벤트 동안은 같은 `event_id`가 종류별로 1초에 한 번까지 온다. 이벤트가 최대 길이(10분)로 나뉘면 새 `event_id`가 된다.
+  - RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(알림 반복 방지, NOTI-02).
+  - `seq`는 종류별로 공기계가 매긴다. 앱이 다시 시작하면 1부터라 RPi 판정에는 쓰지 않는다.
+  - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
+- 상태 필드: `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`
+- 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
+
+- H.264 설정: 두 인코더 모두 B프레임 없음, 키프레임 1초
+  - 저화질(녹화와 실시간): Constrained Baseline 우선, 안 되면 Baseline
+  - 고화질(녹화 전용): High 우선, 안 되면 Main
+  - 인코더가 실제로 쓴 프로파일은 `X-Codecs`(`avc1.42…` = Baseline 계열)로 확인할 수 있다.
+- MP4 녹화 파일은 MediaMuxer가 `moov`를 파일 끝에 둔다. Range 요청으로 재생에는 문제가 없지만, 시작이 늦으면 앞으로 옮기는 방법을 검토한다.
+
+## 빌드
+- 도구: AGP 9.5.3(Kotlin 내장), Gradle 9.9.3(래퍼 포함), compileSdk 37, targetSdk 33, minSdk 29. JDK는 Android Studio의 JBR을 쓴다.
+- `local.properties`에 SDK 경로가 있어야 한다(시험 앱과 같은 파일).
+- 라이브러리: `io.getstream:stream-webrtc-android`(Google libwebrtc 배포판). `arm64-v8a`만 넣는다.
+
+```powershell
+$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat assembleDebug
+```
+- 결과물: `app/build/outputs/apk/debug/app-debug.apk` (약 15MB)
+
+## 단위 시험
+```powershell
+$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
+```
+- 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
+- 현재 36개 모두 통과한다.
+
+| 시험 파일 | 확인하는 것 |
+|---|---|
+| `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리 |
+| `RecorderTest.kt` | 저화질 60초 분할, 고화질 이벤트가 감지 5초 전 키프레임부터 시작, 이벤트 ID, 사전 버퍼가 없을 때, 영상 없는 이벤트 |
+| `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 0.5초 이하 조각과 키프레임 표시 |
+| `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 실시간 스트림이 키프레임 조각부터 시작 |
+
+## 공기계에 설치하기
+1. 공기계에서 USB 디버깅을 켜고 PC에 연결한다(시험 앱 README와 같음).
+2. 설치한다.
+   ```powershell
+   $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat installDebug
+   ```
+3. 앱을 열고 "설치 점검"을 모두 채운다.
+   - 권한 허용(카메라, 마이크, 알림)
+   - 배터리 최적화 예외 요청
+   - 다른 앱 위에 표시 허용(자동 시작용)
+4. 토큰을 넣고 저장한다. RPi에 넣은 값과 같아야 한다. 16글자 이상의 임의 값으로 하고 다른 곳에 쓰지 않는다.
+5. **시작**을 누른다. 한 번 시작하면 재부팅 뒤에도 자동으로 시작한다. **중지**를 누르면 자동 시작도 꺼진다.
+6. 공기계 설정에서 직접 할 것
+   - 배터리 → 배터리 보호(충전 제한) 켜기(HW-01)
+   - 배터리 → 백그라운드 사용 제한 → "사용하지 않는 앱을 절전 상태로 전환" 끄기, 이 앱을 "절전 예외 앱"에 넣기(REL-02)
+   - 화면 잠금 "없음"(재부팅 뒤 자동 시작에 필요)
+   - 공유기에서 공기계 주소를 DHCP 예약으로 고정(IFC-10, [IFC.md](IFC.md))
+
+**PC에서 빠르게 확인하기** (공기계와 같은 네트워크. 주소와 토큰은 직접 넣는다)
+```powershell
+curl.exe -H "X-Cam-Token: <토큰>" http://<공기계 주소>:8080/status
+```
+```powershell
+curl.exe -N -H "X-Cam-Token: <토큰>" http://<공기계 주소>:8080/events/stream
+```
+```powershell
+curl.exe -H "X-Cam-Token: <토큰>" "http://<공기계 주소>:8080/recordings?q=lq"
+```
+```powershell
+curl.exe -H "X-Cam-Token: <토큰>" http://<공기계 주소>:8080/live?q=lq -o live.mp4
+```
+
+## 실기기 시험 체크리스트
+공기계가 준비되면 위에서부터 차례로 한다. PM이 사용자와 함께 진행하고, 결과는 항목 ID별로 PM에게 남긴다.
+- 합격 기준을 못 넘기면 그 자리에서 멈추고 결과(로그, 파일, `/status` 기록)를 앱 담당에게 넘긴다. 뒤 단계는 앞 단계가 합격한 뒤에 한다.
+- 기준 수치는 PM이 승인한 1차 기준이다. 첫 실기기 시험 결과를 보고 PM이 조정할 수 있다.
+
+```mermaid
+flowchart LR
+  P["준비<br/>RT-00"] --> S1["1단계: 시험 앱<br/>RT-01·02"]
+  S1 --> S2["2단계: 홈캠 앱 기본<br/>RT-10~13"]
+  S2 --> D["감지<br/>RT-20·21"]
+  D --> L["실시간<br/>RT-30·31"]
+  L --> C["영상통화<br/>RT-40~43"]
+  C --> B["재부팅<br/>RT-50"]
+  B --> N["장시간<br/>RT-60"]
+```
+
+### 준비
+- [ ] **RT-00 준비**
+  - 공기계: 배터리 보호(85% 제한) 켜고 충전기 연결, 화면 잠금 없음, 자동 시간 켬
+  - PC: `adb`로 공기계가 보임, 공기계와 같은 Wi-Fi
+  - 시험 중 `/status`를 10초마다 기록해 둔다. 주소와 토큰은 직접 넣는다.
+    ```powershell
+    while ($true) { $s = curl.exe -s -H "X-Cam-Token: <토큰>" http://<공기계 주소>:8080/status; "$(Get-Date -Format s) $s" | Add-Content status-log.txt; Start-Sleep 10 }
+    ```
+
+### 1단계: 시험 앱으로 두 화질 동시 인코딩(RISK-01)
+절차와 결과 파일은 `prototypes/dual-encode-test/README.md`를 따른다.
+- [ ] **RT-01 60분 시험**
+  - 합격: 두 인코더 평균 29fps 이상, 25fps 미만 구간이 연속 30초 이상 없음, 두 인코더 `hw=true`, `thermal_status` 2 이하, 배터리 42℃ 이하, 두 파일 재생되고 소리가 맞음
+- [ ] **RT-02 8시간 시험(밤새)**
+  - 합격: RT-01 기준을 8시간 내내 유지. 저화질 크기가 시간당 약 0.22GB 수준
+  - 불합격이면 시험 앱 README의 조정 순서(720p → 15~20fps → …)대로 PM이 정한다. 2단계로 넘어가지 않는다.
+
+### 2단계: 홈캠 앱(RISK-01 2단계, RISK-08)
+설치와 설정은 위 "공기계에 설치하기"를 따른다. 기본 설정으로 시작한다.
+
+**기본 녹화**
+- [ ] **RT-10 카메라 출력 3개**
+  - 방법: **시작**을 누르고 화면의 상태 문구와 `/status`를 본다.
+  - 합격: `camera_running`이 true, 오류 없음. `session_config_failed`가 나오면 불합격(알려진 위험 1번)
+- [ ] **RT-11 두 화질 fps**
+  - 방법: 10분 동안 `/status` 기록
+  - 합격: `lq_fps`, `hq_fps` 모두 29 이상
+- [ ] **RT-12 저화질 녹화 파일**
+  - 방법: 10분 뒤 파일을 가져와 재생한다.
+    ```powershell
+    adb pull /sdcard/Android/data/com.homecam.cam/files/rec/ ./rec/
+    ```
+  - 합격: 60초 파일이 빈틈없이 이어짐(앞 파일 끝 시각 = 다음 파일 시작 시각), 모두 재생됨, 카메라 앞에서 손뼉을 쳤을 때 소리와 영상이 맞음
+- [ ] **RT-13 사전 버퍼와 고화질 이벤트 파일**
+  - 방법: 30초 동안 아무도 없게 한 뒤 카메라 앞에서 손을 흔들고 나간다. 1분 뒤 파일을 가져온다.
+  - 합격: 고화질 파일 1개가 생기고, 손이 보이기 약 5초 전부터 시작해 마지막 움직임 약 10초 뒤에 끝남. 파일 이름 원인이 `m`
+
+**감지**
+- [ ] **RT-20 움직임 감지**
+  - 방법: 사람이 카메라 앞을 3번 지나감. 이어서 빈 방(조명 켬·끔 1번씩 포함)으로 1시간
+  - 합격: 3번 모두 감지(`/events/stream`의 `detect`). 빈 방 1시간 잘못된 감지 2번 이하, 조명 켬·끔에 감지되지 않음
+- [ ] **RT-21 소리 감지**
+  - 방법: 공기계에서 2m 떨어져 손뼉 3번, 스마트폰으로 아기 울음 소리를 보통 음량으로 10초 재생
+  - 합격: 둘 다 감지. 조용한 방 1시간 잘못된 감지 2번 이하. 아니면 `sound_threshold_dbfs`를 조정해 다시 하고 값을 기록
+
+**실시간**
+- [ ] **RT-30 실시간 지연**
+  - 방법: RPi 웹 화면에서 저화질 실시간 시청. 카메라 앞에 초 단위 시계를 두고 화면과 비교
+  - 합격: 지연 1~2초(VIEW-03), 10분 동안 끊김 없음
+- [ ] **RT-31 고화질 실시간 부하**
+  - 방법: 스마트폰 2대가 RPi를 거쳐 고화질(`q=hq`)로 10분 시청. 그동안 `/status` 기록과 RPi `top` 확인
+  - 합격: `lq_fps`·`hq_fps` 29 이상 유지, 시청 화면 끊김 없음, RPi CPU 평균 70% 이하(RISK-04)
+
+**영상통화**
+- [ ] **RT-40 양방향 통화**
+  - 방법: 허브 스위치로 통화 허용 → 1분 안에 스마트폰에서 통화
+  - 합격: 영상·음성이 양쪽으로 오감, 스마트폰 목소리가 공기계 스피커로 들림, 통화 중에도 저화질 파일이 계속 생김. 허용이 꺼진 뒤 새 통화는 403, 진행 중 통화는 유지(IFV-04)
+- [ ] **RT-41 마이크 넘겨받기**
+  - 방법: 통화 시작 전 1분 ~ 끝난 뒤 1분이 들어간 저화질 파일을 재생. 통화 중 손뼉 3번
+  - 합격: 통화 시작·끝에서 무음 1초 이내, 손뼉 소리와 영상이 맞음, 통화 중 손뼉이 소리 감지됨
+- [ ] **RT-42 반향(에코)**
+  - 방법: 공기계와 같은 방, 공기계 스피커 최대 음량. 스마트폰 쪽 사람이 다른 방에서 문장 5개를 말함
+  - 합격: 스마트폰 쪽에서 자기 목소리 되울림이 들리지 않거나 아주 작음. 들리면 음량 단계를 낮춰 다시 하고 괜찮은 단계를 기록
+- [ ] **RT-43 통화 부하 10분**
+  - 방법: 통화 10분 동안 `/status` 기록, 끝나기 직전 메모리 확인
+    ```powershell
+    adb shell dumpsys meminfo com.homecam.cam
+    ```
+  - 합격: 녹화 fps 29 이상 유지, `thermal_status` 2 이하, 통화 영상이 멈추지 않음. 메모리 값은 기록만 한다.
+
+**동작 유지**
+- [ ] **RT-50 재부팅 자동 시작**
+  - 방법: 앱이 돌고 있는 상태에서 공기계를 재부팅한다. 손대지 않는다.
+  - 합격: 재부팅을 시작한 때부터 3분 안에 `/status`가 응답하고 `camera_running` true, RPi 상태 화면에서 공기계 연결됨. 3번 반복해 모두 성공
+- [ ] **RT-60 화면 끔 장시간**
+  - 방법: 화면을 끄고 설치할 자리에 두고 8시간(밤새). `/status` 기록
+  - 합격: 서비스가 계속 돎(저화질 파일이 빠짐없이 이어짐), `thermal_status` 2 이하, 배터리 42℃ 이하. 과열 보호로 고화질이 꺼진 적이 있으면 시각을 기록
+
+## 알려진 위험과 남은 일
+- **카메라 출력 3개 동시 사용**: 시험 앱은 2개였다. 분석용 YUV를 더하면 기기에 따라 세션 구성이 실패할 수 있다. 실패하면 분석 해상도를 낮추거나 저화질 인코더 입력을 분석에 함께 쓰는 방법으로 바꾼다.
+- **통화 중 녹화 소리**: 통화 중에는 에코 제거가 걸린 통화용 마이크 소리가 녹화된다. 평소(CAMCORDER)와 음색·음량이 다를 수 있어 소리 감지 문턱을 실기기에서 확인한다.
+- **통화 에코**: 공기계 스피커를 최대 음량으로 쓰므로 에코 제거가 충분한지 실기기에서 확인한다. 부족하면 음량을 낮추는 설정을 더한다.
+- **통화 영상 인코더**: WebRTC가 세 번째 영상 인코더를 쓴다(하드웨어가 없으면 소프트웨어 VP8). 녹화 두 개와 동시에 돌 때의 부하와 발열을 확인한다.
+- **크기**: WebRTC 네이티브 라이브러리가 APK에서 약 11.5MB(arm64만)다. 통화 중 메모리는 실측이 필요하다.
+- **통화 영상 화질**: 분석 프레임 640x480 15fps를 쓴다. 회전 보정은 아직 없다(공기계를 놓는 방향이 정해지면 맞춘다).
+- 과열로 고화질을 끈 동안의 이벤트는 고화질 목록에 남지 않는다. 타임라인 꺾쇠가 필요하면 이벤트 기록을 따로 둔다.
+- 녹화는 앱 전용 폴더(`Android/data/com.homecam.cam`)에 있어 앱을 지우면 함께 지워진다.

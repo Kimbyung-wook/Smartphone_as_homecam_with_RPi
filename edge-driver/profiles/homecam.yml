@@ -1,0 +1,50 @@
+# 홈캠 기기 하나. 모두 표준 capability라 커스텀 capability 등록이 필요 없다(DRV-03).
+# - motionSensor: 움직임 감지
+# - soundSensor: 소리 감지
+# - switch: 영상통화 허용 (켜짐 = 허용)
+# - contactSensor: 연결 이상 (닫힘 = 정상, 열림 = 이상)
+# - refresh: 상세 화면을 아래로 당기면 바로 다시 읽음
+name: homecam.v1
+components:
+  - id: main
+    capabilities:
+      - id: motionSensor
+        version: 1
+      - id: soundSensor
+        version: 1
+      - id: switch
+        version: 1
+      - id: contactSensor
+        version: 1
+      - id: refresh
+        version: 1
+    categories:
+      - name: MotionSensor
+preferences:
+  - name: rpiAddress
+    title: "RPi 주소 (IP:포트)"
+    description: "허브용 HTTP 주소. RPi IP:8080 형식(웹 HTTPS 포트 8443 아님)"
+    required: true
+    preferenceType: string
+    definition:
+      stringType: text
+      maxLength: 64
+      default: ""
+  - name: pollSeconds
+    title: "조회 주기 (초)"
+    description: "RPi 감지 상태를 읽는 간격. 3~600"
+    required: false
+    preferenceType: integer
+    definition:
+      minimum: 3
+      maximum: 600
+      default: 5
+  - name: hubToken
+    title: "허브 토큰"
+    description: "영상통화 허용 스위치용 공유 토큰. RPi 설정과 같은 값"
+    required: false
+    preferenceType: string
+    definition:
+      stringType: password
+      maxLength: 128
+      default: ""

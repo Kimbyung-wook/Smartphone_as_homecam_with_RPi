@@ -1,0 +1,574 @@
+"""홈캠 RPi 서버. 표준 라이브러리만 쓴다.
+
+경로
+- /hub/...     허브 Edge 드라이버(IFH). 허브 IP 허용 목록, 쓰기는 X-Hub-Token
+- /api/...     스마트폰 웹 화면(IFW). 로그인 세션 쿠키
+- 그 밖       웹 화면 정적 파일
+
+공기계(IFC)는 HTTP 서버만 한다. RPi가 클라이언트로 붙는다(camclient.py, live.py).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.cookies
+import ipaddress
+import json
+import logging
+import re
+import ssl
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import sysinfo
+from .auth import LoginLimiter, Sessions, token_equal, verify_password
+from .camclient import CameraClient, CameraEvents, CameraUnavailable
+from .live import LiveRelay
+from .config import Config
+from .state import State
+
+log = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).parent / "web"
+COOKIE = "homecam_session"
+MEDIA_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+                 ".webmanifest": "application/manifest+json"}
+PASS_MEDIA_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges",
+                      "Last-Modified", "ETag")
+SEGMENT_KEYS = ("id", "start_ms", "end_ms", "bytes")
+MAX_TIMELINE_SPAN_MS = 2 * 86400 * 1000
+HOST_HEADER = re.compile(r"^[A-Za-z0-9.\-]{1,253}(:\d{1,5})?$|^\[[0-9A-Fa-f:.]{2,45}\](:\d{1,5})?$")
+TLS_HANDSHAKE_TIMEOUT_S = 10
+
+
+def tls_context(cfg: Config) -> ssl.SSLContext:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(cfg.tls_cert_file, cfg.tls_key_file)
+    return ctx
+
+
+def tls_info(cfg: Config) -> dict:
+    """상태 화면용: 서버 인증서 남은 날, CA 지문(스마트폰에 설치한 것과 같은지 확인)."""
+    info = {"enabled": cfg.tls_enabled, "cert_days_left": None, "ca_sha256": None}
+    if not cfg.tls_enabled:
+        return info
+    try:
+        not_after = ssl._ssl._test_decode_cert(cfg.tls_cert_file)["notAfter"]  # noqa: SLF001
+        info["cert_days_left"] = int((ssl.cert_time_to_seconds(not_after) - time.time()) // 86400)
+    except Exception:  # 표준 라이브러리 내부 함수라 실패해도 서버는 돈다
+        log.warning("서버 인증서 만료일을 읽지 못했습니다")
+    try:
+        der = ssl.PEM_cert_to_DER_cert(Path(cfg.tls_ca_file).read_text(encoding="ascii"))
+        h = hashlib.sha256(der).hexdigest().upper()
+        info["ca_sha256"] = ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+    except (OSError, ValueError):
+        log.warning("CA 인증서를 읽지 못했습니다")
+    return info
+
+
+def norm_ip(ip: str) -> str:
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        return str(a.ipv4_mapped)
+    return str(a)
+
+
+class App:
+    def __init__(self, cfg: Config, state: State | None = None):
+        self.cfg = cfg
+        self.state = state or State(cfg.hold_s, cfg.camera_timeout_s, cfg.call_allow_s)
+        self.sessions = Sessions(cfg.password_hash or "unset", cfg.session_days)
+        self.limiter = LoginLimiter()
+        self.cam = CameraClient(self.state, cfg.camera_token, cfg.camera_base_url, cfg.camera_request_timeout_s)
+        self.state.on_call_change(self.cam.push_call_enabled)
+        self.events = CameraEvents(self.cam, self.state)
+        self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
+        self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
+        self.tls_info = tls_info(cfg)
+        self.static = {}
+        for p in WEB_DIR.iterdir():
+            if p.is_file() and p.suffix in CONTENT_TYPES:
+                self.static[p.name] = (p.read_bytes(), CONTENT_TYPES[p.suffix])
+
+    def start(self):
+        """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
+        if self.cfg.camera_base_url:
+            self.events.start()
+        threading.Thread(target=self._tick_loop, name="call-timer", daemon=True).start()
+
+    def _tick_loop(self):
+        # 허용 시간이 끝나면 꺼짐을 공기계에 알린다(늦어도 0.5초)
+        while True:
+            time.sleep(0.5)
+            self.state.tick()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "homecam"
+    sys_version = ""
+    app: App  # 서버를 만들 때 넣는다
+
+    # 허브가 5초마다 부르므로 접근 로그를 남기지 않는다(SD카드 쓰기 줄이기).
+    def log_message(self, fmt, *args):
+        log.debug("%s %s", self.client_ip, fmt % args)
+
+    @property
+    def client_ip(self) -> str:
+        return norm_ip(self.client_address[0])
+
+    # ---------- 응답 도우미 ----------
+    def send_json(self, status: int, obj, headers: dict | None = None):
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_bytes(self, status: int, body: bytes, ctype: str, headers: dict | None = None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def read_body(self, limit: int) -> bytes | None:
+        """본문을 읽는다. 길이가 없거나 너무 길면 응답을 보내고 None."""
+        if self.headers.get("Transfer-Encoding"):
+            self.send_json(411, {"ok": False})
+            self.close_connection = True
+            return None
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            n = -1
+        if n < 0 or n > limit:
+            self.send_json(413, {"ok": False})
+            self.close_connection = True
+            return None
+        self._body_read = True
+        return self.rfile.read(n) if n else b""
+
+    def read_json(self, limit: int):
+        raw = self.read_body(limit)
+        if raw is None:
+            return None
+        try:
+            obj = json.loads(raw or b"null")
+        except ValueError:
+            obj = None
+        if not isinstance(obj, dict):
+            self.send_json(400, {"ok": False})
+            return None
+        return obj
+
+    # ---------- 진입점 ----------
+    def do_GET(self):
+        self.route("GET")
+
+    def do_HEAD(self):
+        self.route("HEAD")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_PUT(self):
+        self.route("PUT")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+    @property
+    def is_tls(self) -> bool:
+        return isinstance(self.connection, ssl.SSLSocket)
+
+    def to_https(self) -> None:
+        """HTTP 포트로 온 웹 요청: 같은 주소의 HTTPS 포트로 보낸다(TBD-06)."""
+        host = self.headers.get("Host", "")
+        if not HOST_HEADER.match(host):
+            return self.send_json(400, {"ok": False})
+        # 포트를 떼고 HTTPS 포트를 붙인다. IPv6 는 "[주소]" 까지가 이름
+        name = host.split("]")[0] + "]" if host.startswith("[") else host.split(":")[0]
+        port = self.app.cfg.tls_port
+        self.send_response(308)
+        self.send_header("Location", f"https://{name}{'' if port == 443 else f':{port}'}{self.path}")
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def route(self, method: str):
+        url = urllib.parse.urlsplit(self.path)
+        path = url.path
+        self._body_read = False
+        self.query = urllib.parse.parse_qs(url.query)
+        try:
+            if self.app.tls_ctx and not self.is_tls and not path.startswith("/hub/"):
+                # HTTP 포트는 허브 드라이버용 /hub/ 만. 웹 화면과 API 는 HTTPS 포트로 보낸다
+                self.to_https()
+            elif self.is_tls and path.startswith("/hub/"):
+                # 허브는 HTTP 포트만 쓴다(PM 결정). HTTPS 포트에서는 받지 않는다
+                self.send_json(404, {"ok": False})
+            elif path.startswith("/hub/"):
+                self.hub(method, path)
+            elif path.startswith("/api/"):
+                self.api(method, path)
+            elif method in ("GET", "HEAD"):
+                self.static_file(path)
+            else:
+                self.send_json(405, {"ok": False})
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+            return
+        except Exception:
+            log.exception("요청 처리 실패: %s %s", method, path)
+            try:
+                self.send_json(500, {"ok": False})
+            except OSError:
+                pass
+            self.close_connection = True
+            return
+        # 본문을 읽지 않고 응답한 경우(거절 등): 작은 본문은 읽어 버려 연결을 깨끗이 닫는다.
+        # 읽지 않은 채 닫으면 Windows 등에서 RST가 나가 상대가 응답을 못 읽을 수 있다.
+        if not self._body_read and not self.close_connection:
+            try:
+                n = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                n = -1
+            if 0 < n <= 64 * 1024:
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    self.close_connection = True
+            elif n != 0:
+                self.close_connection = True
+
+    # ---------- 허브 (IFH) ----------
+    def hub(self, method: str, path: str):
+        app = self.app
+        if self.client_ip not in app.cfg.hub_allow:
+            return self.send_json(403, {"ok": False})
+        if path == "/hub/status" and method in ("GET", "HEAD"):
+            return self.send_json(200, app.state.hub_status())
+        if path == "/hub/call-enable" and method == "POST":
+            # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05).
+            if not token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token):
+                self.read_body(1024)
+                return self.send_json(401, {"ok": False})
+            body = self.read_json(1024)
+            if body is None:
+                return
+            enabled = body.get("enabled")
+            if not isinstance(enabled, bool):
+                return self.send_json(400, {"ok": False})
+            app.state.set_call_enabled(enabled)
+            return self.send_json(200, {"ok": True, "enabled": app.state.call_enabled,
+                                        "call_allow_remaining_s": app.state.call_allow_remaining_s()})
+        self.send_json(404, {"ok": False})
+
+    # ---------- 웹 API (IFW) ----------
+    def session_token(self) -> str | None:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        try:
+            c = http.cookies.SimpleCookie(raw)
+        except http.cookies.CookieError:
+            return None
+        m = c.get(COOKIE)
+        return m.value if m else None
+
+    def same_origin(self) -> bool:
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True  # 브라우저가 아닌 호출(시험 도구). 쿠키는 SameSite=Strict
+        return urllib.parse.urlsplit(origin).netloc == self.headers.get("Host")
+
+    def api(self, method: str, path: str):
+        app = self.app
+        if method in ("POST", "PUT", "DELETE") and not self.same_origin():
+            return self.send_json(403, {"ok": False})
+        if path == "/api/login" and method == "POST":
+            return self.login()
+        if not app.sessions.valid(self.session_token()):
+            return self.send_json(401, {"ok": False, "login": True})
+        if path == "/api/logout" and method == "POST":
+            app.sessions.revoke(self.session_token())
+            return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie("", 0)})
+        if path == "/api/state" and method in ("GET", "HEAD"):
+            return self.send_json(200, app.state.web_status())
+        if path == "/api/system" and method == "GET":
+            return self.send_json(200, {**sysinfo.snapshot(), "tls": app.tls_info})
+        if path == "/api/ca.crt" and method == "GET":
+            return self.ca_cert()
+        if path == "/api/timeline" and method == "GET":
+            return self.timeline()
+        if path == "/api/config":
+            if method == "GET":
+                return self.cam_json("GET", "/config")
+            if method == "PUT":
+                body = self.read_json(64 * 1024)
+                if body is None:
+                    return
+                return self.cam_json("PUT", "/config", body)
+        if path.startswith("/api/media/") and method in ("GET", "HEAD"):
+            mid = path[len("/api/media/"):]
+            return self.media(f"/recordings/{mid}.mp4", mid)
+        if path.startswith("/api/thumb/") and method == "GET":
+            mid = path[len("/api/thumb/"):]
+            return self.media(f"/recordings/{mid}/thumb.jpg", mid)
+        if path == "/api/live" and method == "GET":
+            return self.live_stream()
+        if path == "/api/call/offer" and method == "POST":
+            return self.call_offer()
+        if path == "/api/call/hangup" and method == "POST":
+            self.read_body(1024)
+            return self.cam_json("POST", "/call/hangup", {})
+        self.send_json(404, {"ok": False})
+
+    def cookie(self, value: str, max_age: int) -> str:
+        parts = [f"{COOKIE}={value}", "Path=/", "HttpOnly", "SameSite=Strict", f"Max-Age={max_age}"]
+        if self.is_tls:
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def login(self):
+        app = self.app
+        ip = self.client_ip
+        body = self.read_json(4096)
+        if body is None:
+            return
+        if app.limiter.blocked(ip):
+            return self.send_json(429, {"ok": False, "error": "잠시 뒤에 다시 시도하세요"})
+        pw = body.get("password")
+        if not isinstance(pw, str) or not app.cfg.password_hash or not verify_password(pw, app.cfg.password_hash):
+            app.limiter.failed(ip)
+            log.warning("로그인 실패")
+            return self.send_json(401, {"ok": False, "error": "비밀번호가 맞지 않습니다"})
+        app.limiter.succeeded(ip)
+        token = app.sessions.create()
+        self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
+
+    def cam_json(self, method: str, cam_path: str, body=None, params=None):
+        try:
+            status, obj = self.app.cam.json(method, cam_path, params, body)
+        except CameraUnavailable:
+            return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
+        if status >= 400:
+            err = {"ok": False, "error": "공기계가 요청을 거절했습니다"}
+            code = obj.get("error") if isinstance(obj, dict) else None
+            if isinstance(code, str) and re.fullmatch(r"[a-z_:]{1,64}", code):
+                err["code"] = code   # 공기계 오류 코드(IFC 2장). 형식이 맞을 때만 넘긴다
+            return self.send_json(502 if status >= 500 else status, err)
+        self.send_json(200, obj)
+
+    def _int_q(self, name: str) -> int | None:
+        try:
+            return int(self.query.get(name, [""])[0])
+        except ValueError:
+            return None
+
+    def timeline(self):
+        frm, to = self._int_q("from"), self._int_q("to")
+        if frm is None or to is None or not 0 < to - frm <= MAX_TIMELINE_SPAN_MS:
+            return self.send_json(400, {"ok": False})
+        cam = self.app.cam
+        try:
+            s1, lq = cam.json("GET", "/recordings", {"q": "lq", "from": frm, "to": to})
+            s2, hq = cam.json("GET", "/recordings", {"q": "hq", "from": frm, "to": to})
+        except CameraUnavailable:
+            return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
+        if s1 != 200 or s2 != 200:
+            return self.send_json(502, {"ok": False, "error": "공기계 응답 오류"})
+        self.send_json(200, {
+            "from": frm, "to": to,
+            "segments": [{k: x.get(k) for k in SEGMENT_KEYS} for x in _items(lq)],
+            # 고화질 = 이벤트 하나에 파일 하나. 타임라인의 꺾쇠로 그린다(VIEW-04)
+            "events": [{"id": x.get("id"), "event_id": x.get("event_id"),
+                        "kinds": x.get("triggers") or x.get("kinds") or [],
+                        "start_ms": x.get("start_ms"), "end_ms": x.get("end_ms"), "hq_id": x.get("id")}
+                       for x in _items(hq)],
+        })
+
+    def media(self, cam_path: str, media_id: str):
+        """녹화 구간을 공기계에서 받아 그대로 흘려보낸다. RPi에 저장하지 않는다(REC-07)."""
+        if not MEDIA_ID.match(media_id):
+            return self.send_json(400, {"ok": False})
+        headers = {}
+        if self.headers.get("Range"):
+            headers["Range"] = self.headers["Range"]
+        try:
+            resp = self.app.cam.request(self.command, cam_path, headers=headers, timeout=10)
+        except CameraUnavailable:
+            return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
+        conn = resp._homecam_conn
+        try:
+            if resp.status not in (200, 206):
+                resp.read(65536)
+                return self.send_json(404 if resp.status == 404 else 502, {"ok": False})
+            self.send_response(resp.status)
+            for h in PASS_MEDIA_HEADERS:
+                v = resp.getheader(h)
+                if v:
+                    self.send_header(h, v)
+            length_known = resp.getheader("Content-Length") is not None
+            if not length_known:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            self.send_header("Cache-Control", "private, no-store")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            while True:
+                chunk = resp.read(64 * 1024)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        finally:
+            conn.close()
+
+    # ---------- 실시간 영상: fMP4 중계 (IFC-01 → IFW-01) ----------
+    def live_stream(self):
+        q = self.query.get("q", ["lq"])[0]
+        relay = self.app.live.get(q)
+        if relay is None:
+            return self.send_json(400, {"ok": False})
+        viewer = relay.join()
+        try:
+            if not viewer.ready.wait(8) or viewer.closed or not viewer.mime:
+                return self.send_json(503, {"ok": False, "error": "실시간 영상이 없습니다"})
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("X-Homecam-Mime", viewer.mime)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            while True:
+                try:
+                    item = viewer.q.get(timeout=15)
+                except Exception:
+                    break
+                if item is None:
+                    break
+                self.wfile.write(item)
+                self.wfile.flush()
+        finally:
+            relay.leave(viewer)
+
+    # ---------- 영상통화 시그널링 전달 (IFV-01) ----------
+    def call_offer(self):
+        body = self.read_json(64 * 1024)
+        if body is None:
+            return
+        if not self.app.state.call_enabled:
+            # 공기계도 막지만 RPi에서 먼저 막는다(VIEW-08)
+            return self.send_json(403, {"ok": False, "error": "영상통화가 허용되어 있지 않습니다"})
+        sdp = body.get("sdp")
+        if not isinstance(sdp, str) or len(sdp) > 60_000:
+            return self.send_json(400, {"ok": False})
+        self.cam_json("POST", "/call/offer", {"sdp": sdp})
+
+    # ---------- CA 인증서 내려받기(로그인 뒤에만) ----------
+    def ca_cert(self):
+        path = self.app.cfg.tls_ca_file
+        if not self.app.cfg.tls_enabled or not path:
+            return self.send_json(404, {"ok": False})
+        try:
+            body = Path(path).read_bytes()
+        except OSError:
+            return self.send_json(404, {"ok": False})
+        if b"PRIVATE KEY" in body or b"-----BEGIN CERTIFICATE-----" not in body:
+            log.error("tls.ca_file 이 인증서가 아닙니다. 내려주지 않습니다")
+            return self.send_json(500, {"ok": False})
+        self.send_bytes(200, body, "application/x-x509-ca-cert", {
+            "Content-Disposition": 'attachment; filename="homecam-ca.crt"',
+            "Cache-Control": "no-store",
+        })
+
+    # ---------- 정적 파일 ----------
+    def static_file(self, path: str):
+        name = {"/": "index.html", "/login": "login.html"}.get(path, path.lstrip("/"))
+        item = self.app.static.get(name)
+        if item is None:
+            return self.send_json(404, {"ok": False})
+        body, ctype = item
+        self.send_bytes(200, body, ctype, {
+            "Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
+                                       "style-src 'self'; script-src 'self'; frame-ancestors 'none'",
+        })
+
+
+class Server(ThreadingHTTPServer):
+    """HTTP 서버. tls_ctx 가 있으면 HTTPS 서버.
+
+    TLS 핸드셰이크는 요청마다 만든 스레드 안에서 한다(느린 상대가 다른 접속을 막지 않게).
+    """
+    daemon_threads = True
+    allow_reuse_address = True
+    tls_ctx: ssl.SSLContext | None = None
+
+    def finish_request(self, request, client_address):
+        if self.tls_ctx is None:
+            return super().finish_request(request, client_address)
+        try:
+            request.settimeout(TLS_HANDSHAKE_TIMEOUT_S)
+            tls = self.tls_ctx.wrap_socket(request, server_side=True)
+            tls.settimeout(None)
+        except (OSError, ssl.SSLError):
+            self.shutdown_request(request)
+            return
+        # 감싼 소켓은 원래 소켓과 다른 객체라 여기서 닫는다(원래 소켓은 감쌀 때 떼어짐)
+        try:
+            super().finish_request(tls, client_address)
+        finally:
+            self.shutdown_request(tls)
+
+    def shutdown_request(self, request):
+        try:
+            super().shutdown_request(request)
+        except (OSError, ssl.SSLError):
+            pass
+
+
+def make_server(app: App, host: str | None = None, port: int | None = None) -> Server:
+    """HTTP 포트(server.port). HTTPS 를 켜면 허브 /hub/ 만 받고 나머지는 HTTPS 로 보낸다."""
+    handler = type("BoundHandler", (Handler,), {"app": app})
+    return Server((host or app.cfg.host, app.cfg.port if port is None else port), handler)
+
+
+def make_tls_server(app: App, host: str | None = None, port: int | None = None) -> Server:
+    """HTTPS 포트(tls.port): 스마트폰 웹 화면과 /api/."""
+    handler = type("BoundHandler", (Handler,), {"app": app})
+    srv = Server((host or app.cfg.host, app.cfg.tls_port if port is None else port), handler)
+    srv.tls_ctx = app.tls_ctx
+    return srv
+
+
+def _items(obj) -> list[dict]:
+    """공기계 목록 응답: 배열 그대로이거나 {"recordings": [...]} / {"segments": [...]} 형태."""
+    if isinstance(obj, dict):
+        for k in ("recordings", "segments", "items", "events"):
+            if isinstance(obj.get(k), list):
+                obj = obj[k]
+                break
+    return [x for x in obj if isinstance(x, dict)] if isinstance(obj, list) else []

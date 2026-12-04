@@ -1,0 +1,152 @@
+package com.homecam.cam.core
+
+import org.json.JSONObject
+
+/**
+ * 공기계 앱 설정(IFC-07). 공기계가 저장하고 RPi는 전달만 한다.
+ * 비밀값(토큰)은 여기에 넣지 않는다. 토큰은 [com.homecam.cam.Secrets]에 따로 둔다.
+ */
+data class CamConfig(
+    /** 바뀔 때마다 1씩 오른다(PUT /config의 동시 수정 방지). merge로는 바꾸지 않는다. */
+    val version: Int = 0,
+    // 화질(CAM-03). 바꾸면 촬영 파이프라인을 다시 시작한다.
+    val hqWidth: Int = 1920,
+    val hqHeight: Int = 1080,
+    val hqBitrate: Int = 4_000_000,
+    val lqWidth: Int = 848,
+    val lqHeight: Int = 480,
+    val lqBitrate: Int = 500_000,
+    val fps: Int = 30,
+    // 녹화(CAM-04, CAM-05)
+    val lqSegmentSeconds: Int = 60,
+    val preBufferSeconds: Int = 5,
+    val postRollSeconds: Int = 10,
+    val maxEventSeconds: Int = 600,
+    // 보관(REC-08, STO-02/03)
+    val totalQuotaGb: Double = 64.0,
+    val lqQuotaGb: Double = 38.0,
+    val lqRetentionDays: Int = 7,
+    val minFreeGb: Double = 2.0,
+    // 감지(CAM-02, CAP-05)
+    val motionEnabled: Boolean = true,
+    val motionSensitivity: Int = 50,
+    /** 8x6 격자의 감지 영역. 왼쪽 위부터 행 순서로 '1'=감지, '0'=제외. 48글자. */
+    val motionZones: String = "1".repeat(ZONE_COLS * ZONE_ROWS),
+    val soundEnabled: Boolean = true,
+    val soundThresholdDbfs: Double = -35.0,
+    val soundMinMs: Int = 500,
+    // 동작 유지(CAM-08)
+    val thermalGuard: Boolean = true,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("version", version)
+        put("hq_width", hqWidth); put("hq_height", hqHeight); put("hq_bitrate", hqBitrate)
+        put("lq_width", lqWidth); put("lq_height", lqHeight); put("lq_bitrate", lqBitrate)
+        put("fps", fps)
+        put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
+        put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
+        put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
+        put("lq_retention_days", lqRetentionDays); put("min_free_gb", minFreeGb)
+        put("motion_enabled", motionEnabled); put("motion_sensitivity", motionSensitivity)
+        put("motion_zones", motionZones)
+        put("sound_enabled", soundEnabled); put("sound_threshold_dbfs", soundThresholdDbfs)
+        put("sound_min_ms", soundMinMs)
+        put("thermal_guard", thermalGuard)
+    }
+
+    /** 촬영 파이프라인을 다시 만들어야 하는 항목이 바뀌었는지. */
+    fun needsPipelineRestart(other: CamConfig): Boolean =
+        hqWidth != other.hqWidth || hqHeight != other.hqHeight || hqBitrate != other.hqBitrate ||
+            lqWidth != other.lqWidth || lqHeight != other.lqHeight || lqBitrate != other.lqBitrate ||
+            fps != other.fps
+
+    val totalQuotaBytes: Long get() = (totalQuotaGb * GB).toLong()
+    val lqQuotaBytes: Long get() = (lqQuotaGb * GB).toLong()
+    val hqQuotaBytes: Long get() = totalQuotaBytes - lqQuotaBytes
+    val minFreeBytes: Long get() = (minFreeGb * GB).toLong()
+
+    fun zoneMask(): BooleanArray = BooleanArray(ZONE_COLS * ZONE_ROWS) { motionZones[it] == '1' }
+
+    companion object {
+        const val ZONE_COLS = 8
+        const val ZONE_ROWS = 6
+        const val GB = 1_000_000_000.0
+
+        /**
+         * [base]에 [patch]의 필드만 덮어쓴다(PUT /config는 일부 필드만 보내도 된다).
+         * 모르는 필드나 범위를 벗어난 값이 있으면 [ConfigException]을 던지고 아무것도 바꾸지 않는다.
+         */
+        fun merge(base: CamConfig, patch: JSONObject): CamConfig {
+            var c = base
+            for (key in patch.keys()) {
+                c = when (key) {
+                    "hq_width" -> c.copy(hqWidth = patch.int(key, 320, 3840))
+                    "hq_height" -> c.copy(hqHeight = patch.int(key, 240, 2160))
+                    "hq_bitrate" -> c.copy(hqBitrate = patch.int(key, 200_000, 20_000_000))
+                    "lq_width" -> c.copy(lqWidth = patch.int(key, 320, 1920))
+                    "lq_height" -> c.copy(lqHeight = patch.int(key, 240, 1080))
+                    "lq_bitrate" -> c.copy(lqBitrate = patch.int(key, 100_000, 4_000_000))
+                    "fps" -> c.copy(fps = patch.int(key, 10, 30))
+                    "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
+                    "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
+                    "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))
+                    "max_event_s" -> c.copy(maxEventSeconds = patch.int(key, 30, 3600))
+                    "total_quota_gb" -> c.copy(totalQuotaGb = patch.dbl(key, 1.0, 1000.0))
+                    "lq_quota_gb" -> c.copy(lqQuotaGb = patch.dbl(key, 0.5, 1000.0))
+                    "lq_retention_days" -> c.copy(lqRetentionDays = patch.int(key, 1, 365))
+                    "min_free_gb" -> c.copy(minFreeGb = patch.dbl(key, 0.5, 100.0))
+                    "motion_enabled" -> c.copy(motionEnabled = patch.bool(key))
+                    "motion_sensitivity" -> c.copy(motionSensitivity = patch.int(key, 0, 100))
+                    "motion_zones" -> c.copy(motionZones = patch.zones(key))
+                    "sound_enabled" -> c.copy(soundEnabled = patch.bool(key))
+                    "sound_threshold_dbfs" -> c.copy(soundThresholdDbfs = patch.dbl(key, -90.0, 0.0))
+                    "sound_min_ms" -> c.copy(soundMinMs = patch.int(key, 100, 10_000))
+                    "thermal_guard" -> c.copy(thermalGuard = patch.bool(key))
+                    "version" -> c // 저장된 파일에서 읽을 때만 쓴다(fromJson)
+                    else -> throw ConfigException("unknown_field:$key")
+                }
+            }
+            if (c.lqQuotaGb >= c.totalQuotaGb) throw ConfigException("lq_quota_gb_must_be_less_than_total")
+            return c
+        }
+
+        /**
+         * 저장된 설정 파일을 읽는다. 앱이 바뀌어 지금은 없는 필드가 들어 있어도 그 필드만 버리고 읽는다.
+         * (PUT /config는 [merge]를 그대로 써서 모르는 필드를 거절한다.)
+         */
+        fun fromJson(json: JSONObject): CamConfig {
+            val known = CamConfig().toJson().keys().asSequence().toSet()
+            val clean = JSONObject()
+            for (k in json.keys()) if (k in known) clean.put(k, json.get(k))
+            return merge(CamConfig(), clean).copy(version = json.optInt("version", 0))
+        }
+
+        private fun JSONObject.int(key: String, min: Int, max: Int): Int {
+            val v = opt(key)
+            if (v !is Number || v.toDouble() != Math.floor(v.toDouble())) throw ConfigException("not_integer:$key")
+            val i = v.toInt()
+            if (i < min || i > max) throw ConfigException("out_of_range:$key")
+            return i
+        }
+
+        private fun JSONObject.dbl(key: String, min: Double, max: Double): Double {
+            val v = opt(key) as? Number ?: throw ConfigException("not_number:$key")
+            val d = v.toDouble()
+            if (d.isNaN() || d < min || d > max) throw ConfigException("out_of_range:$key")
+            return d
+        }
+
+        private fun JSONObject.bool(key: String): Boolean =
+            opt(key) as? Boolean ?: throw ConfigException("not_boolean:$key")
+
+        private fun JSONObject.zones(key: String): String {
+            val s = opt(key) as? String ?: throw ConfigException("not_string:$key")
+            if (s.length != ZONE_COLS * ZONE_ROWS || s.any { it != '0' && it != '1' }) {
+                throw ConfigException("bad_zones:$key")
+            }
+            return s
+        }
+    }
+}
+
+class ConfigException(val code: String) : Exception(code)

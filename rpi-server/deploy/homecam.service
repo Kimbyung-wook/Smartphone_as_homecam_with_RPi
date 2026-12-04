@@ -1,0 +1,53 @@
+[Unit]
+Description=Homecam RPi server (home network only)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=homecam
+Group=homecam
+WorkingDirectory=/opt/homecam
+Environment=PYTHONPATH=/opt/homecam
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -P -m homecam serve --config /etc/homecam/config.toml
+Restart=always
+RestartSec=5
+# 설정 오류(종료 코드 2)는 재시작해도 소용없다
+RestartPreventExitStatus=2
+
+UMask=0077
+MemoryMax=96M
+
+# 집 안 네트워크와 자기 자신하고만 통신한다(세 겹 제한 중 두 번째, SEC-04).
+# 대역이 다르면 install.sh 가 HOMECAM_LAN 값으로 바꿔 쓴다.
+IPAddressDeny=any
+IPAddressAllow=@LAN@ 127.0.0.0/8 ::1
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# CA 개인키는 서비스가 쓰지 않는다(make-certs.sh 만 씀)
+InaccessiblePaths=-/etc/homecam/ca
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

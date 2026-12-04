@@ -1,0 +1,193 @@
+"""RPi → 공기계 호출. 공기계 앱은 HTTP 서버만 하고 RPi가 항상 클라이언트다(IFC).
+
+- 요청·응답(목록, 녹화 파일, 설정, 상태, 영상통화 허용)
+- 이벤트 스트림(SSE `GET /events/stream`): detect / status / heartbeat 를 받아 상태에 반영
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import logging
+import threading
+import time
+import urllib.parse
+
+log = logging.getLogger(__name__)
+
+SSE_READ_TIMEOUT_S = 20   # heartbeat 가 5초마다 오므로 이만큼 조용하면 끊긴 것으로 본다
+
+
+class CameraUnavailable(Exception):
+    pass
+
+
+class CameraClient:
+    def __init__(self, state, token: str, base_url: str, timeout_s: float = 4.0):
+        self.state = state
+        self.token = token
+        self.base_url = base_url
+        self.timeout_s = timeout_s
+        u = urllib.parse.urlsplit(base_url) if base_url else None
+        self._target = (u.hostname, u.port or 80) if u and u.hostname else None
+        self._push_cv = threading.Condition()
+        self._push_pending = False
+        self._push_thread: threading.Thread | None = None
+
+    def request(self, method: str, path: str, params: dict | None = None, body=None,
+                headers: dict | None = None, timeout: float | None = None):
+        """응답 객체를 돌려준다(본문은 호출한 쪽이 읽고 resp._homecam_conn 을 닫는다)."""
+        if not self._target:
+            raise CameraUnavailable("공기계 주소(camera.base_url)가 없습니다")
+        if params:
+            path = f"{path}?{urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})}"
+        h = {"X-Cam-Token": self.token, **(headers or {})}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection(*self._target, timeout=timeout or self.timeout_s)
+        try:
+            conn.request(method, path, body=data, headers=h)
+            resp = conn.getresponse()
+        except OSError as e:
+            conn.close()
+            raise CameraUnavailable(f"공기계 연결 실패: {type(e).__name__}") from e
+        resp._homecam_conn = conn
+        return resp
+
+    def json(self, method: str, path: str, params=None, body=None) -> tuple[int, object]:
+        resp = self.request(method, path, params, body)
+        try:
+            raw = resp.read(8 * 1024 * 1024)
+        except OSError as e:
+            raise CameraUnavailable("공기계 응답 읽기 실패") from e
+        finally:
+            resp._homecam_conn.close()
+        try:
+            return resp.status, json.loads(raw or b"null")
+        except ValueError as e:
+            raise CameraUnavailable("공기계 응답이 JSON 이 아닙니다") from e
+
+    def push_call_enabled(self, enabled: bool | None = None):
+        """영상통화 허용을 공기계에 알린다(IFC-06). 실패하면 다음 SSE 연결 때 다시 보낸다.
+
+        보내는 일은 스레드 하나가 차례로 한다. 보낼 때마다 그 순간의 RPi 값을 읽으므로
+        켜기·끄기가 빨리 이어져도 공기계에는 마지막 값이 남는다(순서 뒤바뀜 없음).
+        """
+        with self._push_cv:
+            self._push_pending = True
+            if self._push_thread is None:
+                self._push_thread = threading.Thread(target=self._push_loop, name="call-push", daemon=True)
+                self._push_thread.start()
+            self._push_cv.notify()
+
+    def _push_loop(self):
+        while True:
+            with self._push_cv:
+                while not self._push_pending:
+                    self._push_cv.wait()
+                self._push_pending = False
+            enabled = self.state.call_enabled
+            try:
+                status, _ = self.json("PUT", "/call-enable", body={"enabled": enabled})
+                if status >= 300:
+                    log.warning("공기계가 영상통화 허용 변경을 거절했습니다: %s", status)
+            except CameraUnavailable as e:
+                log.info("영상통화 허용 전달 실패(다시 연결될 때 보냄): %s", e)
+
+
+class CameraEvents:
+    """SSE 이벤트 스트림을 붙잡고 있는 스레드. 끊기면 1→10초 간격으로 다시 붙는다."""
+
+    def __init__(self, cam: CameraClient, state):
+        self.cam = cam
+        self.state = state
+        self.stop = threading.Event()
+        self.connected = False
+        self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def _run(self):
+        delay = 1.0
+        while not self.stop.is_set():
+            started = time.monotonic()
+            try:
+                self._session()
+            except CameraUnavailable as e:
+                if self.connected or delay == 1.0:
+                    log.info("공기계 이벤트 스트림 끊김: %s", e)
+            except (OSError, http.client.HTTPException) as e:
+                log.info("공기계 이벤트 스트림 끊김: %s", type(e).__name__)
+            self.connected = False
+            if time.monotonic() - started > 30:
+                delay = 1.0
+            self.stop.wait(delay)
+            delay = min(delay * 2, 10.0)
+
+    def _session(self):
+        resp = self.cam.request("GET", "/events/stream", headers={"Accept": "text/event-stream"},
+                                timeout=SSE_READ_TIMEOUT_S)
+        conn = resp._homecam_conn
+        try:
+            if resp.status != 200:
+                raise CameraUnavailable(f"상태 {resp.status}")
+            self.connected = True
+            log.info("공기계 이벤트 스트림 연결")
+            self.state.camera.seen()
+            # 연결 직후: RPi 기준값을 공기계에 맞추고(REL-03), 상태를 한 번 읽는다
+            self.cam.push_call_enabled(self.state.call_enabled)
+            self._fetch_status()
+            event, data = "message", []
+            while not self.stop.is_set():
+                line = resp.readline(64 * 1024)
+                if not line:
+                    raise CameraUnavailable("스트림이 끝났습니다")
+                line = line.decode("utf-8", "replace").rstrip("\r\n")
+                if not line:
+                    if data:
+                        self.handle(event, "\n".join(data))
+                    event, data = "message", []
+                elif line.startswith(":"):
+                    self.state.camera.seen()
+                elif line.startswith("event:"):
+                    event = line[6:].strip()
+                elif line.startswith("data:"):
+                    data.append(line[5:].lstrip())
+        finally:
+            conn.close()
+
+    def _fetch_status(self):
+        try:
+            status, obj = self.cam.json("GET", "/status")
+            if status == 200 and isinstance(obj, dict):
+                self.state.camera.update(obj)
+        except CameraUnavailable:
+            pass
+
+    def handle(self, event: str, raw: str):
+        """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""
+        self.state.camera.seen()
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            return
+        if not isinstance(obj, dict):
+            return
+        if event == "detect":
+            kind = obj.get("type")
+            if kind not in ("motion", "sound"):
+                return
+            ts = obj.get("ts_ms")
+            age_ms = 0
+            if isinstance(ts, int):
+                skew = time.time() * 1000 - ts
+                # 시계 차이가 크면(1분 넘게) 받은 시각을 감지 시각으로 본다
+                age_ms = int(skew) if 0 <= skew <= 60_000 else 0
+            eid = obj.get("event_id")
+            eid = eid if isinstance(eid, str) and 0 < len(eid) <= 64 else None
+            self.state.report_detection(kind, eid, age_ms, obj.get("level"))
+        elif event == "status":
+            self.state.camera.update(obj)

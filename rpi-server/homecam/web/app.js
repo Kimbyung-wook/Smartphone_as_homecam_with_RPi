@@ -1,0 +1,824 @@
+"use strict";
+// 홈캠 웹 화면: 실시간(fMP4·MSE), 저화질 타임라인과 이벤트 꺾쇠, 이벤트 고화질 재생, 영상통화(WebRTC), 설정, 상태.
+
+const $ = (id) => document.getElementById(id);
+const MIN = 60 * 1000, HOUR = 60 * MIN;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  if (r.status === 401) { location.replace("/login"); throw new Error("login"); }
+  return r;
+}
+async function apiJson(path, opts) {
+  const r = await api(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || `오류 ${r.status}`), { status: r.status, code: j.code });
+  return j;
+}
+const pad = (n) => String(n).padStart(2, "0");
+function fmtTime(ms, withSec = true) {
+  const d = new Date(ms);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}${withSec ? ":" + pad(d.getSeconds()) : ""}`;
+}
+function fmtDay(ms) {
+  const d = new Date(ms), t = new Date();
+  if (d.toDateString() === t.toDateString()) return "오늘";
+  const y = new Date(t); y.setDate(t.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return "어제";
+  return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+function fmtBytes(b) {
+  if (b == null) return "-";
+  const u = ["B", "KB", "MB", "GB", "TB"]; let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i >= 3 ? 1 : 0)} ${u[i]}`;
+}
+function fmtAgo(s) {
+  if (s == null) return "-";
+  if (s < 60) return `${Math.round(s)}초 전`;
+  if (s < 3600) return `${Math.round(s / 60)}분 전`;
+  return `${Math.round(s / 3600)}시간 전`;
+}
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------------- 탭 ----------------
+document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("nav.tabs button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("on", s.id === `tab-${b.dataset.tab}`));
+  if (b.dataset.tab === "settings") loadSettings();
+  if (b.dataset.tab === "status") refreshStatus();
+}));
+
+// ---------------- 플레이어 ----------------
+const video = $("video");
+const player = {
+  mode: "live",         // live | lq | hq
+  liveQ: "lq",          // 실시간 화질. 기본 저화질, 웹 화면에서 고화질로 바꿀 수 있다
+  retry: null, abort: null, objUrl: null, gen: 0,
+  seg: null, ev: null,
+
+  setLabel(text, live) {
+    $("label").textContent = text; $("label").classList.toggle("live", !!live);
+    const q = $("quality");
+    q.hidden = !live;
+    q.textContent = this.liveQ === "lq" ? "고화질로 보기" : "저화질로 보기";
+  },
+  setMsg(text) { $("msg").textContent = text || ""; $("msg").style.display = text ? "flex" : "none"; },
+
+  stopLive() {
+    clearTimeout(this.retry); this.retry = null;
+    this.gen++;
+    if (this.abort) { this.abort.abort(); this.abort = null; }
+    if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
+  },
+
+  async live() {
+    this.stopLive();
+    this.mode = "live"; this.seg = null; this.ev = null;
+    video.removeAttribute("src"); video.load();
+    this.setLabel(this.liveQ === "hq" ? "실시간 · 고화질" : "실시간", true); this.setMsg("연결 중…");
+    timeline.followNow();
+    return this.liveFmp4();
+  },
+
+  // 공기계 fMP4 를 RPi가 나눠 주는 것을 MSE 로 재생한다(IFW-01)
+  async liveFmp4() {
+    const MS = window.ManagedMediaSource || window.MediaSource;
+    if (!MS) { this.setMsg("이 브라우저는 실시간 영상(MSE)을 지원하지 않습니다"); return; }
+    const gen = this.gen;
+    const ctl = new AbortController(); this.abort = ctl;
+    let r;
+    try {
+      r = await api(`/api/live?q=${this.liveQ}`, { signal: ctl.signal });
+    } catch (e) {
+      if (gen === this.gen && e.message !== "login") this.scheduleRetry("실시간 영상에 연결할 수 없습니다");
+      return;
+    }
+    if (gen !== this.gen) { ctl.abort(); return; }
+    if (r.status !== 200) {
+      const j = await r.json().catch(() => ({}));
+      return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
+    }
+    const mime = r.headers.get("X-Homecam-Mime") || "";
+    if (!MS.isTypeSupported(mime)) { ctl.abort(); this.setMsg(`이 브라우저가 재생할 수 없는 형식입니다 (${mime})`); return; }
+    const ms = new MS();
+    video.disableRemotePlayback = true;
+    video.srcObject = null;
+    this.objUrl = URL.createObjectURL(ms);
+    video.src = this.objUrl;
+    await new Promise((res) => ms.addEventListener("sourceopen", res, { once: true }));
+    if (gen !== this.gen) return;
+    const sb = ms.addSourceBuffer(mime);
+    sb.mode = "segments";
+    const pending = [];
+    let started = false;
+    const pump = () => {
+      if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
+      const b = video.buffered;
+      // 지연이 쌓이면 맨 끝으로 건너뛴다(VIEW-03: 1~2초)
+      if (b.length) {
+        const end = b.end(b.length - 1);
+        if (end - video.currentTime > 1.5 || video.currentTime < b.start(0)) video.currentTime = Math.max(b.start(0), end - 0.3);
+        if (video.currentTime - b.start(0) > 30) { sb.remove(b.start(0), video.currentTime - 10); return; }
+      }
+      if (!pending.length) return;
+      const chunk = pending.length === 1 ? pending.shift() : concat(pending.splice(0));
+      try { sb.appendBuffer(chunk); } catch (e) { this.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…"); }
+    };
+    sb.addEventListener("updateend", () => {
+      if (!started && video.buffered.length) { started = true; video.play().catch(() => {}); }
+      pump();
+    });
+    try {
+      const reader = r.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || gen !== this.gen) break;
+        pending.push(value);
+        // 재생이 따라오지 못하면 조각을 버리지 말고 처음부터 다시 붙는다(버리면 MP4가 깨진다)
+        if (pending.length > 200) { this.scheduleRetry("실시간 영상이 밀려 다시 연결 중…"); break; }
+        pump();
+      }
+    } catch (_) { /* 끊김 */ }
+    if (gen === this.gen) this.scheduleRetry("실시간 영상이 끊겼습니다. 다시 연결 중…");
+  },
+
+  scheduleRetry(msg) {
+    if (this.mode !== "live") return;
+    this.setMsg(msg);
+    this.gen++;
+    if (this.abort) { this.abort.abort(); this.abort = null; }
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => { if (this.mode === "live") this.live(); }, 3000);
+  },
+
+  playFile(url, startSec) {
+    this.stopLive();
+    video.srcObject = null;
+    video.src = url;
+    this.setMsg("불러오는 중…");
+    const onMeta = () => {
+      video.removeEventListener("loadedmetadata", onMeta);
+      if (startSec > 0 && isFinite(video.duration)) video.currentTime = Math.min(startSec, Math.max(0, video.duration - 0.5));
+      video.play().catch(() => {});
+    };
+    video.addEventListener("loadedmetadata", onMeta);
+  },
+
+  segment(seg, atMs) {
+    this.mode = "lq"; this.seg = seg; this.ev = null;
+    this.setLabel(`녹화 · 저화질 · ${fmtDay(seg.start_ms)}`);
+    this.playFile(`/api/media/${encodeURIComponent(seg.id)}`, Math.max(0, (atMs - seg.start_ms) / 1000));
+  },
+
+  event(ev) {
+    if (!ev.hq_id) { this.setMsg("이 이벤트에는 고화질 녹화가 없습니다"); return; }
+    this.mode = "hq"; this.ev = ev; this.seg = null;
+    this.setLabel(`이벤트 · 고화질 · ${fmtDay(ev.start_ms)} ${fmtTime(ev.start_ms, false)}`);
+    timeline.jump(ev.start_ms);
+    this.playFile(`/api/media/${encodeURIComponent(ev.hq_id)}`, 0);
+  },
+};
+
+function concat(parts) {
+  const n = parts.reduce((a, p) => a + p.byteLength, 0), out = new Uint8Array(n);
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; }
+  return out;
+}
+video.addEventListener("playing", () => player.setMsg(""));
+video.addEventListener("error", () => {
+  if (player.mode !== "live") player.setMsg("녹화를 재생할 수 없습니다");
+  else if (player.objUrl) player.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
+});
+video.addEventListener("timeupdate", () => {
+  if (player.mode === "lq" && player.seg) timeline.follow(player.seg.start_ms + video.currentTime * 1000);
+  if (player.mode === "hq" && player.ev) timeline.follow(player.ev.start_ms + video.currentTime * 1000);
+});
+video.addEventListener("ended", () => {
+  if (player.mode !== "lq" || !player.seg) return;
+  const next = timeline.segmentAfter(player.seg);
+  if (next) player.segment(next, next.start_ms); else player.setMsg("녹화 끝");
+});
+$("unmute").addEventListener("click", () => {
+  video.muted = !video.muted;
+  $("unmute").textContent = video.muted ? "소리 켜기" : "소리 끄기";
+  video.play().catch(() => {});
+});
+$("go-live").addEventListener("click", () => player.live());
+$("quality").addEventListener("click", () => {
+  player.liveQ = player.liveQ === "lq" ? "hq" : "lq";
+  player.live();
+});
+
+// ---------------- 타임라인 ----------------
+const ZOOMS = [1000, 3000, 10000, 30000, 90000];   // 1px 당 ms
+const CHUNK = 6 * HOUR;
+
+const timeline = {
+  canvas: $("timeline"),
+  center: Date.now(), zoom: 2, live: true,
+  segs: new Map(), evs: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=실패
+  drag: null, settleTimer: null,
+
+  msPerPx() { return ZOOMS[this.zoom]; },
+  followNow() { this.live = true; this.center = Date.now(); this.draw(); },
+  follow(t) { this.live = false; if (!this.drag) { this.center = t; this.draw(); } },
+  jump(t) { this.live = false; this.center = t; this.ensure(); this.draw(); },
+
+  range() {
+    const w = this.canvas.clientWidth * this.msPerPx();
+    return [this.center - w / 2, this.center + w / 2];
+  },
+
+  ensure() {
+    const [a, b] = this.range();
+    const now = Date.now();
+    for (let c = Math.floor((a - CHUNK / 2) / CHUNK) * CHUNK; c < b + CHUNK / 2; c += CHUNK) {
+      if (c > now) break;
+      const st = this.chunks.get(c);
+      const stale = c + CHUNK > now - MIN;   // 아직 끝나지 않은 청크는 1분마다 다시 읽는다
+      if (st === 0) continue;
+      if (st === 1 && !stale) continue;
+      if (typeof st === "number" && st > 1 && now - st < (stale ? MIN : 15000)) continue;
+      this.load(c);
+    }
+  },
+
+  async load(c) {
+    this.chunks.set(c, 0);
+    try {
+      const j = await apiJson(`/api/timeline?from=${c}&to=${c + CHUNK}`);
+      for (const s of j.segments) if (s.id) this.segs.set(s.id, s);
+      for (const e of j.events) if (e.id) this.evs.set(e.id, e);
+      this.chunks.set(c, c + CHUNK > Date.now() - MIN ? Date.now() : 1);
+      this.draw(); renderEventList();
+    } catch (e) {
+      this.chunks.set(c, Date.now());
+    }
+  },
+
+  visibleEvents() {
+    const [a, b] = this.range();
+    return [...this.evs.values()].filter((e) => e.end_ms >= a && e.start_ms <= b).sort((x, y) => y.start_ms - x.start_ms);
+  },
+  segmentAt(t) {
+    for (const s of this.segs.values()) if (s.start_ms <= t && t < s.end_ms) return s;
+    return null;
+  },
+  segmentAfter(seg) {
+    let best = null;
+    for (const s of this.segs.values())
+      if (s.start_ms >= seg.end_ms - 1500 && s.id !== seg.id && (!best || s.start_ms < best.start_ms)) best = s;
+    return best;
+  },
+  nearestSegment(t) {
+    let best = null, bd = Infinity;
+    for (const s of this.segs.values()) {
+      const d = t < s.start_ms ? s.start_ms - t : (t >= s.end_ms ? t - s.end_ms : 0);
+      if (d < bd) { bd = d; best = s; }
+    }
+    return bd < 5 * MIN ? best : null;
+  },
+  eventAtX(x) {
+    const [a] = this.range(), mpp = this.msPerPx();
+    let best = null, bd = 18;
+    for (const e of this.evs.values()) {
+      const ex = (e.start_ms - a) / mpp, ex2 = (e.end_ms - a) / mpp;
+      const d = x < ex ? ex - x : (x > ex2 ? x - ex2 : 0);
+      if (d < bd) { bd = d; best = e; }
+    }
+    return best;
+  },
+
+  playAtCenter() {
+    if (this.center >= Date.now() - 5000) return player.live();
+    const s = this.segmentAt(this.center) || this.nearestSegment(this.center);
+    if (s) player.segment(s, Math.max(this.center, s.start_ms));
+    else player.setMsg("이 시각에는 녹화가 없습니다");
+  },
+
+  draw() {
+    const cv = this.canvas, dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    if (this.live) this.center = Date.now();
+    const [a, b] = this.range(), mpp = this.msPerPx(), X = (t) => (t - a) / mpp;
+    const ink = cssVar("--muted"), line = cssVar("--line"), acc = cssVar("--accent");
+    const evc = cssVar("--event"), sdc = cssVar("--sound");
+    const barY = 46, barH = 18;
+
+    // 미래 구간
+    const nowX = X(Date.now());
+    if (nowX < w) { g.fillStyle = line; g.globalAlpha = .35; g.fillRect(Math.max(0, nowX), 0, w, h); g.globalAlpha = 1; }
+
+    // 눈금
+    const steps = [MIN, 5 * MIN, 15 * MIN, 30 * MIN, HOUR, 3 * HOUR, 6 * HOUR];
+    const step = steps.find((s) => s / mpp >= 70) || 12 * HOUR;
+    const tz = new Date().getTimezoneOffset() * MIN;
+    g.font = "11px system-ui, sans-serif"; g.textBaseline = "top"; g.fillStyle = ink; g.strokeStyle = line;
+    for (let t = Math.ceil((a - tz) / step) * step + tz; t <= b; t += step) {
+      const x = Math.round(X(t)) + .5;
+      g.beginPath(); g.moveTo(x, barY + barH + 4); g.lineTo(x, h - 16); g.stroke();
+      const d = new Date(t);
+      g.fillText(d.getHours() === 0 && d.getMinutes() === 0 ? fmtDay(t) : fmtTime(t, false), x + 3, h - 15);
+    }
+
+    // 저화질 구간
+    g.fillStyle = acc;
+    for (const s of this.segs.values()) {
+      if (s.end_ms < a || s.start_ms > b) continue;
+      const x1 = Math.max(0, X(s.start_ms)), x2 = Math.min(w, X(s.end_ms));
+      g.fillRect(x1, barY, Math.max(1, x2 - x1 - (mpp < 5000 ? 1 : 0)), barH);
+    }
+    // 불러오는 중 표시
+    for (const [c, st] of this.chunks) if (st === 0 && c + CHUNK > a && c < b) {
+      g.fillStyle = ink; g.fillText("불러오는 중…", 8, 4);
+      break;
+    }
+
+    // 이벤트: 구간 띠 + 꺾쇠(⌄) 표시
+    for (const e of this.evs.values()) {
+      if (e.end_ms < a || e.start_ms > b) continue;
+      const col = (e.kinds || []).includes("motion") ? evc : sdc;
+      const x1 = X(e.start_ms), x2 = Math.max(x1 + 2, X(e.end_ms));
+      g.fillStyle = col; g.globalAlpha = .28; g.fillRect(x1, barY - 2, x2 - x1, barH + 4); g.globalAlpha = 1;
+      g.strokeStyle = col; g.lineWidth = 2.5; g.lineJoin = "round"; g.lineCap = "round";
+      const cx = x1, cy = barY - 12;
+      g.lineWidth = 3;
+      g.beginPath(); g.moveTo(cx - 8, cy - 8); g.lineTo(cx, cy); g.lineTo(cx + 8, cy - 8); g.stroke();
+      g.beginPath(); g.moveTo(cx - 8, cy - 17); g.lineTo(cx, cy - 9); g.lineTo(cx + 8, cy - 17); g.stroke();
+      g.lineWidth = 1;
+    }
+
+    // 가운데 재생 위치
+    g.strokeStyle = cssVar("--ink"); g.lineWidth = 2;
+    g.beginPath(); g.moveTo(w / 2, 6); g.lineTo(w / 2, h - 18); g.stroke(); g.lineWidth = 1;
+
+    $("when").textContent = this.live ? `실시간 · ${fmtTime(Date.now())}` : `${fmtDay(this.center)} ${fmtTime(this.center)}`;
+  },
+};
+
+(function bindTimeline() {
+  const cv = timeline.canvas;
+  cv.addEventListener("pointerdown", (e) => {
+    cv.setPointerCapture(e.pointerId);
+    timeline.drag = { x0: e.clientX, x: e.clientX, c0: timeline.center, moved: false };
+    clearTimeout(timeline.settleTimer);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    const d = timeline.drag; if (!d) return;
+    d.x = e.clientX;
+    if (Math.abs(d.x - d.x0) > 6) d.moved = true;
+    if (d.moved) {
+      timeline.live = false;
+      timeline.center = Math.min(Date.now(), d.c0 - (d.x - d.x0) * timeline.msPerPx());
+      timeline.ensure(); timeline.draw();
+    }
+  });
+  const end = (e) => {
+    const d = timeline.drag; if (!d) return;
+    timeline.drag = null;
+    if (!d.moved) {   // 누르기: 꺾쇠면 고화질, 아니면 그 시각의 저화질
+      const rect = cv.getBoundingClientRect(), x = e.clientX - rect.left;
+      const ev = timeline.eventAtX(x);
+      if (ev && e.clientY - rect.top < 70) return player.event(ev);
+      timeline.live = false;
+      timeline.center = Math.min(Date.now(), timeline.range()[0] + x * timeline.msPerPx());
+      timeline.draw();
+    }
+    timeline.settleTimer = setTimeout(() => timeline.playAtCenter(), 250);
+  };
+  cv.addEventListener("pointerup", end);
+  cv.addEventListener("pointercancel", () => { timeline.drag = null; });
+  cv.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    timeline.live = false;
+    timeline.center = Math.min(Date.now(), timeline.center + (e.deltaX || e.deltaY) * timeline.msPerPx());
+    timeline.ensure(); timeline.draw();
+    clearTimeout(timeline.settleTimer);
+    timeline.settleTimer = setTimeout(() => timeline.playAtCenter(), 400);
+  }, { passive: false });
+  $("zoom-in").addEventListener("click", () => { timeline.zoom = Math.max(0, timeline.zoom - 1); timeline.ensure(); timeline.draw(); renderEventList(); });
+  $("zoom-out").addEventListener("click", () => { timeline.zoom = Math.min(ZOOMS.length - 1, timeline.zoom + 1); timeline.ensure(); timeline.draw(); renderEventList(); });
+  window.addEventListener("resize", () => timeline.draw());
+  setInterval(() => { if (timeline.live) timeline.draw(); timeline.ensure(); }, 1000);
+})();
+
+let lastListKey = "";
+function renderEventList() {
+  const evs = timeline.visibleEvents().slice(0, 30);
+  const key = evs.map((e) => e.id).join(",");
+  if (key === lastListKey) return;
+  lastListKey = key;
+  const ul = $("event-list");
+  ul.replaceChildren();
+  if (!evs.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "보이는 구간에 이벤트가 없습니다"; ul.append(li); return; }
+  for (const e of evs) {
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.type = "button";
+    const t = document.createElement("span");
+    t.textContent = `${fmtDay(e.start_ms)} ${fmtTime(e.start_ms)} · ${Math.max(1, Math.round((e.end_ms - e.start_ms) / 1000))}초`;
+    const k = document.createElement("span"); k.className = "kinds";
+    k.textContent = (e.kinds || []).map((x) => ({ motion: "움직임", sound: "소리" }[x] || x)).join(" + ");
+    b.append(t, k);
+    b.addEventListener("click", () => player.event(e));
+    li.append(b); ul.append(li);
+  }
+}
+setInterval(renderEventList, 2000);
+
+// ---------------- 상단 상태 표시 ----------------
+function setDot(id, cls) { $(id).className = "dot" + (cls ? " " + cls : ""); }
+let lastState = null;
+async function pollState() {
+  try {
+    const s = await apiJson("/api/state");
+    lastState = s;
+    setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
+    setDot("dot-motion", s.motion === "active" ? "motion" : "ok");
+    setDot("dot-sound", s.sound === "detected" ? "sound" : "ok");
+    // 영상통화 허용(SmartThings에서 켬, RPi가 잰 남은 시간)
+    $("pill-call").hidden = !s.call_enabled;
+    $("call-left").textContent = s.call_enabled ? `${s.call_allow_remaining_s}초` : "";
+    call.refreshButton();
+    if ($("tab-status").classList.contains("on")) renderStatus(s, null);
+  } catch (_) {
+    setDot("dot-cam", "");
+  }
+}
+setInterval(pollState, 2000);
+
+// ---------------- 영상통화 (WEB-03, IFV-01) ----------------
+// 스마트폰 브라우저 ↔ 공기계 앱 WebRTC 직접 연결. RPi는 offer/answer 를 한 번 전달만 한다.
+// - ICE 후보는 다 모은 뒤 SDP 하나로 보낸다(trickle 없음, STUN/TURN 없음: 집 안 host 후보만)
+// - 마이크는 HTTPS 에서만 쓸 수 있다(TBD-06)
+const call = {
+  pc: null, local: null, offered: false, timer: null, startedAt: 0, lostTimer: null, ending: false,
+
+  canStart() {
+    return !!(lastState && lastState.call_enabled) && !this.pc;
+  },
+
+  refreshButton() {
+    const btn = $("call-start"), hint = $("call-hint");
+    if (this.pc) { btn.disabled = true; return; }
+    if (hint.dataset.sticky && Date.now() < Number(hint.dataset.sticky)) { btn.disabled = !this.canStart(); return; }
+    delete hint.dataset.sticky;
+    if (!window.isSecureContext || !navigator.mediaDevices || !window.RTCPeerConnection) {
+      btn.disabled = true;
+      hint.textContent = "영상통화는 HTTPS 주소로 접속해야 합니다(마이크 사용 조건)";
+      return;
+    }
+    btn.disabled = !this.canStart();
+    hint.textContent = lastState && lastState.call_enabled
+      ? `지금 걸 수 있습니다 (${lastState.call_allow_remaining_s}초 남음)`
+      : "SmartThings에서 \"영상통화 허용\"을 켜면 1분 동안 걸 수 있습니다";
+  },
+
+  notice(text) {
+    const hint = $("call-hint");
+    hint.textContent = text;
+    hint.dataset.sticky = String(Date.now() + 6000);
+  },
+
+  status(text) { $("call-status").textContent = text; },
+
+  async getMedia() {
+    const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        audio, video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+      });
+    } catch (e) {
+      if (e.name === "NotAllowedError" || e.name === "SecurityError") throw e;
+      return navigator.mediaDevices.getUserMedia({ audio });   // 카메라가 없거나 쓸 수 없으면 음성만 보낸다
+    }
+  },
+
+  async start() {
+    if (!this.canStart()) return;
+    this.ending = false; this.offered = false;
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    this.pc = pc;
+    this.refreshButton();
+    $("call").hidden = false;
+    $("call-time").textContent = "";
+    this.status("카메라·마이크 허락을 기다리는 중…");
+    player.stopLive(); video.pause();
+    try {
+      this.local = await this.getMedia();
+    } catch (e) {
+      return this.end(e.name === "NotAllowedError" ? "마이크 사용을 허락해야 통화할 수 있습니다" : "마이크를 쓸 수 없습니다");
+    }
+    if (this.pc !== pc) return this.stopLocal();
+    const hasVideo = this.local.getVideoTracks().length > 0;
+    $("call-local").srcObject = hasVideo ? this.local : null;
+    $("call-local").hidden = !hasVideo;
+    $("call-cam").hidden = !hasVideo;
+    $("call-mic").textContent = "마이크 끄기";
+    $("call-cam").textContent = "카메라 끄기";
+    for (const t of this.local.getTracks()) pc.addTrack(t, this.local);
+    if (!hasVideo) pc.addTransceiver("video", { direction: "recvonly" });   // 공기계 영상은 받는다
+    pc.addEventListener("track", (e) => {
+      const rv = $("call-remote");
+      rv.srcObject = e.streams[0] || new MediaStream([e.track]);
+      rv.play().catch(() => {});
+    });
+    pc.addEventListener("connectionstatechange", () => this.onState());
+
+    this.status("공기계에 거는 중…");
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      await waitIce(pc, 3000);
+    } catch (_) {
+      return this.end("통화를 준비하지 못했습니다");
+    }
+    if (this.pc !== pc) return;
+    let r, j;
+    try {
+      r = await api("/api/call/offer", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sdp: pc.localDescription.sdp }),
+      });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      return this.end(e.message === "login" ? "" : "RPi에 연결할 수 없습니다");
+    }
+    if (this.pc !== pc) return;
+    if (!r.ok) {
+      const why = {
+        403: "영상통화 허용이 꺼져 있습니다. SmartThings에서 켠 뒤 1분 안에 거세요",
+        409: "다른 사람이 통화 중입니다",
+        502: "공기계가 응답하지 않습니다",
+      }[r.status] || `통화를 시작하지 못했습니다 (${j.code || r.status})`;
+      return this.end(why);
+    }
+    this.offered = true;
+    try {
+      await pc.setRemoteDescription({ type: "answer", sdp: j.sdp });
+    } catch (_) {
+      return this.end("공기계의 응답을 읽지 못했습니다");
+    }
+    this.status("연결 중…");
+  },
+
+  onState() {
+    const pc = this.pc;
+    if (!pc) return;
+    const st = pc.connectionState;
+    if (st === "connected") {
+      clearTimeout(this.lostTimer); this.lostTimer = null;
+      if (!this.startedAt) {
+        this.startedAt = Date.now();
+        this.timer = setInterval(() => {
+          const s = Math.floor((Date.now() - this.startedAt) / 1000);
+          $("call-time").textContent = `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+        }, 1000);
+      }
+      this.status("통화 중");
+    } else if (st === "disconnected") {
+      this.status("연결이 불안정합니다…");
+      clearTimeout(this.lostTimer);
+      this.lostTimer = setTimeout(() => { if (this.pc === pc && pc.connectionState !== "connected") this.end("연결이 끊겼습니다"); }, 8000);
+    } else if (st === "failed") {
+      this.end(this.startedAt ? "연결이 끊겼습니다" : "공기계와 직접 연결하지 못했습니다(같은 Wi-Fi인지 확인하세요)");
+    }
+  },
+
+  stopLocal() {
+    if (this.local) { this.local.getTracks().forEach((t) => t.stop()); this.local = null; }
+  },
+
+  end(msg) {
+    if (this.ending) return;
+    this.ending = true;
+    const pc = this.pc;
+    this.pc = null;
+    clearInterval(this.timer); clearTimeout(this.lostTimer);
+    this.timer = null; this.lostTimer = null; this.startedAt = 0;
+    if (pc) pc.close();
+    this.stopLocal();
+    $("call-remote").srcObject = null; $("call-local").srcObject = null;
+    $("call").hidden = true;
+    if (this.offered) this.hangup();
+    this.offered = false;
+    if (msg) this.notice(msg);
+    this.refreshButton();
+    if (player.mode === "live") player.live(); else video.play().catch(() => {});
+  },
+
+  hangup() {
+    // 페이지를 닫는 중에도 가도록 keepalive. 허용이 꺼져 있어도 RPi가 전달한다
+    fetch("/api/call/hangup", {
+      method: "POST", credentials: "same-origin", keepalive: true,
+      headers: { "Content-Type": "application/json" }, body: "{}",
+    }).catch(() => {});
+  },
+};
+
+function waitIce(pc, ms) {
+  if (pc.iceGatheringState === "complete") return Promise.resolve();
+  return new Promise((res) => {
+    const done = () => { if (pc.iceGatheringState === "complete") { pc.removeEventListener("icegatheringstatechange", done); res(); } };
+    pc.addEventListener("icegatheringstatechange", done);
+    setTimeout(res, ms);   // 다 모이지 않아도 그때까지 모은 후보로 보낸다
+  });
+}
+
+$("call-start").addEventListener("click", () => call.start());
+$("call-end").addEventListener("click", () => call.end("통화를 끊었습니다"));
+$("call-mic").addEventListener("click", () => {
+  const t = call.local && call.local.getAudioTracks()[0];
+  if (!t) return;
+  t.enabled = !t.enabled;
+  $("call-mic").textContent = t.enabled ? "마이크 끄기" : "마이크 켜기";
+  $("call-mic").classList.toggle("off", !t.enabled);
+});
+$("call-cam").addEventListener("click", () => {
+  const t = call.local && call.local.getVideoTracks()[0];
+  if (!t) return;
+  t.enabled = !t.enabled;
+  $("call-cam").textContent = t.enabled ? "카메라 끄기" : "카메라 켜기";
+  $("call-cam").classList.toggle("off", !t.enabled);
+});
+window.addEventListener("pagehide", () => { if (call.pc && call.offered) call.hangup(); });
+
+// ---------------- 상태 화면 ----------------
+function kv(el, rows) {
+  el.replaceChildren();
+  for (const [k, v] of rows) {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = k; dd.textContent = v == null || v === "" ? "-" : v;
+    el.append(dt, dd);
+  }
+}
+const yesno = (v, y = "예", n = "아니오") => (v == null ? "-" : v ? y : n);
+function renderStatus(s, sys) {
+  if (s) {
+    const c = s.camera || {};
+    kv($("st-camera"), [
+      ["연결", c.ok === true ? "정상" : c.ok === false ? "끊김" : "확인 중"],
+      ["마지막 소식", fmtAgo(c.last_seen_s)],
+      ["배터리 온도", c.battery_temp_c != null ? `${c.battery_temp_c}℃` : null],
+      ["발열 단계", c.thermal_status],
+      ["배터리", c.battery_pct != null ? `${c.battery_pct}%${c.plugged ? " (전원 연결)" : ""}` : null],
+      ["남은 저장 공간", fmtBytes(c.storage_free_bytes)],
+      ["녹화 용량 한도", fmtBytes(c.quota_bytes)],
+      ["저화질 사용량", fmtBytes(c.lq_used_bytes)],
+      ["고화질 사용량", fmtBytes(c.hq_used_bytes)],
+      ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
+      ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
+      ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
+      ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
+      ["앱 버전", c.app_version],
+    ]);
+    kv($("st-detect"), [
+      ["움직임", `${s.motion === "active" ? "감지됨" : "없음"} (누적 ${s.motion_seq})`],
+      ["소리", `${s.sound === "detected" ? "감지됨" : "없음"} (누적 ${s.sound_seq})`],
+      ["영상통화 허용", `${s.call_enabled ? `켜짐 (${s.call_allow_remaining_s}초 남음)` : "꺼짐"} · SmartThings에서 켬`],
+      ["허브 마지막 조회", fmtAgo(s.hub_last_poll_s)],
+    ]);
+    kv($("st-recent"), (s.recent || []).slice(0, 10).map((r) => [
+      `${fmtDay(r.time_ms)} ${fmtTime(r.time_ms)}`, r.kind === "motion" ? "움직임" : "소리",
+    ]));
+    if (!(s.recent || []).length) kv($("st-recent"), [["없음", ""]]);
+  }
+  if (sys) {
+    kv($("st-rpi"), [
+      ["CPU 온도", sys.cpu_temp_c != null ? `${sys.cpu_temp_c}℃` : null],
+      ["부하(1분)", sys.load1],
+      ["메모리 여유", sys.mem_available_bytes != null ? `${fmtBytes(sys.mem_available_bytes)} / ${fmtBytes(sys.mem_total_bytes)}` : null],
+      ["서버 메모리", fmtBytes(sys.server_rss_bytes)],
+      ["전압 부족 기록", sys.throttled == null ? null : sys.throttled === "0x0" ? "없음" : sys.throttled],
+      ["켜진 시간", sys.uptime_s != null ? `${Math.floor(sys.uptime_s / 86400)}일 ${Math.floor(sys.uptime_s % 86400 / 3600)}시간` : null],
+    ]);
+    const t = sys.tls || {};
+    $("tls-card").hidden = !t.enabled;
+    if (t.enabled) {
+      kv($("st-tls"), [
+        ["서버 인증서 남은 기간", t.cert_days_left == null ? null
+          : `${t.cert_days_left}일${t.cert_days_left < 60 ? " (곧 만료, 갱신 필요)" : ""}`],
+        ["CA 지문(SHA-256)", t.ca_sha256],
+      ]);
+    }
+  }
+}
+async function refreshStatus() {
+  renderStatus(lastState, null);
+  try { renderStatus(null, await apiJson("/api/system")); } catch (_) {}
+}
+setInterval(() => { if ($("tab-status").classList.contains("on")) refreshStatus(); }, 10000);
+$("logout").addEventListener("click", async () => {
+  await api("/api/logout", { method: "POST" }).catch(() => {});
+  location.replace("/login");
+});
+
+// ---------------- 설정 화면 (CFG-02) ----------------
+// 필드 이름과 범위는 IFC-07(android-app/IFC.md) 표와 같다. 값 검사는 공기계가 한다.
+const SETTINGS = [
+  ["저화질 (항상 녹화)", [
+    ["lq_width", "가로(px)", "number", [320, 1920, 2]],
+    ["lq_height", "세로(px)", "number", [240, 1080, 2]],
+    ["lq_bitrate", "비트레이트(bps)", "number", [100000, 4000000, 50000]],
+    ["lq_segment_s", "파일 길이(초)", "number", [10, 600, 10]],
+  ]],
+  ["고화질 (이벤트 녹화)", [
+    ["hq_width", "가로(px)", "number", [320, 3840, 2]],
+    ["hq_height", "세로(px)", "number", [240, 2160, 2]],
+    ["hq_bitrate", "비트레이트(bps)", "number", [200000, 20000000, 100000]],
+    ["pre_buffer_s", "감지 전 저장(초)", "number", [0, 15, 1]],
+    ["post_roll_s", "감지 뒤 더 녹화(초)", "number", [2, 120, 1]],
+    ["max_event_s", "파일 최대 길이(초)", "number", [30, 3600, 30]],
+  ]],
+  ["공통", [
+    ["fps", "프레임(fps)", "number", [10, 30, 1]],
+    ["thermal_guard", "과열 시 고화질 끄기", "checkbox"],
+  ]],
+  ["감지", [
+    ["motion_enabled", "움직임 감지", "checkbox"],
+    ["motion_sensitivity", "움직임 민감도", "range", [0, 100, 1]],
+    ["sound_enabled", "소리 감지", "checkbox"],
+    ["sound_threshold_dbfs", "소리 문턱(dBFS)", "number", [-90, 0, 1]],
+    ["sound_min_ms", "문턱을 넘는 시간(ms)", "number", [100, 10000, 100]],
+  ]],
+  ["보관", [
+    ["total_quota_gb", "전체 녹화 용량(GB)", "number", [1, 1000, 1]],
+    ["lq_quota_gb", "저화질 용량(GB)", "number", [0.5, 1000, 0.5]],
+    ["lq_retention_days", "저화질 보관(일)", "number", [1, 365, 1]],
+    ["min_free_gb", "최소 여유 공간(GB)", "number", [0.5, 100, 0.5]],
+  ]],
+];
+let settingsData = null;
+async function loadSettings() {
+  const form = $("settings-form"), note = $("settings-note");
+  note.textContent = "공기계에서 읽는 중…"; $("settings-save").disabled = true;
+  try {
+    settingsData = await apiJson("/api/config");
+  } catch (e) {
+    form.replaceChildren(); note.textContent = e.message === "login" ? "" : `읽지 못했습니다: ${e.message}`; return;
+  }
+  form.replaceChildren();
+  for (const [title, fields] of SETTINGS) {
+    const fs = document.createElement("fieldset"), lg = document.createElement("legend");
+    lg.textContent = title; fs.append(lg);
+    const card = document.createElement("div"); card.className = "card"; card.style.margin = "0 16px"; card.append(fs);
+    for (const [path, label, type, opt] of fields) {
+      const val = settingsData[path];
+      if (val === undefined) continue;
+      const row = document.createElement("label"); row.className = "field";
+      const span = document.createElement("span"); span.textContent = label;
+      let input;
+      if (type === "select") {
+        input = document.createElement("select");
+        const opts = opt.map(String); if (!opts.includes(String(val))) opts.push(String(val));
+        for (const o of opts) { const op = document.createElement("option"); op.value = o; op.textContent = o; input.append(op); }
+        input.value = String(val);
+      } else {
+        input = document.createElement("input"); input.type = type;
+        if (type === "checkbox") input.checked = !!val;
+        else { input.value = val; if (opt) { input.min = opt[0]; input.max = opt[1]; input.step = opt[2]; } }
+      }
+      input.dataset.path = path; input.dataset.kind = type === "checkbox" ? "bool" : typeof val === "number" ? "num" : "str";
+      row.append(span, input); fs.append(row);
+    }
+    const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
+  }
+  note.textContent = "화질을 바꾸면 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)";
+  $("settings-save").disabled = false;
+}
+$("settings-reload").addEventListener("click", loadSettings);
+$("settings-save").addEventListener("click", async () => {
+  if (!settingsData) return;
+  // 바뀐 필드와 읽은 때의 version 만 보낸다(IFC-07: 다른 사람이 먼저 바꿨으면 409)
+  const out = { version: settingsData.version };
+  for (const el of $("settings-form").querySelectorAll("[data-path]")) {
+    const v = el.dataset.kind === "bool" ? el.checked : el.dataset.kind === "num" ? Number(el.value) : el.value;
+    if (v !== settingsData[el.dataset.path]) out[el.dataset.path] = v;
+  }
+  const note = $("settings-note");
+  if (Object.keys(out).length === 1) { note.textContent = "바뀐 값이 없습니다"; return; }
+  note.textContent = "저장 중…";
+  try {
+    settingsData = await apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out) });
+    note.textContent = "저장했습니다";
+  } catch (e) {
+    note.textContent = e.message === "login" ? "" : e.status === 409
+      ? "다른 곳에서 먼저 바꿨습니다. 다시 읽은 뒤 저장하세요"
+      : `저장하지 못했습니다: ${e.code || e.message}`;
+  }
+});
+
+// ---------------- 시작 ----------------
+timeline.ensure();
+timeline.draw();
+pollState();
+player.live();
+document.addEventListener("visibilitychange", () => {
+  if (call.pc) return;   // 통화 중에는 실시간 영상을 다시 붙이지 않는다
+  if (document.hidden && player.mode === "live") player.stopLive();
+  else if (!document.hidden && player.mode === "live") player.live();
+});
+call.refreshButton();

@@ -1,0 +1,497 @@
+package com.homecam.cam
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.media.Image
+import android.media.MediaMetadataRetriever
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.StatFs
+import android.os.SystemClock
+import android.util.Log
+import android.util.LruCache
+import com.homecam.cam.call.CallManager
+import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.DetectThrottle
+import com.homecam.cam.core.EventTracker
+import com.homecam.cam.core.MotionDetector
+import com.homecam.cam.core.Packet
+import com.homecam.cam.core.Quality
+import com.homecam.cam.core.Recorder
+import com.homecam.cam.core.Recording
+import com.homecam.cam.core.RecordingIndex
+import com.homecam.cam.core.Retention
+import com.homecam.cam.core.SegmentFactory
+import com.homecam.cam.core.SoundDetector
+import com.homecam.cam.core.ThermalGuard
+import com.homecam.cam.http.Broadcast
+import com.homecam.cam.http.CallResult
+import com.homecam.cam.http.CamApi
+import com.homecam.cam.http.CamBackend
+import com.homecam.cam.http.HttpServer
+import com.homecam.cam.http.LiveSource
+import com.homecam.cam.media.CameraPipeline
+import com.homecam.cam.media.LiveHub
+import com.homecam.cam.media.MuxerSegment
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/**
+ * 공기계 앱 본체. 포그라운드 서비스(camera|microphone)로 돌며 화면이 꺼져도 멈추지 않는다(CAM-08, REL-02).
+ * - 촬영·인코딩(CameraPipeline) → 녹화(Recorder), 실시간(LiveHub)
+ * - 감지(MotionDetector, SoundDetector) → 이벤트(EventTracker) → 고화질 녹화, RPi 알림(SSE)
+ * - 보관 정리(Retention), 과열 관리(ThermalGuard)
+ * - IFC 서버(HttpServer + CamApi), 영상통화(CallManager)
+ */
+class CamService : Service(), CamBackend {
+
+    companion object {
+        const val ACTION_START = "com.homecam.cam.START"
+        const val ACTION_STOP = "com.homecam.cam.STOP"
+        private const val TAG = "Homecam"
+        private const val CHANNEL_ID = "homecam"
+        private const val TICK_MS = 1_000L
+
+        /** 화면에 보여줄 현재 상태(MainActivity가 1초마다 읽는다). */
+        @Volatile var statusText: String = "대기"
+        @Volatile var running = false
+            private set
+    }
+
+    private lateinit var secrets: Secrets
+    private lateinit var configStore: ConfigStore
+    @Volatile private var cfg = CamConfig()
+    private lateinit var recRoot: File
+    private lateinit var index: RecordingIndex
+    private lateinit var recorder: Recorder
+    private lateinit var tracker: EventTracker
+    private lateinit var call: CallManager
+    private val motion = MotionDetector()
+    private val sound = SoundDetector()
+    private val throttle = DetectThrottle()
+    private val thermal = ThermalGuard()
+    override val events = Broadcast(queueSize = 64)
+
+    private lateinit var worker: HandlerThread
+    private lateinit var workHandler: Handler
+    private var server: HttpServer? = null
+    @Volatile private var pipeline: CameraPipeline? = null
+    @Volatile private var lqHub: LiveHub? = null
+    @Volatile private var hqHub: LiveHub? = null
+    @Volatile private var wallOffsetUs = 0L
+    @Volatile private var callEnabled = false
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var startedAtMs = 0L
+    private var ticks = 0L
+    private var frameCount = 0L
+    private var yBuf = ByteArray(0)
+    private var pipelineErrors = 0
+    private var lastFramesLq = 0L
+    private var lastFramesHq = 0L
+    @Volatile private var lqFps = 0.0
+    @Volatile private var hqFps = 0.0
+    private val thumbs = LruCache<String, ByteArray>(200)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                secrets = Secrets(this)
+                secrets.autoStart = false
+                shutdown("사용자 중지")
+                return START_NOT_STICKY
+            }
+            ACTION_START -> if (!running) startAll()
+            else -> {
+                // 시스템이 서비스를 다시 살린 경우. 백그라운드에서는 카메라를 열 수 없으므로 화면을 통해 다시 시작한다.
+                if (!running) {
+                    Launcher.launchActivity(this)
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startAll() {
+        startForegroundCompat()
+        running = true
+        startedAtMs = System.currentTimeMillis()
+        secrets = Secrets(this)
+        secrets.autoStart = true
+        configStore = ConfigStore(this)
+        cfg = configStore.load()
+        recRoot = File(getExternalFilesDir(null), "rec").apply { mkdirs() }
+        index = RecordingIndex(recRoot)
+        call = CallManager(this, object : CallManager.MicHandoff {
+            override fun onCallMic(taken: Boolean) { pipeline?.audio?.useExternal(taken) }
+            override fun onPcm(pcm: ByteArray) { pipeline?.audio?.pushExternal(pcm) }
+        })
+
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "homecam:run").apply { acquire() }
+        @Suppress("DEPRECATION")
+        wifiLock = getSystemService(WifiManager::class.java)
+            .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "homecam:wifi").apply { acquire() }
+
+        worker = HandlerThread("homecam-work").apply { start() }
+        workHandler = Handler(worker.looper)
+
+        recorder = Recorder(recRoot, index, segmentFactory(), { (it + wallOffsetUs) / 1_000 }, { cfg })
+        tracker = EventTracker(object : EventTracker.Listener {
+            override fun onEventStart(startMs: Long, trigger: String) {
+                val p = pipeline ?: return
+                recorder.startEvent(trigger, p.clockUs(), startMs)
+            }
+            override fun onEventTrigger(trigger: String) = recorder.addTrigger(trigger)
+            override fun onEventEnd(endMs: Long) = recorder.endEvent()
+        })
+
+        workHandler.post {
+            index.scan()
+            runRetention()
+            startServer()
+            startPipeline()
+            workHandler.postDelayed(::tick, TICK_MS)
+        }
+    }
+
+    private fun startServer() {
+        val api = CamApi(this) { secrets.token }
+        server = HttpServer(secrets.port, api::handle).also {
+            try {
+                it.start()
+            } catch (e: Exception) {
+                Log.e(TAG, "http start failed", e)
+                statusText = "서버 시작 실패: 포트 ${secrets.port}"
+            }
+        }
+    }
+
+    private fun segmentFactory() = SegmentFactory { file, q ->
+        val p = pipeline ?: return@SegmentFactory null
+        val vf = (if (q == Quality.LQ) p.lq else p.hq)?.outputFormat ?: return@SegmentFactory null
+        val af = p.audio?.outputFormat ?: return@SegmentFactory null
+        try { MuxerSegment(file, vf, af) } catch (e: Exception) {
+            Log.w(TAG, "muxer open failed", e)
+            null
+        }
+    }
+
+    // ---- 촬영 파이프라인 ----
+
+    private fun startPipeline() {
+        val c = cfg
+        val withHq = thermal.hqAllowed || !c.thermalGuard
+        val p = CameraPipeline(
+            context = this, cfg = c, withHq = withHq,
+            hqSink = { pk -> onHqPacket(pk) },
+            lqSink = { pk -> onLqPacket(pk) },
+            audioSink = { pk -> onAudioPacket(pk) },
+            pcmTap = ::onPcm,
+            onFrame = ::onFrame,
+            onError = { code -> workHandler.post { onPipelineError(code) } },
+        )
+        try {
+            p.start()
+            pipeline = p
+            wallOffsetUs = System.currentTimeMillis() * 1_000 - p.clockUs()
+            p.lq?.onFormat = { tryCreateHubs() }
+            p.hq?.onFormat = { tryCreateHubs() }
+            p.audio?.onFormat = { tryCreateHubs() }
+            // 통화 중에 파이프라인을 다시 만든 경우(과열, 설정 변경): 마이크는 계속 통화 쪽 것을 쓴다.
+            if (call.active) p.audio?.useExternal(true)
+            tryCreateHubs()
+            statusText = "동작 중: 고화질 ${if (withHq) p.hqSize else "꺼짐(과열)"}, 저화질 ${p.lqSize}"
+        } catch (e: Exception) {
+            Log.e(TAG, "pipeline start failed", e)
+            try { p.stop() } catch (_: Exception) {}
+            onPipelineError("start_failed")
+        }
+    }
+
+    private fun stopPipeline() {
+        val p = pipeline ?: return
+        pipeline = null
+        p.stop()
+        recorder.close()
+        lqHub?.fragments?.closeAll()
+        hqHub?.fragments?.closeAll()
+        lqHub = null
+        hqHub = null
+        motion.reset()
+    }
+
+    private fun restartPipeline() {
+        stopPipeline()
+        if (running) startPipeline()
+    }
+
+    private fun onPipelineError(code: String) {
+        if (!running) return
+        Log.w(TAG, "pipeline error: $code")
+        pipelineErrors++
+        stopPipeline()
+        val delay = minOf(60_000L, 5_000L * pipelineErrors)
+        statusText = "카메라 오류($code). ${delay / 1000}초 뒤 다시 시도"
+        workHandler.postDelayed({ if (running && pipeline == null) startPipeline() }, delay)
+    }
+
+    @Synchronized
+    private fun tryCreateHubs() {
+        val p = pipeline ?: return
+        val af = p.audio?.outputFormat ?: return
+        if (lqHub == null) p.lq?.outputFormat?.let { vf -> lqHub = runCatching { LiveHub(vf, af) }.getOrNull() }
+        if (hqHub == null) p.hq?.outputFormat?.let { vf -> hqHub = runCatching { LiveHub(vf, af) }.getOrNull() }
+    }
+
+    private fun onLqPacket(p: Packet) {
+        recorder.onLq(p)
+        lqHub?.onPacket(p)
+    }
+
+    private fun onHqPacket(p: Packet) {
+        recorder.onHq(p)
+        hqHub?.onPacket(p)
+    }
+
+    private fun onAudioPacket(p: Packet) {
+        recorder.onLq(p)
+        if (pipeline?.hq != null) recorder.onHq(p)
+        lqHub?.onPacket(p)
+        hqHub?.onPacket(p)
+    }
+
+    // ---- 감지 ----
+
+    private fun onFrame(img: Image) {
+        call.onFrame(img)
+        val c = cfg
+        if (!c.motionEnabled) return
+        // 30fps 중 10fps만 분석한다.
+        if (frameCount++ % 3 != 0L) return
+        val plane = img.planes[0]
+        val buf = plane.buffer
+        val n = buf.remaining()
+        if (yBuf.size < n) yBuf = ByteArray(n)
+        buf.get(yBuf, 0, n)
+        if (motion.process(yBuf, img.width, img.height, plane.rowStride, plane.pixelStride, c.motionSensitivity, c.zoneMask())) {
+            onDetect("motion", motion.lastLevel)
+        }
+    }
+
+    private fun onPcm(pcm: ShortArray, count: Int, rate: Int) {
+        val c = cfg
+        if (!c.soundEnabled) return
+        if (sound.process(pcm, count, rate, c.soundThresholdDbfs, c.soundMinMs)) {
+            onDetect("sound", sound.lastDbfs.toInt())
+        }
+    }
+
+    private fun onDetect(type: String, level: Int) {
+        val now = System.currentTimeMillis()
+        val eventId = synchronized(tracker) {
+            tracker.detect(type, now, cfg.maxEventSeconds * 1_000L)
+            Recording.eventId(tracker.startMs)
+        }
+        val seq = throttle.next(type, now) ?: return
+        events.publish(Broadcast.sse("detect", detectJson(type, seq, now, level, eventId)))
+    }
+
+    /**
+     * IFC-02 감지 메시지. RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(NOTI-02).
+     * 같은 이벤트 동안은 같은 `event_id`가 1초에 한 번까지 온다.
+     */
+    private fun detectJson(type: String, seq: Long, ts: Long, level: Int, eventId: String) =
+        """{"type":"$type","seq":$seq,"ts_ms":$ts,"level":$level,"event_id":"$eventId"}"""
+
+    // ---- 주기 작업 ----
+
+    private fun tick() {
+        if (!running) return
+        ticks++
+        val c = cfg
+        tracker.tick(System.currentTimeMillis(), c.postRollSeconds * 1_000L, c.maxEventSeconds * 1_000L)
+        if (ticks % 10 == 0L) {
+            updateFps()
+            checkThermal()
+            events.publish(Broadcast.sse("status", status().toString()))
+        }
+        if (ticks % 60 == 0L) runRetention()
+        if (ticks % 600 == 0L && pipeline != null) pipelineErrors = 0
+        workHandler.postDelayed(::tick, TICK_MS)
+    }
+
+    private fun updateFps() {
+        val p = pipeline
+        val lqF = p?.lq?.frames ?: 0
+        val hqF = p?.hq?.frames ?: 0
+        lqFps = ((lqF - lastFramesLq).coerceAtLeast(0)) / 10.0
+        hqFps = ((hqF - lastFramesHq).coerceAtLeast(0)) / 10.0
+        lastFramesLq = lqF
+        lastFramesHq = hqF
+    }
+
+    private fun checkThermal() {
+        if (!cfg.thermalGuard) return
+        val status = getSystemService(PowerManager::class.java).currentThermalStatus
+        if (thermal.update(status, SystemClock.elapsedRealtime())) {
+            Log.w(TAG, "thermal: hqAllowed=${thermal.hqAllowed} status=$status")
+            recorder.resetHq()
+            restartPipeline()
+        }
+    }
+
+    private fun freeBytes(): Long = try { StatFs(recRoot.path).availableBytes } catch (_: Exception) { 0 }
+
+    private fun runRetention() {
+        val plan = Retention.plan(index.all(Quality.LQ), index.all(Quality.HQ), cfg, System.currentTimeMillis(), freeBytes())
+        for (r in plan) {
+            index.file(r).delete()
+            index.remove(r)
+            thumbs.remove(r.id)
+        }
+        if (plan.isNotEmpty()) Log.i(TAG, "retention: deleted ${plan.size}")
+    }
+
+    // ---- CamBackend(IFC) ----
+
+    override fun status(): JSONObject {
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val pm = getSystemService(PowerManager::class.java)
+        return JSONObject().apply {
+            put("ok", true)
+            put("uptime_s", (System.currentTimeMillis() - startedAtMs) / 1000)
+            put("battery_temp_c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
+            put("battery_pct", battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1)
+            put("plugged", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
+            put("thermal_status", pm.currentThermalStatus)
+            put("storage_free_bytes", freeBytes())
+            put("quota_bytes", cfg.totalQuotaBytes)
+            put("lq_used_bytes", index.usedBytes(Quality.LQ))
+            put("hq_used_bytes", index.usedBytes(Quality.HQ))
+            put("lq_oldest_ms", index.oldestMs(Quality.LQ) ?: JSONObject.NULL)
+            put("hq_recording", recorder.hqRecording)
+            put("hq_enabled", pipeline?.hq != null)
+            put("call_enabled", callEnabled)
+            put("call_active", call.active)
+            put("lq_fps", lqFps)
+            put("hq_fps", hqFps)
+            put("camera_running", pipeline != null)
+        }
+    }
+
+    override fun config(): CamConfig = cfg
+
+    override fun applyConfig(c: CamConfig) {
+        val old = cfg
+        cfg = c
+        configStore.save(c)
+        if (old.needsPipelineRestart(c) || old.thermalGuard != c.thermalGuard) {
+            workHandler.post { restartPipeline() }
+        }
+        workHandler.post { runRetention() }
+    }
+
+    override fun callEnabled(): Boolean = callEnabled
+
+    override fun setCallEnabled(enabled: Boolean) {
+        callEnabled = enabled
+        call.setEnabled(enabled)
+    }
+
+    override fun recordings(q: Quality, fromMs: Long, toMs: Long): List<Recording> = index.query(q, fromMs, toMs)
+
+    override fun recordingFile(id: String): File? = index.find(id)?.let { index.file(it) }?.takeIf { it.exists() }
+
+    override fun thumbnail(id: String): ByteArray? {
+        thumbs.get(id)?.let { return it }
+        val f = recordingFile(id) ?: return null
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(f.path)
+            val bmp = mmr.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val w = 320
+            val h = bmp.height * w / bmp.width
+            val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+            val out = ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.JPEG, 70, out)
+            out.toByteArray().also { thumbs.put(id, it) }
+        } catch (e: Exception) {
+            null
+        } finally {
+            mmr.release()
+        }
+    }
+
+    override fun live(q: Quality): LiveSource? = if (q == Quality.LQ) lqHub else hqHub
+
+    override fun eventsHello(): ByteArray = Broadcast.sse("status", status().toString())
+
+    override fun callOffer(sdp: String): CallResult = call.offer(sdp)
+
+    override fun callHangup() = call.hangup()
+
+    // ---- 종료 ----
+
+    private fun shutdown(reason: String) {
+        if (!running) {
+            stopSelf()
+            return
+        }
+        running = false
+        Log.i(TAG, "stop: $reason")
+        if (::workHandler.isInitialized) {
+            workHandler.removeCallbacksAndMessages(null)
+            workHandler.post {
+                stopPipeline()
+                server?.stop()
+                call.release()
+                events.closeAll()
+            }
+            worker.quitSafely()
+            worker.join(5_000)
+        }
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wifiLock?.let { if (it.isHeld) it.release() }
+        statusText = "중지: $reason"
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        shutdown("서비스 종료")
+        super.onDestroy()
+    }
+
+    private fun startForegroundCompat() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "홈캠", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("홈캠 동작 중")
+            .setContentText("녹화와 감지를 하고 있습니다")
+            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+    }
+}

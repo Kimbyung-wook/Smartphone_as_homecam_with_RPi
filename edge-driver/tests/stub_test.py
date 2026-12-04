@@ -1,0 +1,244 @@
+"""홈캠 Edge 드라이버(src/init.lua)를 SmartThings 라이브러리 스텁과 가짜 HTTP 위에서 돌려 보는 시험.
+
+- 준비: python -m pip install lupa
+- 실행: python -X utf8 edge-driver/tests/stub_test.py
+"""
+import json, sys
+from stub_env import *  # noqa: F401,F403
+from stub_env import lua, g, D, T, responses, requests, logs, failures
+
+# 기기 생성
+T.discovery(D, None, None)
+check("discovery: 기기 1개 생성", (len(D.created), D.created[1].device_network_id, D.created[1].profile),
+      (1, "homecam-rpi-hub", "homecam.v1"))
+D.devices = lua.table(mkdev())
+T.discovery(D, None, None)
+check("discovery: 이미 있으면 안 만듦", len(D.created), 1)
+
+dev = mkdev()
+T.lifecycle_handlers.added(D, dev)
+check("added: 기본값", events(dev), [("contact", "closed", False), ("motion", "inactive", False),
+                                     ("sound", "not detected", False), ("switch", "off", False)])
+T.lifecycle_handlers.init(D, dev)
+sched = [t for t in dev.timers.values() if t.interval]
+check("init: 5초 주기", sched[0].interval, 5)
+
+responses.append(status())
+poll(dev)
+check("첫 조회: 바뀐 것 없음", events(dev), [])
+check("GET 경로", requests[-1]["url"], "http://10.0.0.2:8080/hub/status")
+
+responses.append(status(motion="active", motion_seq=1))
+poll(dev)
+check("움직임 감지", events(dev), [("motion", "active", True)])
+
+responses.append(status(motion="active", motion_seq=2))
+poll(dev)
+check("유지 중 seq 증가 → 한 번 더", events(dev), [("motion", "active", True)])
+
+responses.append(status(motion="active", motion_seq=2))
+poll(dev)
+check("변화 없음 → 이벤트 없음", events(dev), [])
+
+responses.append(status(motion="inactive", motion_seq=2))
+poll(dev)
+check("감지 끝", events(dev), [("motion", "inactive", False)])
+
+responses.append(status(motion="inactive", motion_seq=3))
+poll(dev)
+check("조회 사이 짧은 감지 → active 후 inactive", events(dev),
+      [("motion", "active", True), ("motion", "inactive", False)])
+
+responses.append(status(motion="inactive", motion_seq=0))
+poll(dev)
+check("seq 감소(RPi 재시작) → 이벤트 없음", events(dev), [])
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1))
+poll(dev)
+check("재시작 뒤 감지 + 소리", events(dev), [("motion", "active", True), ("sound", "detected", True)])
+
+responses.append(status(motion=None, motion_seq=None, sound=None, sound_seq=None, call_enabled=None, camera_ok=None))
+poll(dev)
+check("null 값 → 이벤트 없음", events(dev), [])
+
+# 연결 이상
+for i in range(2):
+    poll(dev)  # 응답 없음 → timeout
+check("실패 2회 → 아직 닫힘", events(dev), [])
+poll(dev)
+check("실패 3회 → 열림", events(dev), [("contact", "open", False)])
+poll(dev)
+check("실패 계속 → 다시 보내지 않음", events(dev), [])
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1))
+poll(dev)
+check("회복 → 닫힘", events(dev), [("contact", "closed", False)])
+responses.append((True, 200, json.dumps({"ok": False})))
+poll(dev)
+responses.append((True, 500, "x"))
+poll(dev)
+responses.append((True, 200, "not json"))
+poll(dev)
+check("ok=false, 500, 깨진 JSON 3회 → 열림", events(dev), [("contact", "open", False)])
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1, camera_ok=False))
+poll(dev)
+check("RPi 회복했지만 camera_ok=false → 열림 유지", events(dev), [])
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1))
+poll(dev)
+check("camera_ok=true → 닫힘", events(dev), [("contact", "closed", False)])
+
+# RPi 재시작: 3회 실패(열림) 뒤 seq 0, camera_ok null, call_enabled false로 돌아옴
+poll(dev); poll(dev); poll(dev)
+check("RPi 꺼짐 → 열림", events(dev), [("contact", "open", False)])
+responses.append(status(camera_ok=None))
+poll(dev)
+check("RPi 재시작 직후(camera_ok null) → 열림 유지, seq 감소는 이벤트 없이 상태만",
+      events(dev), [("motion", "inactive", False), ("sound", "not detected", False)])
+check("seq 기준 새로 잡음", (dev.fields.seq_motion, dev.fields.seq_sound), (0, 0))
+responses.append(status())
+poll(dev)
+check("camera_ok true가 되면 닫힘", events(dev), [("contact", "closed", False)])
+responses.append(status(camera_ok=None))
+poll(dev)
+check("정상 중 camera_ok null → 닫힘 유지", events(dev), [])
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1))
+poll(dev)
+events(dev)  # 아래 시험의 기준 상태로 되돌림
+
+# 영상통화 허용 동기화
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1, call_enabled=True))
+poll(dev)
+check("call_enabled=true → 스위치 켜짐(REL-03)", events(dev), [("switch", "on", False)])
+
+# 스위치 명령 성공
+requests.clear()
+responses.append((True, 200, json.dumps({"enabled": False})))
+cmd(dev, "switch", "off")
+check("off 명령 → off(state_change)", events(dev), [("switch", "off", True)])
+r = requests[-1]
+check("POST 요청 모양", (r["url"], r["method"], r["body"], r["headers"]["X-Hub-Token"],
+                       r["headers"]["Content-Type"], r["headers"]["Content-Length"]),
+      ("http://10.0.0.2:8080/hub/call-enable", "POST", '{"enabled":false}', "tok", "application/json", "17"))
+check("토큰이 URL에 없음", "tok" in r["url"], False)
+
+# 첫 시도 실패, 재시도 성공
+responses.extend([(False, "timeout", None), (True, 200, json.dumps({"enabled": True}))])
+g.SLEEPS = 0
+cmd(dev, "switch", "on")
+check("재시도 성공 → on", (events(dev), g.SLEEPS), ([("switch", "on", True)], 1))
+
+# 두 번 다 실패 → 되돌림
+responses.extend([(True, 500, "x"), (True, 500, "x")])
+requests.clear()
+cmd(dev, "switch", "off")
+check("2회 실패 → 이전(on)으로 되돌림", (events(dev), len(requests)), ([("switch", "on", True)], 2))
+
+# 401
+logs.clear()
+responses.extend([(True, 401, ""), (True, 401, "")])
+cmd(dev, "switch", "off")
+check("401 → 되돌림 + 토큰 확인 로그", (events(dev), any("토큰 확인" in m for _, m in logs)),
+      ([("switch", "on", True)], True))
+check("로그에 토큰 값 없음", any("tok" in m.replace("토큰", "") for _, m in logs), False)
+
+# 토큰 없음
+dev2 = mkdev(hubToken="  ")
+T.lifecycle_handlers.added(D, dev2); events(dev2)
+requests.clear()
+cmd(dev2, "switch", "on")
+check("토큰 없음 → 요청 없이 되돌림", (events(dev2), len(requests)), ([("switch", "off", True)], 0))
+
+# 응답에 enabled 없음
+responses.extend([(True, 200, "{}"), (True, 200, "{}")])
+cmd(dev, "switch", "off")
+check("enabled 없는 응답 → 실패로 보고 되돌림", events(dev), [("switch", "on", True)])
+
+# 영상통화 허용 1분 자동 꺼짐
+def expiry_timers(d):
+    return [t for t in d.timers.values() if t.name == "homecam-call-expiry" and not t.cancelled]
+
+def fire_expiry(d):
+    ts = expiry_timers(d)
+    assert len(ts) == 1, ts
+    ts[0].cancelled = True  # 1회성 타이머: 실행되면 끝남
+    ts[0].fn()
+
+ON = dict(motion="active", motion_seq=1, sound="detected", sound_seq=1)
+responses.append((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60})))
+cmd(dev, "switch", "on")
+check("켜기 → on, 61초 뒤 만료 조회 타이머 1개", (events(dev), [t.delay for t in expiry_timers(dev)]),
+      ([("switch", "on", True)], [61]))
+responses.append(status(**ON, call_enabled=True, call_allow_remaining_s=59))
+poll(dev)
+check("조회 남은 시간이 예정과 맞음 → 타이머 그대로", [t.delay for t in expiry_timers(dev)], [61])
+responses.append(status(**ON, call_enabled=True, call_allow_remaining_s=30))
+poll(dev)
+check("남은 시간이 예정과 다름 → 31초로 다시 잡음", [t.delay for t in expiry_timers(dev)], [31])
+responses.append((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60})))
+cmd(dev, "switch", "on")
+check("켜진 상태에서 다시 켜기(연장) → POST, 타이머 61초로 새로", (events(dev), requests[-1]["body"], [t.delay for t in expiry_timers(dev)]),
+      ([("switch", "on", True)], '{"enabled":true}', [61]))
+responses.append(status(**ON, call_enabled=False, call_allow_remaining_s=0))
+fire_expiry(dev)
+check("만료 조회 → RPi가 끔 → off, 타이머 없음", (events(dev), expiry_timers(dev)), ([("switch", "off", False)], []))
+
+responses.append((True, 200, json.dumps({"enabled": True})))
+cmd(dev, "switch", "on")
+check("응답에 남은 시간 없음 → 기본 60초 가정", (events(dev), [t.delay for t in expiry_timers(dev)]), ([("switch", "on", True)], [61]))
+responses.append(status(**ON, call_enabled=True, call_allow_remaining_s=0))
+fire_expiry(dev)
+check("만료 조회 때 RPi가 아직 켬(시계 차이) → on 유지, 1초 뒤 다시", (events(dev), [t.delay for t in expiry_timers(dev)]), ([], [1]))
+responses.append((True, 200, json.dumps({"enabled": False, "call_allow_remaining_s": 0})))
+cmd(dev, "switch", "off")
+check("끄기 → 타이머 취소", (events(dev), expiry_timers(dev)), ([("switch", "off", True)], []))
+
+# 허브 재시작 중 만료: 저장된 스위치는 on, 타이머는 사라짐 → 첫 조회에서 RPi 값(off)에 맞춤
+dev5 = mkdev()
+dev5.fields.sent_switch = "on"
+T.lifecycle_handlers.init(D, dev5)
+responses.append(status(call_enabled=False, call_allow_remaining_s=0))
+[t for t in dev5.timers.values() if t.name == "homecam-first-poll"][0].fn()
+check("허브 재시작 중 만료 → 첫 조회에서 off", [e for e in events(dev5) if e[0] == "switch"], [("switch", "off", False)])
+dev6 = mkdev()
+dev6.fields.sent_switch = "on"
+T.lifecycle_handlers.init(D, dev6)
+responses.append(status(call_enabled=True, call_allow_remaining_s=20))
+[t for t in dev6.timers.values() if t.name == "homecam-first-poll"][0].fn()
+check("허브 재시작 뒤 아직 허용 중 → 남은 20초로 타이머", [t.delay for t in expiry_timers(dev6)], [21])
+
+# 아래 시험의 기준 상태(스위치 on)로 되돌림
+responses.append(status(**ON, call_enabled=True))
+poll(dev)
+events(dev)
+
+# 새로고침
+responses.append(status(motion="active", motion_seq=1, sound="detected", sound_seq=1, call_enabled=True))
+cmd(dev, "refresh", "refresh")
+check("새로고침 → 모두 다시 보냄", sorted(events(dev)),
+      sorted([("contact", "closed", False), ("motion", "active", False), ("sound", "detected", False), ("switch", "on", False)]))
+cmd(dev, "refresh", "refresh")
+check("새로고침 연타 → 건너뜀", events(dev), [])
+
+# 주소 설정
+dev3 = mkdev(rpiAddress="")
+T.lifecycle_handlers.init(D, dev3)
+requests.clear()
+poll(dev3); poll(dev3); poll(dev3)
+check("주소 없음 → 요청 없음, 열림 아님", (len(requests), events(dev3)), (0, []))
+dev4 = mkdev(rpiAddress=" http://10.0.0.3:8080/ ", pollSeconds=1)
+T.lifecycle_handlers.init(D, dev4)
+responses.append(status())
+poll(dev4)
+check("주소 정리 + 주기 하한 3초", (requests[-1]["url"], [t.interval for t in dev4.timers.values() if t.interval][0]),
+      ("http://10.0.0.3:8080/hub/status", 3))
+
+# 설정 변경 → 타이머 다시
+old = lua.table_from({"preferences": lua.table_from({"rpiAddress": "10.0.0.3:8080", "pollSeconds": 1})})
+dev4.preferences.pollSeconds = 10
+T.lifecycle_handlers.infoChanged(D, dev4, None, lua.table_from({"old_st_store": old}))
+live = [t.interval for t in dev4.timers.values() if t.interval and not t.cancelled]
+check("주기 변경 → 새 타이머 10초", live, [10])
+
+# persist 확인
+check("보낸 값·seq persist", all(dev.persisted[k] for k in ["sent_motion", "sent_switch", "seq_motion", "sent_contact"]), True)
+
+print("\n실패:", failures if failures else "없음")
+sys.exit(1 if failures else 0)

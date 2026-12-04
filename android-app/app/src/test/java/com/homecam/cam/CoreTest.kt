@@ -1,0 +1,289 @@
+package com.homecam.cam
+
+import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.ConfigException
+import com.homecam.cam.core.DetectThrottle
+import com.homecam.cam.core.EventTracker
+import com.homecam.cam.core.MotionDetector
+import com.homecam.cam.core.Packet
+import com.homecam.cam.core.PreBuffer
+import com.homecam.cam.core.Quality
+import com.homecam.cam.core.Recording
+import com.homecam.cam.core.RecordingIndex
+import com.homecam.cam.core.Retention
+import com.homecam.cam.core.SoundDetector
+import com.homecam.cam.core.ThermalGuard
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.nio.file.Files
+import kotlin.math.PI
+import kotlin.math.sin
+
+class ConfigTest {
+    @Test fun defaultsMatchRequirements() {
+        val c = CamConfig()
+        assertEquals(64.0, c.totalQuotaGb, 0.0) // REC-08 기본 64GB
+        assertEquals(7, c.lqRetentionDays) // REC-08 저화질 기본 7일
+        assertEquals(26_000_000_000L, c.hqQuotaBytes)
+    }
+
+    @Test fun roundTripAndPartialMerge() {
+        val c = CamConfig.fromJson(CamConfig().toJson())
+        assertEquals(CamConfig(), c)
+        assertEquals(5, CamConfig.fromJson(CamConfig(version = 5).toJson()).version)
+        val m = CamConfig.merge(c, JSONObject("""{"motion_sensitivity":80,"total_quota_gb":128}"""))
+        assertEquals(80, m.motionSensitivity)
+        assertEquals(128.0, m.totalQuotaGb, 0.0)
+        assertEquals(c.lqRetentionDays, m.lqRetentionDays)
+    }
+
+    @Test fun rejectsBadValues() {
+        for ((body, code) in listOf(
+            """{"nope":1}""" to "unknown_field:nope",
+            """{"fps":60}""" to "out_of_range:fps",
+            """{"fps":29.5}""" to "not_integer:fps",
+            """{"motion_enabled":"yes"}""" to "not_boolean:motion_enabled",
+            """{"motion_zones":"101"}""" to "bad_zones:motion_zones",
+            """{"lq_quota_gb":70}""" to "lq_quota_gb_must_be_less_than_total",
+        )) {
+            try {
+                CamConfig.merge(CamConfig(), JSONObject(body))
+                fail("accepted $body")
+            } catch (e: ConfigException) {
+                assertEquals(code, e.code)
+            }
+        }
+    }
+
+    @Test fun savedFileWithRemovedFieldStillLoads() {
+        // 예전 버전이 저장한 파일에 지금은 없는 필드가 있어도 나머지 값은 살린다.
+        val saved = JSONObject("""{"version":4,"motion_sensitivity":77,"old_removed_field":true}""")
+        val c = CamConfig.fromJson(saved)
+        assertEquals(77, c.motionSensitivity)
+        assertEquals(4, c.version)
+        // PUT /config는 모르는 필드를 그대로 거절한다.
+        try {
+            CamConfig.merge(CamConfig(), JSONObject("""{"old_removed_field":true}"""))
+            fail("accepted removed field")
+        } catch (e: ConfigException) {
+            assertEquals("unknown_field:old_removed_field", e.code)
+        }
+    }
+
+    @Test fun pipelineRestartOnlyForVideoSettings() {
+        val c = CamConfig()
+        assertFalse(c.needsPipelineRestart(c.copy(motionSensitivity = 10)))
+        assertTrue(c.needsPipelineRestart(c.copy(hqBitrate = 3_000_000)))
+    }
+}
+
+class RecordingTest {
+    @Test fun idRoundTrip() {
+        val r = Recording(Quality.HQ, 1_733_300_000_000, 1_733_300_030_000, 10, setOf("motion", "sound"), 1_733_300_005_000)
+        assertEquals("hq_1733300000000_1733300030000_ms_1733300005000", r.id)
+        assertEquals("ev_1733300005000", r.eventId)
+        assertEquals(r, Recording.parseId(r.id, 10))
+        val l = Recording(Quality.LQ, 1_733_300_000_000, 1_733_300_060_000, 5)
+        assertEquals("lq_1733300000000_1733300060000", l.id)
+        assertEquals("lq/20241204/${l.id}.mp4", l.relativePath())
+    }
+
+    @Test fun rejectsBadIds() {
+        for (id in listOf("lq_1_2", "../etc", "hq_1733300000000_1733300030000", "hq_1733300000000_1733300030000_m", "lq_1733300000000_1733300030000_m_1733300000000",
+            "hq_1733300030000_1733300000000_m", "lq_1733300000000_1733300060000.mp4")) {
+            assertNull(id, Recording.parseId(id))
+        }
+    }
+
+    @Test fun indexScanQueryAndPartCleanup() {
+        val root = Files.createTempDirectory("rec").toFile()
+        val a = Recording(Quality.LQ, 1_000_000_000_000, 1_000_000_060_000, 0)
+        val b = Recording(Quality.LQ, 1_000_000_060_000, 1_000_000_120_000, 0)
+        val h = Recording(Quality.HQ, 1_000_000_070_000, 1_000_000_090_000, 0, setOf("sound"), 1_000_000_075_000)
+        val idx = RecordingIndex(root)
+        for (r in listOf(b, a, h)) idx.file(r).apply { parentFile.mkdirs(); writeBytes(ByteArray(100)) }
+        val part = java.io.File(idx.file(a).parentFile, "lq_1000000120000.mp4.part").apply { writeBytes(ByteArray(5)) }
+        idx.scan()
+        assertFalse(part.exists())
+        assertEquals(listOf(a.id, b.id), idx.all(Quality.LQ).map { it.id })
+        assertEquals(200, idx.usedBytes(Quality.LQ))
+        assertEquals(listOf(b.id), idx.query(Quality.LQ, 1_000_000_070_000, 1_000_000_080_000).map { it.id })
+        assertEquals(setOf("sound"), idx.find(h.id)!!.triggers)
+        idx.remove(idx.find(a.id)!!)
+        assertEquals(1_000_000_060_000, idx.oldestMs(Quality.LQ))
+    }
+}
+
+class RetentionTest {
+    private val day = 86_400_000L
+    private fun lq(i: Int, bytes: Long, now: Long) = Recording(Quality.LQ, now - (10 - i) * day, now - (10 - i) * day + 60_000, bytes)
+    private fun hq(i: Int, bytes: Long, now: Long) = Recording(Quality.HQ, now - (10 - i) * day, now - (10 - i) * day + 30_000, bytes, setOf("motion"))
+
+    @Test fun deletesLqOlderThanRetentionDays() {
+        val now = 100 * day
+        val list = (0 until 10).map { lq(it, 1, now) } // 10일 전 ~ 1일 전
+        val plan = Retention.plan(list, emptyList(), CamConfig(), now, Long.MAX_VALUE)
+        assertEquals(list.take(3), plan) // 10, 9, 8일 전
+    }
+
+    @Test fun enforcesQuotasPerQuality() {
+        val now = 100 * day
+        val cfg = CamConfig(totalQuotaGb = 10.0, lqQuotaGb = 6.0, lqRetentionDays = 365)
+        val gb = 1_000_000_000L
+        val l = (5 until 10).map { lq(it, 2 * gb, now) } // 10GB > 6GB
+        val h = (5 until 10).map { hq(it, 1 * gb, now) } // 5GB > 4GB
+        val plan = Retention.plan(l, h, cfg, now, Long.MAX_VALUE)
+        assertEquals(l.take(2) + h.take(1), plan)
+    }
+
+    @Test fun keepsMinimumFreeSpaceOldestFirst() {
+        val now = 100 * day
+        val gb = 1_000_000_000L
+        val l = listOf(lq(5, gb, now), lq(7, gb, now))
+        val h = listOf(hq(6, gb, now))
+        val plan = Retention.plan(l, h, CamConfig(minFreeGb = 2.0), now, 0)
+        assertEquals(listOf(l[0], h[0]), plan)
+    }
+}
+
+class PreBufferTest {
+    private fun v(sec: Double, key: Boolean) = Packet(true, (sec * 1_000_000).toLong(), ByteArray(1), key)
+    private fun a(sec: Double) = Packet(false, (sec * 1_000_000).toLong(), ByteArray(1), true)
+
+    @Test fun keepsGopAlignedWindowAndSnapshot() {
+        val pb = PreBuffer(5_000_000)
+        var t = 0.0
+        while (t < 20.0) {
+            pb.add(v(t, t % 1.0 == 0.0))
+            pb.add(a(t + 0.01))
+            t += 0.5
+        }
+        // 마지막 시각 19.5초, 5초 유지 → 14초 키프레임 이전 GOP까지 남아 있으면 안 된다.
+        val all = pb.snapshotFrom(0)
+        assertTrue(all.first().isVideo && all.first().isKey)
+        assertTrue(all.first().ptsUs >= 14_000_000 && all.first().ptsUs <= 14_500_000)
+        // 감지 17.3초 - 사전 2초 = 15.3초 → 15초 키프레임부터
+        val snap = pb.snapshotFrom(15_300_000)
+        assertEquals(15_000_000, snap.first().ptsUs)
+        assertTrue(snap.none { !it.isVideo && it.ptsUs < 15_000_000 })
+    }
+
+    @Test fun dropsLeadingNonKeyFrames() {
+        val pb = PreBuffer(5_000_000)
+        pb.add(v(0.0, false))
+        pb.add(a(0.0))
+        assertTrue(pb.snapshotFrom(0).isEmpty())
+        pb.add(v(0.5, true))
+        assertEquals(500_000, pb.snapshotFrom(0).first().ptsUs)
+    }
+}
+
+class DetectorTest {
+    private val w = 640
+    private val h = 480
+    private val all = BooleanArray(48) { true }
+
+    private fun frame(boxX: Int = -1, base: Int = 100): ByteArray {
+        val y = ByteArray(w * h) { base.toByte() }
+        if (boxX >= 0) for (yy in 100 until 300) for (xx in boxX until boxX + 160) y[yy * w + xx] = 250.toByte()
+        return y
+    }
+
+    @Test fun motionNeedsTwoChangedFramesAndRespectsZones() {
+        val d = MotionDetector()
+        assertFalse(d.process(frame(), w, h, w, 1, 50, all))
+        assertFalse(d.process(frame(), w, h, w, 1, 50, all))
+        assertFalse(d.process(frame(100), w, h, w, 1, 50, all)) // 첫 번째 변화
+        assertTrue(d.process(frame(140), w, h, w, 1, 50, all)) // 두 번째 연속 변화
+
+        // 움직임이 있는 왼쪽 절반을 감지 영역에서 빼면 감지하지 않는다.
+        val right = BooleanArray(48) { (it % 8) >= 4 }
+        val d2 = MotionDetector()
+        d2.process(frame(), w, h, w, 1, 50, right)
+        assertFalse(d2.process(frame(40), w, h, w, 1, 50, right))
+        assertFalse(d2.process(frame(60), w, h, w, 1, 50, right))
+    }
+
+    @Test fun lightingChangeIsIgnored() {
+        val d = MotionDetector()
+        d.process(frame(base = 50), w, h, w, 1, 100, all)
+        assertFalse(d.process(frame(base = 200), w, h, w, 1, 100, all))
+        assertFalse(d.process(frame(base = 200), w, h, w, 1, 100, all))
+    }
+
+    @Test fun soundThresholdAndMinDuration() {
+        val rate = 48_000
+        val n = rate / 10
+        val loud = ShortArray(n) { (sin(2 * PI * 440 * it / rate) * 16_000).toInt().toShort() } // 약 -9 dBFS
+        val quiet = ShortArray(n) { (sin(2 * PI * 440 * it / rate) * 100).toInt().toShort() }
+        val d = SoundDetector()
+        assertFalse(d.process(quiet, n, rate, -35.0, 300))
+        assertFalse(d.process(loud, n, rate, -35.0, 300))
+        assertFalse(d.process(loud, n, rate, -35.0, 300))
+        assertTrue(d.process(loud, n, rate, -35.0, 300))
+        assertTrue(d.lastDbfs > -12 && d.lastDbfs < -6)
+        assertFalse(d.process(quiet, n, rate, -35.0, 300))
+    }
+
+    @Test fun eventTrackerPostRollAndMaxLength() {
+        val log = ArrayList<String>()
+        val t = EventTracker(object : EventTracker.Listener {
+            override fun onEventStart(startMs: Long, trigger: String) { log += "start@$startMs:$trigger" }
+            override fun onEventTrigger(trigger: String) { log += "add:$trigger" }
+            override fun onEventEnd(endMs: Long) { log += "end@$endMs" }
+        })
+        t.detect("motion", 0, 600_000)
+        t.detect("sound", 5_000, 600_000)
+        t.tick(14_000, 10_000, 600_000)
+        t.tick(15_000, 10_000, 600_000)
+        assertEquals(listOf("start@0:motion", "add:sound", "end@15000"), log)
+        log.clear()
+        t.detect("motion", 100_000, 30_000)
+        t.detect("motion", 125_000, 30_000)
+        t.detect("motion", 131_000, 30_000) // 최대 30초를 넘어 새 이벤트
+        assertEquals(listOf("start@100000:motion", "add:motion", "end@131000", "start@131000:motion"), log)
+    }
+
+    @Test fun throttleOncePerSecondPerType() {
+        val th = DetectThrottle()
+        assertEquals(1L, th.next("motion", 0))
+        assertNull(th.next("motion", 500))
+        assertEquals(1L, th.next("sound", 500))
+        assertEquals(2L, th.next("motion", 1_000))
+    }
+
+    @Test fun thermalGuardHysteresis() {
+        val g = ThermalGuard()
+        assertFalse(g.update(3, 0))
+        assertFalse(g.update(3, 20_000))
+        assertTrue(g.update(3, 30_000))
+        assertFalse(g.hqAllowed)
+        assertFalse(g.update(2, 100_000)) // 보통이면 아직 다시 켜지 않음
+        assertFalse(g.update(1, 200_000))
+        assertNotNull(g)
+        assertTrue(g.update(1, 500_000))
+        assertTrue(g.hqAllowed)
+    }
+}
+
+class PtsClockTest {
+    @Test fun countsSamplesAndReanchorsAfterGap() {
+        val c = com.homecam.cam.core.PtsClock(48_000)
+        val n = 4_800 // 100ms
+        assertEquals(1_000_000L, c.next(n, 1_100_000))
+        // 작은 흔들림은 무시하고 표본 수로 센다
+        assertEquals(1_100_000L, c.next(n, 1_230_000))
+        assertEquals(1_200_000L, c.next(n, 1_290_000))
+        // 마이크를 넘겨받느라 1초 비면 실제 시계로 다시 맞춘다
+        assertEquals(2_300_000L, c.next(n, 2_400_000))
+        assertEquals(2_400_000L, c.next(n, 2_500_000))
+        // 시계가 뒤로 가도 시각은 줄지 않는다
+        assertTrue(c.next(n, 1_000_000) > 2_400_000L)
+    }
+}

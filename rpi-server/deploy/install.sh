@@ -1,0 +1,59 @@
+#!/bin/sh
+# 홈캠 RPi 서버 설치(Raspberry Pi OS Lite). 여러 번 실행해도 된다.
+# 사용: sudo HOMECAM_LAN=<집 대역 CIDR> sh deploy/install.sh
+#  - 사용자·PM 확인 뒤에만 실제 RPi 에서 실행한다.
+#  - 비밀값은 /etc/homecam 아래 실제 설정 파일에만 들어간다.
+set -eu
+
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+LAN=${HOMECAM_LAN:?"HOMECAM_LAN 에 집 네트워크 대역(CIDR)을 넣으세요"}
+
+[ "$(id -u)" = 0 ] || { echo "sudo 로 실행하세요"; exit 1; }
+python3 -c 'import sys; assert sys.version_info >= (3, 11)' || { echo "python3 3.11 이상이 필요합니다"; exit 1; }
+
+id homecam >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin homecam
+
+# 코드
+install -d -m 0755 /opt/homecam
+rm -rf /opt/homecam/homecam
+cp -r "$SRC/homecam" /opt/homecam/
+find /opt/homecam -name '__pycache__' -prune -exec rm -rf {} +
+install -m 0755 "$SRC/deploy/make-certs.sh" /opt/homecam/make-certs.sh
+
+# 설정(없을 때만 만든다)
+install -d -m 0750 -o root -g homecam /etc/homecam
+if [ ! -f /etc/homecam/config.toml ]; then
+  install -m 0640 -o root -g homecam "$SRC/config.example.toml" /etc/homecam/config.toml
+  echo "/etc/homecam/config.toml 을 만들었습니다. 비밀번호 해시와 토큰, 허브 IP, [tls] san_ips 를 채우세요."
+fi
+
+# HTTPS 인증서 폴더(TBD-06). 서버 인증서·키는 서비스가 읽고(root:homecam 750),
+# CA 개인키 폴더는 root 만(700). 인증서는 설정을 채운 뒤 make-certs.sh init 으로 만든다
+install -d -m 0750 -o root -g homecam /etc/homecam/tls
+install -d -m 0700 -o root -g root /etc/homecam/ca
+if [ ! -f /etc/homecam/tls/server.crt ]; then
+  echo "HTTPS 인증서가 아직 없습니다. 설정을 채운 뒤: sudo sh /opt/homecam/make-certs.sh init"
+fi
+
+# systemd
+sed "s|@LAN@|$LAN|" "$SRC/deploy/homecam.service" > /etc/systemd/system/homecam.service
+
+# 로그는 메모리에만
+install -d /etc/systemd/journald.conf.d
+install -m 0644 "$SRC/deploy/journald-homecam.conf" /etc/systemd/journald.conf.d/homecam.conf
+systemctl restart systemd-journald
+
+# ufw: 집 대역에서만. 8443 = 웹 HTTPS(스마트폰), 8080 = HTTP(허브 /hub/ 만, 그 밖은 8443 으로 안내).
+# 포트를 설정에서 바꿨으면 HOMECAM_WEB_PORT, HOMECAM_HUB_PORT 로 넘긴다.
+# 영상통화 미디어는 스마트폰과 공기계가 직접 주고받아 RPi 포트가 필요 없다
+if command -v ufw >/dev/null 2>&1; then
+  ufw allow from "$LAN" to any port "${HOMECAM_WEB_PORT:-8443}" proto tcp comment homecam-web
+  ufw allow from "$LAN" to any port "${HOMECAM_HUB_PORT:-8080}" proto tcp comment homecam-hub
+else
+  echo "경고: ufw 가 없습니다(sudo apt install ufw). 세 겹 제한 중 하나가 빠집니다."
+fi
+
+systemctl daemon-reload
+systemctl enable homecam.service
+systemctl restart homecam.service
+systemctl --no-pager --lines=5 status homecam.service || true

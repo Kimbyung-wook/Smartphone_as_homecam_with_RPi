@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2d6f62">
+<title>홈캠</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>홈캠</h1>
+  <div class="pills">
+    <span class="pill" title="공기계 연결"><span class="dot" id="dot-cam"></span>공기계</span>
+    <span class="pill" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
+    <span class="pill" title="소리"><span class="dot" id="dot-sound"></span>소리</span>
+    <span class="pill call" id="pill-call" title="영상통화 허용 남은 시간" hidden>통화 허용 <b id="call-left"></b></span>
+  </div>
+</header>
+
+<main>
+  <section class="tab on" id="tab-view">
+    <div class="player">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="label live" id="label">실시간</div>
+      <div class="msg" id="msg">연결 중…</div>
+      <button class="quality" id="quality" type="button" hidden>고화질로 보기</button>
+      <button class="unmute" id="unmute" type="button">소리 켜기</button>
+    </div>
+
+    <div class="callbar">
+      <button type="button" class="primary" id="call-start" disabled>영상통화</button>
+      <span class="hint" id="call-hint">SmartThings에서 "영상통화 허용"을 켜면 1분 동안 걸 수 있습니다</span>
+    </div>
+
+    <div class="timeline-wrap">
+      <div class="tl-head">
+        <span class="when" id="when">-</span>
+        <button type="button" id="zoom-out" aria-label="넓게 보기">−</button>
+        <button type="button" id="zoom-in" aria-label="좁게 보기">+</button>
+        <button type="button" class="primary" id="go-live">실시간</button>
+      </div>
+      <canvas class="timeline" id="timeline"></canvas>
+      <div class="legend">
+        <span><i class="lq"></i>저화질 녹화</span>
+        <span><i class="ev"></i>움직임 이벤트</span>
+        <span><i class="sd"></i>소리 이벤트</span>
+      </div>
+    </div>
+
+    <div class="events">
+      <h2>이 구간의 이벤트 (누르면 고화질 재생)</h2>
+      <ul id="event-list"></ul>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-settings">
+    <form class="settings" id="settings-form"></form>
+    <div class="form-actions">
+      <span class="note" id="settings-note"></span>
+      <button type="button" id="settings-reload">다시 읽기</button>
+      <button type="button" class="primary" id="settings-save">저장</button>
+    </div>
+  </section>
+
+  <section class="tab" id="tab-status">
+    <div class="card"><h2>공기계</h2><dl class="kv" id="st-camera"></dl></div>
+    <div class="card"><h2>감지와 SmartThings</h2><dl class="kv" id="st-detect"></dl></div>
+    <div class="card"><h2>RPi</h2><dl class="kv" id="st-rpi"></dl></div>
+    <div class="card"><h2>최근 감지</h2><dl class="kv" id="st-recent"></dl></div>
+    <div class="card" id="tls-card" hidden>
+      <h2>HTTPS 인증서</h2>
+      <dl class="kv fp" id="st-tls"></dl>
+      <p class="note">새 스마트폰은 아래 파일을 받아 CA 인증서로 설치합니다. 지문이 RPi에서 본 값과 같은지 확인하세요.</p>
+      <a class="button" href="/api/ca.crt" download="homecam-ca.crt">CA 인증서 받기</a>
+    </div>
+    <div class="form-actions"><span class="note"></span><button type="button" id="logout">로그아웃</button></div>
+  </section>
+</main>
+
+<div class="call" id="call" hidden>
+  <video id="call-remote" playsinline autoplay></video>
+  <video id="call-local" playsinline autoplay muted></video>
+  <div class="call-top"><span id="call-status">연결 중…</span><span id="call-time"></span></div>
+  <div class="call-controls">
+    <button type="button" id="call-mic">마이크 끄기</button>
+    <button type="button" id="call-cam">카메라 끄기</button>
+    <button type="button" class="hangup" id="call-end">끊기</button>
+  </div>
+</div>
+
+<nav class="tabs">
+  <button type="button" class="on" data-tab="view">보기</button>
+  <button type="button" data-tab="settings">설정</button>
+  <button type="button" data-tab="status">상태</button>
+</nav>
+<script src="/app.js"></script>
+</body>
+</html>

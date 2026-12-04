@@ -1,0 +1,198 @@
+"""메모리 상태: 감지(SRV-04), 영상통화 허용(SRV-06, 켠 뒤 일정 시간만), 공기계 연결(SRV-07).
+
+/hub/status 는 여기 값만 읽는다. 디스크를 읽지 않는다(REL-05).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+from collections import deque
+
+log = logging.getLogger(__name__)
+
+KINDS = ("motion", "sound")
+_ACTIVE = {"motion": ("active", "inactive"), "sound": ("detected", "not detected")}
+
+
+class Detection:
+    """감지 종류 하나(움직임 또는 소리)의 상태.
+
+    - 마지막 감지 뒤 hold_s 동안 active (ST-10)
+    - seq 는 새 이벤트마다 1 증가. 같은 event_id 의 반복 보고(진행 중 알림, 재전송)는 올리지 않는다.
+      단, 유지 시간이 끝난 뒤 다시 온 보고는 새 감지로 본다.
+    """
+
+    def __init__(self, hold_s: float):
+        self.hold_s = hold_s
+        self.seq = 0
+        self.until = 0.0  # monotonic
+        self.last_event_id: str | None = None
+        self._recent_ids: deque[str] = deque(maxlen=64)
+
+    def active(self, now: float) -> bool:
+        return now < self.until
+
+    def report(self, event_id: str | None, detected_at: float, now: float) -> bool:
+        """감지 보고 반영. seq 가 올랐으면 True."""
+        was_active = self.active(now)
+        new_until = detected_at + self.hold_s
+        if new_until <= now:
+            return False  # 너무 오래된 보고
+        known = event_id is not None and event_id in self._recent_ids
+        bumped = (not was_active) or (event_id is not None and not known)
+        if bumped:
+            self.seq += 1
+        if event_id is not None and not known:
+            self._recent_ids.append(event_id)
+        self.last_event_id = event_id
+        self.until = max(self.until, new_until)
+        return bumped
+
+
+class CameraLink:
+    """공기계 이벤트 스트림으로 알게 된 연결 상태(IFC-08)와 공기계 상태값(IFC-05)."""
+
+    def __init__(self, offline_after_s: float, clock=time.monotonic):
+        self.offline_after_s = offline_after_s
+        self.clock = clock
+        self.started = clock()
+        self.last_seen: float | None = None
+        self.info: dict = {}
+
+    def seen(self):
+        self.last_seen = self.clock()
+
+    def update(self, status: dict):
+        self.info = {k: status.get(k) for k in CAMERA_INFO_KEYS if k in status} or self.info
+
+    def ok(self) -> bool | None:
+        now = self.clock()
+        if self.last_seen is None:
+            # 막 켜진 뒤 한 주기 동안은 아직 모른다(null). 그 뒤에도 소식이 없으면 false.
+            return None if now - self.started < self.offline_after_s else False
+        return now - self.last_seen <= self.offline_after_s
+
+
+# 공기계 GET /status 와 SSE status 의 필드(안드로이드 앱 담당 제안안)
+CAMERA_INFO_KEYS = (
+    "uptime_s", "battery_temp_c", "battery_pct", "plugged", "thermal_status",
+    "storage_free_bytes", "quota_bytes", "lq_used_bytes", "hq_used_bytes", "lq_oldest_ms",
+    "hq_recording", "hq_enabled", "call_active", "lq_fps", "hq_fps", "camera_running", "app_version",
+)
+
+
+class State:
+    def __init__(self, hold_s: float, offline_after_s: float, call_allow_s: float = 60.0,
+                 clock=time.monotonic, wall=time.time):
+        self.clock = clock
+        self.wall = wall
+        self.lock = threading.Lock()
+        self.det = {k: Detection(hold_s) for k in KINDS}
+        self.camera = CameraLink(offline_after_s, clock)
+        self.recent: deque[dict] = deque(maxlen=50)
+        self.hub_last_poll: float | None = None
+        self.started_wall = wall()
+        # 영상통화 허용(IFC-06): 켜면 call_allow_s 동안만. RPi가 기준 시계(REL-03).
+        # RPi가 다시 켜지면 항상 꺼짐. 디스크에 저장하지 않는다.
+        self.call_allow_s = call_allow_s
+        self._call_until: float | None = None  # monotonic. None = 꺼짐
+        self._call_listeners = []
+
+    # ---- 감지 ----
+    def report_detection(self, kind: str, event_id: str | None, age_ms: int, level=None) -> dict:
+        with self.lock:
+            now = self.clock()
+            d = self.det[kind]
+            bumped = d.report(event_id, now - max(0, age_ms) / 1000.0, now)
+            if bumped:
+                self.recent.appendleft({
+                    "kind": kind, "event_id": event_id, "time_ms": int((self.wall() - age_ms / 1000.0) * 1000),
+                    "seq": d.seq, "level": level if isinstance(level, (int, float)) else None,
+                })
+            return {"bumped": bumped, f"{kind}_seq": d.seq}
+
+    # ---- 허브 응답 (IFH-01) ----
+    def hub_status(self, mark_poll: bool = True) -> dict:
+        with self.lock:
+            now = self.clock()
+            if mark_poll:
+                self.hub_last_poll = now
+            m, s = self.det["motion"], self.det["sound"]
+            return {
+                "ok": True,
+                "motion": _ACTIVE["motion"][0 if m.active(now) else 1],
+                "motion_seq": m.seq,
+                "sound": _ACTIVE["sound"][0 if s.active(now) else 1],
+                "sound_seq": s.seq,
+                "call_enabled": self._call_on(now),
+                "call_allow_remaining_s": self._call_remaining(now),
+                "camera_ok": self.camera.ok(),
+            }
+
+    # ---- 영상통화 허용 (IFH-02, SRV-06) ----
+    def on_call_change(self, fn):
+        self._call_listeners.append(fn)
+
+    def _call_on(self, now: float) -> bool:
+        return self._call_until is not None and now < self._call_until
+
+    def _call_remaining(self, now: float) -> int:
+        """남은 허용 시간(정수 초, 올림). 꺼져 있으면 0."""
+        return math.ceil(self._call_until - now) if self._call_on(now) else 0
+
+    @property
+    def call_enabled(self) -> bool:
+        with self.lock:
+            return self._call_on(self.clock())
+
+    def call_allow_remaining_s(self) -> int:
+        with self.lock:
+            return self._call_remaining(self.clock())
+
+    def set_call_enabled(self, enabled: bool) -> bool:
+        """허브 스위치(IFH-02). 켜기는 지금부터 call_allow_s 동안(이미 켜져 있으면 새로 시작).
+        끄기는 바로. 진행 중인 통화는 끊지 않는다(공기계가 새 통화만 막음)."""
+        with self.lock:
+            now = self.clock()
+            was = self._call_on(now)
+            self._call_until = now + self.call_allow_s if enabled else None
+        if was != enabled:
+            self._notify(enabled)
+        return enabled
+
+    def tick(self):
+        """허용 시간이 끝났으면 끄고 알린다. App이 1초 안쪽 간격으로 부른다."""
+        with self.lock:
+            expired = self._call_until is not None and not self._call_on(self.clock())
+            if expired:
+                self._call_until = None
+        if expired:
+            self._notify(False)
+
+    def _notify(self, enabled: bool):
+        log.info("영상통화 허용 = %s", enabled)
+        for fn in self._call_listeners:
+            try:
+                fn(enabled)
+            except Exception:
+                log.exception("영상통화 허용 전달 실패")
+
+    # ---- 웹 상태 화면 ----
+    def web_status(self) -> dict:
+        hub = self.hub_status(mark_poll=False)
+        with self.lock:
+            now = self.clock()
+            cam = self.camera
+            return {
+                **hub,
+                "camera": {
+                    "ok": cam.ok(),
+                    "last_seen_s": None if cam.last_seen is None else round(now - cam.last_seen, 1),
+                    **cam.info,
+                },
+                "hub_last_poll_s": None if self.hub_last_poll is None else round(now - self.hub_last_poll, 1),
+                "recent": list(self.recent)[:20],
+            }

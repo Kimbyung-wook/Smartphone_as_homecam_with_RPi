@@ -1,0 +1,254 @@
+# 공기계 ↔ RPi 인터페이스 (IFC)
+
+- 상태: 공기계 앱 담당과 RPi 서버 담당이 합의함(2026-12-04). **PM 확정(TBD-02)**
+  - 실시간 방식(fMP4 + MSE)과 영상통화 경로(시그널링은 RPi 전달, 미디어는 직접 연결)는 PM이 확정했다.
+  - 통화 허용(IFV-04)은 사용자가 정했다: 허용이 꺼져도 진행 중 통화는 유지, 허용은 스위치를 켠 뒤 1분.
+- 이 파일이 IFC의 유일한 기준이다(PM 확정). RPi 쪽 문서와 시뮬레이터는 이 파일을 가리킨다.
+- 바꿀 때는 RPi 담당과 합의한 뒤 공기계 앱 담당이 고친다.
+- 구현
+  - 공기계: `android-app/app/src/main/java/com/homecam/cam/http/CamApi.kt`, 단위 시험 `ApiTest.kt`
+  - RPi 시뮬레이터: `rpi-server/sim/camsim.py`(같은 응답을 내도록 맞춤)
+- 비밀값, IP, 실제 포트는 적지 않는다. 숫자는 기본값이며 설정으로 바꾼다.
+
+## 1. 구조
+
+```mermaid
+flowchart LR
+  subgraph CAM["공기계 앱 (HTTP 서버)"]
+    API["IFC 엔드포인트"]
+  end
+  subgraph RPI["RPi 서버 (클라이언트)"]
+    HC["홈캠 서버"]
+  end
+  PHONE["스마트폰 브라우저"]
+  HC -- "GET /events/stream (SSE 상시 연결)" --> API
+  HC -- "GET /live (fMP4 1개 연결)" --> API
+  HC -- "녹화 목록·파일, 설정, 상태, 통화 허용" --> API
+  HC -- "POST /call/offer 전달" --> API
+  PHONE -- "웹 화면, 실시간(MSE), 녹화 재생" --> HC
+  PHONE <-. "WebRTC 미디어 (집 안 직접 연결)" .-> CAM
+```
+
+- 공기계는 HTTP 서버만 한다. RPi가 항상 요청한다. 공기계는 RPi 주소를 몰라도 된다.
+- 공기계 주소는 공유기 DHCP 예약으로 고정한다(IFC-10).
+- RPi는 공기계에 실시간 연결 하나만 열고, 여러 스마트폰에 나눠 보낸다(VIEW-05).
+- RPi는 녹화를 저장하지 않고 받은 그대로 흘려보낸다(REC-07).
+
+## 2. 공통 규칙
+- 전송: 집 안 네트워크 HTTP/1.1, JSON(UTF-8). 응답 뒤 연결을 닫는다.
+- 인증(IFC-09)
+  - 모든 요청에 `X-Cam-Token` 헤더. 홈캠 전용 무작위 값(16글자 이상)을 RPi 설정과 공기계 앱에 같이 넣는다.
+  - 쿼리 문자열의 토큰은 받지 않는다.
+  - 틀리거나 없으면 401, 공기계에 토큰을 아직 넣지 않았으면 503(`token_not_set`).
+- 시각: 모두 Unix epoch 밀리초(`*_ms`). 공기계는 자동 시간(NTP)을 켠다.
+- 오류: `{"ok": false, "error": "<짧은 코드>"}` + 상태 코드. 오류 원문은 넣지 않는다.
+
+| 상태 코드 | 뜻 | 예 |
+|---|---|---|
+| 400 | 형식 오류, 범위 밖 값 | `bad_json`, `out_of_range:fps`, `q_must_be_lq_or_hq`, `sdp_required`, `bad_sdp` |
+| 401 | 인증 실패 | `unauthorized` |
+| 403 | 통화 허용 꺼짐 | `call_not_enabled` |
+| 404 | 없음 | `not_found` |
+| 405 | 메서드 오류 | `method_not_allowed` |
+| 409 | 충돌 | `config_version_conflict`, `call_busy` |
+| 416 | Range 범위 밖 | — |
+| 500 | 공기계 내부 오류 | `call_setup_failed` |
+| 503 | 준비 안 됨 | `not_ready`(실시간 인코더 준비 전), `token_not_set` |
+
+## 3. 엔드포인트
+
+| ID | 요청 | 응답·동작 |
+|---|---|---|
+| IFC-01 | `GET /live?q=lq\|hq` | 실시간 fMP4(chunked). 기본 `lq` |
+| IFC-02, 05, 08 | `GET /events/stream` | SSE. `status`, `detect`, `heartbeat` |
+| IFC-03 | `GET /recordings?q=lq\|hq&from=<ms>&to=<ms>` | 녹화 목록 |
+| IFC-04 | `GET`/`HEAD /recordings/<id>.mp4` | 녹화 파일. Range 지원 |
+| IFC-04 | `GET /recordings/<id>/thumb.jpg` | 첫 화면 썸네일(가로 320, JPEG) |
+| IFC-05 | `GET /status` | 상태 |
+| IFC-06 | `GET`/`PUT /call-enable` | 영상통화 허용 |
+| IFC-07 | `GET`/`PUT /config` | 설정 |
+| IFV-01 | `POST /call/offer` | WebRTC 통화 시작(SDP 교환) |
+| IFV-01 | `POST /call/hangup` | 통화 종료 |
+
+### IFC-01 실시간: `GET /live?q=lq|hq`
+- fMP4(H.264 + AAC-LC 48kHz 모노), `Transfer-Encoding: chunked`
+- 보내는 순서: init 세그먼트(`ftyp`+`moov`) → 키프레임으로 시작하는 조각부터 `moof`+`mdat` 반복
+- 조각 길이는 0.5초 이하다. 키프레임 간격은 1초다. 조각이 키프레임에서 시작하지 않을 수도 있다.
+- 헤더 `X-Codecs`: MSE `addSourceBuffer`에 넘길 코덱 문자열. 예: `avc1.42e01f,mp4a.40.2`
+- H.264: B프레임 없음
+  - `lq`(녹화와 실시간): Constrained Baseline 우선, 안 되면 Baseline
+  - `hq`(녹화, 웹에서 "고화질로 보기"): High 우선, 안 되면 Main
+- 공기계 쪽 큐가 약 8초 넘게 밀리면 연결을 끊는다. RPi는 다시 연결한다.
+- 촬영 파이프라인을 다시 시작하면(과열, 화질 설정 변경) 연결이 끊긴다. RPi는 다시 연결하고 새 init 세그먼트를 받는다.
+
+### IFC-02·05·08 이벤트 스트림: `GET /events/stream`
+- `text/event-stream`. RPi는 이 연결을 항상 열어 둔다.
+
+| 이벤트 | 보내는 때 | data |
+|---|---|---|
+| `status` | 연결 직후 1번, 이후 10초마다 | IFC-05 상태 JSON |
+| `detect` | 감지할 때(종류별 1초에 한 번까지) | 감지 메시지 |
+| `heartbeat` | 5초 동안 보낸 것이 없을 때 | `{"ts_ms": …}` |
+
+- `camera_ok`(IFC-08, TBD-10): RPi는 이 연결에서 15초 동안 아무것도 못 받으면 false로 본다.
+- 감지 메시지
+  ```json
+  {"type": "motion", "seq": 12, "ts_ms": 1733300000000, "level": 37, "event_id": "ev_1733300000000"}
+  ```
+  | 필드 | 뜻 |
+  |---|---|
+  | `type` | `motion` 또는 `sound` |
+  | `seq` | 종류별 공기계 번호. 앱이 다시 시작하면 1부터. RPi 판정에는 쓰지 않음 |
+  | `ts_ms` | 감지 시각 |
+  | `level` | 움직임: 감지 영역 안 바뀐 칸 비율(%), 소리: dBFS |
+  | `event_id` | `ev_<첫 감지 ms>`. 같은 이벤트 동안 같은 값. 이벤트가 최대 길이(10분)로 나뉘면 새 값 |
+- RPi 판정
+  - 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq` + 1(알림 반복 방지, NOTI-02)
+  - 같은 `event_id`는 최소 유지 시간(30초)만 다시 시작한다(ST-10).
+  - 고화질 녹화 시작·종료는 공기계가 정한다(TBD-03). RPi가 꺼져 있어도 녹화는 된다.
+
+### IFC-03 녹화 목록: `GET /recordings?q=lq|hq&from=<ms>&to=<ms>`
+- `[from, to]`와 겹치는 녹화. `from`, `to`를 빼면 전체. 한 번에 최대 5000개.
+- 쓰는 중인 파일은 넣지 않는다(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤에 나타남).
+- 응답 예
+  ```json
+  {"ok": true, "q": "hq", "items": [
+    {"id": "hq_1733299995000_1733300030000_ms_1733300000000", "start_ms": 1733299995000,
+     "end_ms": 1733300030000, "bytes": 17500000, "triggers": ["motion", "sound"], "event_id": "ev_1733300000000"}]}
+  ```
+- `triggers`, `event_id`는 `hq`에만 있다. RPi 타임라인의 꺾쇠는 `hq` 목록으로 그린다(VIEW-04).
+- 녹화 ID 형식(STO-05, TBD-07)
+  - 저화질: `lq_<시작ms>_<끝ms>` (60초 단위)
+  - 고화질: `hq_<시작ms>_<끝ms>_<원인>_<이벤트 시작ms>`
+    - 원인: `m` 움직임, `s` 소리, `ms` 둘 다
+    - 시작ms는 사전 버퍼(5초)를 포함한 녹화 시작이다.
+  - ID에는 영문 소문자, 숫자, `_`만 쓴다. RPi가 받는 글자(`A-Z a-z 0-9 _ . -`) 안에 있다. 형식이 틀린 ID는 404다.
+
+### IFC-04 녹화 파일: `GET`/`HEAD /recordings/<id>.mp4`
+- MP4(H.264 + AAC) 파일 그대로. `Accept-Ranges: bytes`, `Content-Length`
+- `Range: bytes=a-b`, `bytes=a-`, `bytes=-n` 하나만 지원한다(206). 범위 밖이면 416. 여러 구간 요청은 전체(200)로 답한다.
+- `moov`는 파일 끝에 있다(MediaMuxer). 브라우저는 Range로 끝을 먼저 읽는다.
+- 썸네일 `GET /recordings/<id>/thumb.jpg`: 첫 화면, 가로 320 JPEG. 만들 수 없으면 404.
+
+### IFC-05 상태: `GET /status`
+```json
+{"ok": true, "uptime_s": 3600, "battery_temp_c": 36.5, "battery_pct": 80, "plugged": true,
+ "thermal_status": 1, "storage_free_bytes": 0, "quota_bytes": 64000000000,
+ "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
+ "hq_enabled": true, "call_enabled": false, "call_active": false,
+ "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true}
+```
+- `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
+- 값이 없으면 null
+
+### IFC-06 영상통화 허용: `GET`/`PUT /call-enable`
+- 본문 `{"enabled": true}`, 응답 `{"enabled": true}`(공기계에 반영된 값)
+- 기준값은 RPi에 있다(REL-03). 공기계는 앱 시작 때 false다.
+- RPi는 SSE 연결 직후와 값이 바뀔 때마다 보낸다.
+- 꺼지면 새 통화만 막는다. 진행 중인 통화는 끊지 않는다(IFV-04, 사용자 결정).
+- SmartThings 스위치를 켜면 1분 동안만 새 통화를 받는다. 시간은 RPi가 재고, 끝나면 RPi가 `{"enabled": false}`를 보낸다. 공기계는 받은 값만 따른다.
+
+### IFC-07 설정: `GET`/`PUT /config`
+- 설정은 공기계가 저장한다(TBD-09). RPi는 웹 화면에서 읽고 쓰는 중계만 한다.
+- `PUT`은 바꿀 필드만 보내도 된다. 응답은 반영된 전체 설정이다.
+- `version`: 바뀔 때마다 1씩 오른다. `PUT`에 `version`을 넣으면 지금 값과 다를 때 409다. 넣지 않으면 검사하지 않는다.
+- 모르는 필드나 범위 밖 값은 400이고, 아무것도 바꾸지 않는다.
+- 공기계가 저장해 둔 설정 파일에 지금은 없는 필드가 있으면, 읽을 때 그 필드만 버린다.
+
+| 필드 | 기본 | 범위 | 뜻 |
+|---|---|---|---|
+| `hq_width`, `hq_height` | 1920, 1080 | 320~3840, 240~2160 | 고화질 해상도(지원하지 않으면 1080p, 720p 순) |
+| `hq_bitrate` | 4000000 | 0.2M~20M | 고화질 비트레이트 |
+| `lq_width`, `lq_height` | 848, 480 | 320~1920, 240~1080 | 저화질 해상도 |
+| `lq_bitrate` | 500000 | 0.1M~4M | 저화질 비트레이트 |
+| `fps` | 30 | 10~30 | 두 화질 공통 |
+| `lq_segment_s` | 60 | 10~600 | 저화질 파일 길이 |
+| `pre_buffer_s` | 5 | 0~15 | 사전 버퍼(REC-04, TBD-11) |
+| `post_roll_s` | 10 | 2~120 | 마지막 감지 뒤 더 녹화 |
+| `max_event_s` | 600 | 30~3600 | 고화질 파일 최대 길이 |
+| `total_quota_gb` | 64 | 1~1000 | 전체 녹화 용량(REC-08) |
+| `lq_quota_gb` | 38 | 0.5~ (전체보다 작게) | 저화질 용량. 고화질은 나머지 |
+| `lq_retention_days` | 7 | 1~365 | 저화질 보관 일수 |
+| `min_free_gb` | 2 | 0.5~100 | 기기 최소 여유 공간 |
+| `motion_enabled` | true | — | 움직임 감지 |
+| `motion_sensitivity` | 50 | 0~100 | 움직임 민감도(CAP-05) |
+| `motion_zones` | `"1"` × 48 | 48글자 `0`/`1` | 감지 영역. 8x6 격자, 왼쪽 위부터 행 순서 |
+| `sound_enabled` | true | — | 소리 감지 |
+| `sound_threshold_dbfs` | -35 | -90~0 | 소리 문턱(TBD-14) |
+| `sound_min_ms` | 500 | 100~10000 | 문턱을 넘어야 하는 시간 |
+| `thermal_guard` | true | — | 과열 시 고화질 인코더 끄기(HW-01) |
+
+- 화질 항목(`hq_*`, `lq_*`, `fps`)과 `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
+- 보관 항목을 바꾸면 바로 정리한다.
+
+### IFV-01 영상통화 시그널링: `POST /call/offer`, `POST /call/hangup`
+- RPi는 스마트폰의 요청을 로그인과 허용 상태를 확인한 뒤 그대로 전달한다(TBD-05).
+- `POST /call/offer` 본문 `{"sdp": "<offer>"}`, 응답 `{"sdp": "<answer>"}`
+  - ICE 후보는 모두 모아 SDP 하나에 넣는다(trickle 없음). STUN/TURN 없이 집 안 host 후보만 쓴다.
+  - 공기계 응답
+    - 400: sdp가 비어 있음(`sdp_required`), 본문이 JSON이 아님(`bad_json`), SDP를 읽지 못함(`bad_sdp`)
+    - 403: 허용 꺼짐(`call_not_enabled`)
+    - 409: 이미 통화 중(`call_busy`)
+    - 500: 연결 준비 실패(`call_setup_failed`)
+- `POST /call/hangup`: 본문은 `{}`(공기계는 읽지 않음), 응답 `{"ok": true}`
+- RPi 쪽 확인 순서(스마트폰 → RPi `POST /api/call/offer`)
+
+| 단계 | RPi 확인 | 결과 |
+|---|---|---|
+| 로그인 | 세션 쿠키 | 없으면 401 |
+| 다른 출처 요청 | `Origin`이 RPi 주소와 같은지 | 다르면 403 |
+| 허용 상태 | RPi의 `call_enabled`(기준값, REL-03) | 꺼져 있으면 403. 공기계로 보내지 않는다 |
+| 형식 | `sdp`가 문자열, 60KB 이하 | 아니면 400 |
+| 공기계 응답 | 그대로 전달 | 200·4xx는 같은 상태 코드로 넘기고, 공기계 오류 코드는 `code` 필드로 넘긴다(형식 `[a-z_:]`, 64글자 이하일 때만). 공기계 5xx와 연결 실패는 502 |
+
+- 제약: 브라우저는 HTTPS(또는 `localhost`)에서만 마이크·카메라를 쓰게 한다. 그래서 RPi 웹 화면은 HTTPS(자체 CA)로 연다(PRT-11). 이 인터페이스(공기계 ↔ RPi)는 HTTP를 유지한다(`X-Cam-Token`과 IP 제한, TBD-06 PM 확정). 집 밖 접속을 검토할 때 다시 본다.
+- 허용이 꺼져도 진행 중 통화는 유지한다. 1분 허용 시간은 RPi가 관리한다(IFC-06, IFV-04).
+- 미디어(영상, Opus 음성)는 스마트폰과 공기계가 직접 주고받는다. 통화 중에도 녹화와 감지는 계속된다(VIEW-08).
+
+## 4. 연결이 끊기고 다시 붙는 흐름
+
+```mermaid
+sequenceDiagram
+  participant R as RPi 서버
+  participant C as 공기계 앱
+  R->>C: GET /events/stream
+  C-->>R: status, 이후 detect·status·heartbeat
+  R->>C: PUT /call-enable (현재 기준값)
+  R->>C: GET /live?q=lq (시청자가 있을 때)
+  Note over C,R: 공기계 재부팅·Wi-Fi 끊김
+  Note over R: 15초 무소식 → camera_ok=false
+  loop 다시 연결될 때까지
+    R->>C: GET /events/stream
+  end
+  C-->>R: status → camera_ok=true
+  R->>C: PUT /call-enable (다시 맞춤)
+```
+
+- 공기계 앱이 다시 시작하면 `seq`와 `call_enabled`(false)가 처음 값으로 돌아간다. RPi가 연결 직후 `call_enabled`를 다시 보낸다.
+- 공기계가 꺼져 있는 동안 녹화 목록·재생 요청은 RPi가 502로 답하고 웹 화면이 안내한다(RPi 쪽 동작).
+
+## 5. 변경 이력
+| 날짜 | 내용 |
+|---|---|
+| 2026-12-04 | 공기계 제안안에 RPi 요청 반영(감지 `event_id`, 실시간 조각 0.5초 이하, 설정 `version`). 두 담당 합의. RPi 첫 초안(`rpi-server/IFC-draft.md`)을 이 파일로 대체 |
+| 2026-12-04 | PM 결정 반영: 실시간 fMP4 + MSE 확정, 통화 시그널링 RPi 전달·미디어 직접 연결 |
+| 2026-12-04 | 통화 허용 정리: 진행 중 통화는 항상 유지, 1분 허용은 RPi가 관리 |
+| 2026-12-04 | IFV-01: SDP 형식 오류를 400 `bad_sdp`로 정함. RPi 쪽 확인 순서와 HTTPS 제약을 옮겨 옴 |
+| 2026-12-04 | PM 확정(TBD-02). 이 파일을 유일한 기준으로 정함 |
+| 2026-12-04 | TBD-06 확정(공기계 ↔ RPi HTTP 유지). RPi 판에서 오류 코드 `code` 전달 규칙과 요구사항 대응표를 옮겨 옴 |
+
+## 6. 요구사항과 설계 대응
+| 요구 | 설계 |
+|---|---|
+| VIEW-03(실시간 지연), VIEW-05(여러 명 시청) | IFC-01 |
+| VIEW-04(타임라인과 꺾쇠, 고화질 재생) | IFC-03, IFC-04 |
+| REC-07(RPi 저장 없음) | IFC-04 |
+| REC-04(사전 버퍼), REC-08(녹화 용량) | IFC-07 |
+| NOTI-02(감지 30초 유지, 반복 알림 방지) | IFC-02 |
+| NOTI-03(공기계 연결 끊김) | IFC-08 |
+| VIEW-08(영상통화 허용, 양방향 통화) | IFC-06, IFV-01 |
+| REL-03(통화 허용 기준값은 RPi) | IFC-06 |
+| STO-05(녹화 id) | IFC-03 |
+| CAP-05(움직임 민감도), HW-01(과열) | IFC-07 |
+| 설정·상태 화면 | IFC-05, IFC-07 |
+| 보안(토큰, 공기계 주소, HTTPS) | IFC-09, IFC-10, IFV-01 제약 |

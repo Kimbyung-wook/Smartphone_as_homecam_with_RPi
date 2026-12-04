@@ -1,0 +1,106 @@
+import unittest
+
+from homecam.state import State
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class DetectionTest(unittest.TestCase):
+    def setUp(self):
+        self.clk = Clock()
+        self.st = State(hold_s=30, offline_after_s=15, clock=self.clk, wall=lambda: 1.7e9)
+
+    def test_hold_and_seq(self):
+        s = self.st.hub_status()
+        self.assertEqual((s["motion"], s["motion_seq"]), ("inactive", 0))
+        self.st.report_detection("motion", "e1", 0)
+        s = self.st.hub_status()
+        self.assertEqual((s["motion"], s["motion_seq"]), ("active", 1))
+        self.clk.t += 29
+        self.assertEqual(self.st.hub_status()["motion"], "active")
+        self.clk.t += 2
+        s = self.st.hub_status()
+        self.assertEqual((s["motion"], s["motion_seq"]), ("inactive", 1))
+
+    def test_same_event_does_not_bump(self):
+        self.st.report_detection("motion", "e1", 0)
+        self.clk.t += 10
+        self.st.report_detection("motion", "e1", 0)  # 진행 중 보고·재전송
+        self.assertEqual(self.st.hub_status()["motion_seq"], 1)
+        self.clk.t += 35  # 연장된 유지 시간(10+30) 이후
+        self.assertEqual(self.st.hub_status()["motion"], "inactive")
+
+    def test_new_event_while_active_bumps(self):
+        self.st.report_detection("sound", "e1", 0)
+        self.clk.t += 5
+        self.st.report_detection("sound", "e2", 0)
+        s = self.st.hub_status()
+        self.assertEqual((s["sound"], s["sound_seq"]), ("detected", 2))
+
+    def test_short_detection_between_polls_is_kept(self):
+        """ST-10: 조회 사이에 시작되고 끝난 감지도 카운터로 남는다."""
+        self.st.report_detection("motion", "e1", 0)
+        self.clk.t += 60
+        s = self.st.hub_status()
+        self.assertEqual((s["motion"], s["motion_seq"]), ("inactive", 1))
+
+    def test_stale_report_ignored(self):
+        self.st.report_detection("motion", "e1", 31_000)
+        self.assertEqual(self.st.hub_status()["motion_seq"], 0)
+
+    def test_age_shortens_hold(self):
+        self.st.report_detection("motion", "e1", 20_000)
+        self.clk.t += 11
+        self.assertEqual(self.st.hub_status()["motion"], "inactive")
+
+    def test_camera_ok(self):
+        self.assertIsNone(self.st.hub_status()["camera_ok"])  # 켜진 직후는 모름
+        self.clk.t += 16
+        self.assertFalse(self.st.hub_status()["camera_ok"])
+        self.st.camera.seen()
+        self.assertTrue(self.st.hub_status()["camera_ok"])
+        self.clk.t += 16
+        self.assertFalse(self.st.hub_status()["camera_ok"])
+
+    def test_call_listener(self):
+        got = []
+        self.st.on_call_change(got.append)
+        self.st.set_call_enabled(True)
+        self.st.set_call_enabled(True)
+        self.st.set_call_enabled(False)
+        self.assertEqual(got, [True, False])
+
+    def test_call_allow_window(self):
+        """켜면 60초만 허용, 다시 켜면 60초 새로 시작, 끝나면 자동 꺼짐과 알림 한 번."""
+        got = []
+        self.st.on_call_change(got.append)
+        s = self.st.hub_status()
+        self.assertEqual((s["call_enabled"], s["call_allow_remaining_s"]), (False, 0))
+        self.st.set_call_enabled(True)
+        self.assertEqual(self.st.hub_status()["call_allow_remaining_s"], 60)
+        self.clk.t += 40.5
+        self.assertEqual(self.st.hub_status()["call_allow_remaining_s"], 20)   # 올림
+        self.st.set_call_enabled(True)                                          # 연장
+        self.clk.t += 59
+        self.st.tick()
+        s = self.st.hub_status()
+        self.assertEqual((s["call_enabled"], s["call_allow_remaining_s"]), (True, 1))
+        self.clk.t += 1
+        self.assertFalse(self.st.hub_status()["call_enabled"])                 # 알림 전에도 false
+        self.st.tick()
+        self.st.tick()
+        self.assertEqual(got, [True, False])
+        self.st.set_call_enabled(True)
+        self.st.set_call_enabled(False)                                         # 바로 끄기
+        self.assertEqual(self.st.hub_status()["call_allow_remaining_s"], 0)
+        self.assertEqual(got, [True, False, True, False])
+
+
+if __name__ == "__main__":
+    unittest.main()

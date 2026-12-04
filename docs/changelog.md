@@ -1,0 +1,293 @@
+# 개발 변경 내역
+
+날짜별로 결정, 인터페이스 변경, 시험 결과, 새 파일을 기록한다. 최신 날짜가 위에 온다.
+요구사항(`requirements.md`)과 설계(`design.md`)를 바꾸면 해당 버전을 함께 적는다.
+
+출처 표기: [주]/[PM] = "[PM] 공기계 홈캠 개발" 세션(이전 이름 "Galaxy S20U 홈캠 설정"), [RPi] = "[개발] 홈캠 RPi 서버 구현" 세션, [앱] = "홈캠 공기계 안드로이드 앱 구현" 세션, [드라이버] = "홈캠 SmartThings Edge 드라이버 구현" 세션, [수집기] = "[PM] SmartThings 센서 데이터 분석기 개발" 세션, [문서] = 문서 담당 세션, [사용자] = 사용자 직접
+
+## 2026-12-04
+
+### RPi 배포 절차 (RPi 담당)
+- [RPi] `rpi-server/README.md` 5장 배포 절차 작성: OS 설치 → DHCP 예약 → SSH → 코드 복사·`install.sh` → ufw 켜기 → 설정 → `make-certs.sh init` → 서비스 확인 → 공기계·허브·스마트폰 CA 연결
+- [RPi] `install.sh`는 ufw 규칙만 넣고 켜지 않음. 사용자가 SSH를 집 대역에 먼저 열고 `ufw enable`. 공기계는 무작위 MAC을 끄고 DHCP 예약
+- [문서] design d31(OPS-07, PRT-03, PRT-04)에 반영
+
+### 영상통화 화면 구현 (RPi 담당)
+- [RPi] 보기 탭 "영상통화" 버튼(허용이 켜져 있을 때만, 남은 초 표시), 전체 화면 통화(공기계 영상, 내 카메라 미리보기, 통화 시간, 마이크·카메라 끄기, 끊기). 통화 중 실시간 영상은 멈춤
+- [RPi] `RTCPeerConnection`(STUN·TURN 없음), ICE를 다 모으거나 3초 뒤 offer. 끊김 8초나 실패면 종료. 오류 안내(403, 409, 502, 마이크 거부, HTTPS 필요)
+- [RPi] PC의 Chrome에서 양방향 통화 확인
+- [문서] design d30(WEB-03, IFV-03)에 반영
+
+### 포트 분리 확정 (PM 결정)
+- [PM] 웹 HTTPS `[tls] port`(기본 8443, 웹 화면과 `/api/*`, `/hub/*`는 404), 허브 HTTP `[server] port`(기본 8080, `/hub/*`만, 그 밖은 8443으로 308). ufw는 8080과 8443만. 중간에 검토한 한 포트 방식은 정리함
+- [드라이버] 포트를 나눈 HTTPS RPi 서버에 붙인 연동 시험 18개 통과. README 예시를 `<RPi IP>:8080`으로, logcat 원인표에 "주소에 웹 HTTPS 포트를 넣음" 행
+- [문서] design d29(PRT-12, 3.2절, DRV-04)에 반영
+
+### HTTPS를 켠 RPi와 드라이버 (드라이버 담당)
+- [드라이버] 코드 변경 없음. HTTPS를 켠 RPi 서버에 붙인 연동 시험 18개 두 번 모두 통과
+- [드라이버] `rpiAddress` 설명을 "허브가 HTTP로 부르는 홈캠 RPi 주소(IP:포트)"로. README logcat 원인표에 `HTTP 308` 행 추가
+- [문서] design d28에 반영
+
+### IFC 기준 재확인 (PM 결정)
+- [PM] IFC 기준은 `android-app/IFC.md` 그대로. `rpi-server/IFC.md`는 내용을 넘긴 뒤 지울 예정(RPi 담당)
+- [문서] design d27
+
+### RPi 웹 HTTPS 구현 (RPi 담당)
+- [RPi] 자체 CA 인증서 구현: `deploy/make-certs.sh`(init/renew/show), CA 10년, 서버 인증서 800일, 설정 `[tls]`. CA 개인키는 RPi에만
+- [RPi] `GET /api/ca.crt`(로그인 뒤 CA 공개 인증서), `/api/system`에 `tls`(남은 날, CA 지문). 스마트폰 CA 설치·갱신 순서는 `rpi-server/README.md` 6·7장
+- [RPi] 설정 `[web] secure_cookie` 제거(HTTPS 접속이면 자동 Secure). `TECH.md`에 SRV-T12
+- [문서] design d26에 반영
+
+### 실기 시험 계획 승인 (PM 결정, 앱 담당)
+- [PM] 실기기 시험 체크리스트와 합격 기준(RT-00~RT-60)을 1차 기준으로 승인. PM이 사용자와 순서대로 진행, 앞 단계 불합격이면 멈추고 앱 담당에 전달. 첫 결과 뒤 기준 조정 가능
+- [문서] design d25 8.1절 "실기 시험 계획" 추가
+
+### 실기기 시험 체크리스트 (앱 담당)
+- [앱] `IFC.md`에 TBD-06 확정 반영(공기계 ↔ RPi는 HTTP 유지)
+- [앱] `android-app/README.md`에 "실기기 시험 체크리스트"(RT-00~RT-60, 1단계 RISK-01 → 2단계 홈캠 앱) 추가. 기준 수치 일부는 PM 확인 대기
+- [문서] design d24 8장에 참조 추가
+
+### 허브용 HTTP 주소 안내 (드라이버 담당)
+- [드라이버] 코드 변경 없음. 설정 `rpiAddress` 설명을 허브용 HTTP 주소로 바꿈. 기본값은 빈 값
+- [드라이버] README에 "사용자가 할 순서(한눈에)" 추가: CLI 로그인 → 채널 확인 → 패키징·배정·설치 → 기기 추가·설정 → logcat 확인. 실행 시점은 PM이 사용자와 정함
+- [문서] design d23(DRV-04)에 반영
+
+### HTTP 유지 구간 (PM 결정)
+- [PM] 허브 경로 `/hub/*`는 HTTP 유지. 스마트폰 웹과 API는 HTTPS. 이유: 드라이버가 자체 CA 인증서를 검증하며 HTTPS로 부르기 어려움
+- [PM] TBD-06 확정: 공기계 ↔ RPi 내부 통신은 HTTP 유지(`X-Cam-Token`, IP 제한). 집 밖 접속 검토 때 다시 봄
+- [문서] requirements v25(SEC-07), design d22(PRT-12, 3.2절)에 반영. 남은 미정은 TBD-15
+
+### IFC 확정, 통화 허용 초기값 (PM 결정)
+- [PM] TBD-02 확정: IFC 기준 문서는 `android-app/IFC.md` 하나(안드로이드 담당 관리, 바꿀 때는 RPi 담당과 합의). RPi 쪽 IFC 문서는 모두 지움
+- [앱] IFV-01 보강: SDP를 읽지 못하면 400 `bad_sdp`(전에는 500), 400 코드 `sdp_required`·`bad_json`·`bad_sdp`, RPi 확인 순서(401, 출처 403, 허용 403, SDP 60KB 400, 공기계 5xx는 502), hangup 본문 `{}`
+- [PM] 통화 허용 초기값의 "마지막 값 유지" 선택지를 정리함(재시작 때 항상 꺼짐)
+- [문서] requirements v24, design d21에 반영
+
+### 드라이버 연동 시험 전체 통과 (드라이버 담당)
+- [드라이버] 연동 시험 18개 모두 통과(세 번 연달아 실행). 시뮬레이터 오류는 RPi 쪽에서 고침, 드라이버 코드 변경 없음
+- [드라이버] 시험 수정: 진행 중 이벤트의 움직임은 같은 `event_id`라 RPi seq가 오르지 않으므로 RPi seq로 기대값을 정함. 시뮬레이터를 다시 켤 때 이전 연결이 끊긴 것을 먼저 확인
+- [문서] design d20에 반영
+
+### IFC 기준 문서 위치, 허용 시간 구현 (RPi 담당)
+- [RPi] IFC 기준 문서는 `android-app/IFC.md` 하나(PM 요청으로 안드로이드 담당이 옮김). RPi 쪽 IFC 문서는 지움. 남은 것은 PM 확정(TBD-02)
+- [RPi] `/hub/status`의 `call_allow_remaining_s`는 올림. `/hub/call-enable` 응답은 `{"ok", "enabled", "call_allow_remaining_s"}`. 허용 시간이 끝나면 RPi가 스스로 끄고 공기계에 알림. `TECH.md`에 SRV-T11 추가
+- [RPi] 웹 화면 위쪽에 "통화 허용 N초", 상태 탭에 남은 시간 표시. 허용 조작은 SmartThings에서만. 설정 화면은 IFC-07 필드를 쓰고 바뀐 필드만 보냄
+- [문서] requirements v23, design d19에 반영
+
+### 영상통화 허용 자동 꺼짐 구현 (드라이버 담당)
+- [드라이버] `GET /hub/status`와 `POST /hub/call-enable` 응답의 `call_allow_remaining_s` 처리(RPi 구현과 일치). RPi 설정 `call.allow_s`(기본 60, 10~3600)
+- [드라이버] 켜기 성공 뒤 만료 타이머(남은 시간 + 1초에 한 번 더 조회, 표시용). 끄기·꺼짐 확인·기기 삭제 때 취소. 허브 재시작 중 만료는 첫 조회에서 off로 맞춤
+- [드라이버] 스텁 시험 42개 → 52개. 연동 시험 18개 중 13개 통과, 감지 5개는 공기계 시뮬레이터 오류로 대기(RPi 담당에 알림). README 확인 순서에 "1분 기다림 → 꺼짐" 추가
+- [문서] requirements v22, design d18에 반영
+
+### RPi 웹 HTTPS (사용자 결정)
+- [사용자] RPi 웹은 자체 CA 인증서로 HTTPS. 가족 Android 스마트폰마다 CA 인증서를 한 번 설치, CA 개인키는 RPi에만. 만료 기간·갱신·설치 절차는 RPi 담당이 구현 뒤 보고
+- [PM] 공기계 ↔ RPi 내부 통신의 HTTPS 여부는 RPi 담당 의견을 받은 뒤 결정(TBD-06)
+- [문서] requirements v21(SEC-07), design d17(PRT-11)에 반영
+
+### IFC 기준 문서와 HTTPS (PM 결정, RPi 담당)
+- [PM] "다시 켜기 명령이 오면 허용 시간 60초를 새로 시작"이 의도한 결정임을 확인
+- [PM] IFC 기준 문서를 하나로 합치기로 함. 공기계 경로는 `/v1` 없는 형태
+- [PM][RPi] 브라우저는 http에서 마이크를 막으므로 양방향 통화에는 RPi 웹 HTTPS가 필요. 방법(자체 인증서 또는 집 밖 접속 VPN 때 함께)은 사용자에게 묻는 중(TBD-06)
+- [RPi] 영상통화 시그널링: `POST /api/call/offer {"sdp"}`를 로그인·출처·`call_enabled` 확인 뒤 공기계로 전달, answer 반환. 403/409/502, `POST /api/call/hangup`, trickle 없음. `TECH.md`에 SRV-T10(시그널링만 전달) 추가
+- [RPi] 웹 API에서 `/api/info` 제거. `/api/live?q=lq|hq`(기본 저화질)는 유지
+- [문서] design d16에 반영
+
+### 영상통화 허용 시간 (사용자 결정)
+- [사용자] 영상통화 허용 스위치를 켜면 허용 시간(기본 60초) 동안만 새 통화를 받고 자동으로 꺼진다. 진행 중 통화는 꺼져도 유지(IFV-04 확정). RPi가 허용 기간을 계산하고 `/hub/status`에 `call_allow_remaining_s` 추가. requirements v20, design d15
+
+### IFC 원문을 프로젝트 안으로
+- [앱] 합의 IFC를 `android-app/IFC.md`에 정리(PM 요청). 이후 RPi 쪽 IFC 문서는 지움
+- [앱] 더한 내용: 오류 코드 표, 설정 필드 전체 표(기본값·범위), 목록에서 쓰는 중인 파일 제외, 파이프라인 재시작 시 `/live` 끊김, 재연결 흐름 시퀀스 다이어그램
+- [앱] 실기 시험 항목 추가: 고화질 실시간 부하(스마트폰 2대, `/live?q=hq` 10분, RISK-04)
+- [문서] design d14(3.1절 기준 문서, IFC-03/07, 8장 시험 항목, TBD-02)에 반영
+
+### 안드로이드 앱: 통화 설계 (구현·단위 시험 완료, 실기기 전)
+- [앱] IFC-01 fMP4+MSE, detect `event_id` 반영
+- [앱] 통화 카메라: 분석용 출력(YUV 640x480)을 움직임 감지와 통화 영상(15fps)이 함께 씀. 카메라 세션 재구성 없음
+- [앱] 통화 마이크: 한 곳만 엶. 평소 CAMCORDER, 통화 중에는 WebRTC 마이크(VOICE_COMMUNICATION)의 PCM을 녹화 AAC·소리 감지에 넣음. 틈은 무음으로 채우고 시각 재정렬
+- [앱] 통화 소리: 통화 모드, 내장 스피커 최대 음량. 하드웨어 에코 제거, 없으면 WebRTC 소프트웨어 에코 제거. 잡음 억제 끔
+- [앱] 라이브러리 stream-webrtc-android 1.3.10. APK 약 15MB(WebRTC 약 11.5MB)
+- [앱] 위험 후보: 카메라 출력 3개, 통화 중 녹화 소리 변화(소리 감지 문턱), 스피커 최대 음량 에코, 세 번째 인코더 부하·발열
+- [앱] RISK-01 실기 시험 2단계 방식을 PM에 제안(1단계 시험 앱, 2단계 녹화+통화)
+- [문서] design d13에 반영(RISK-08 세부는 design 8장)
+
+### PM 후속 결정
+- [PM] 실시간 고화질 전환 확정: 기본 저화질, 웹 화면 "고화질로 보기"로 전환. RPi·앱 구현, RPi 담당이 PC에서 확인. 고화질 실시간 부하는 실기 시험 항목(RISK-04)
+- [PM] RPi의 철회된 실시간 선택지는 구현에서도 지우도록 RPi 담당에 요청함
+- [PM] IFC(TBD-02): 합의안을 프로젝트 안으로 옮기고 `rpi-server/IFC-draft.md`와 하나로 맞춘 뒤 확정 예정
+- [PM] TBD-06(HTTPS), TBD-15(통화 밖 말 걸기)는 미정 유지
+- [문서] requirements v19(RISK-04), design d12(WEB-01, IFC-01, TBD-16 해소)에 반영
+
+### PM 결정: 실시간 시청, 영상통화, 안드로이드 제안
+- [사용자] 스마트폰은 Android(Chrome)만 쓴다. 영상통화는 양방향 대화다(스마트폰 목소리가 공기계 스피커로)
+- [PM] 실시간 시청 확정: 공기계 fMP4(H.264+AAC) HTTP → RPi 분배 → 브라우저 MSE, 이벤트는 SSE. 조각 0.5초 이하, 지연 목표 1~2초
+- [PM] 영상통화 확정: 스마트폰 브라우저와 공기계 앱의 WebRTC 직접 연결(집 안 P2P). RPi는 시그널링 중계, 로그인, `call_enabled` 확인만. 통화 음성(Opus)은 공기계 WebRTC 라이브러리가 통화 중에만 처리
+- [PM] 실시간 고화질 전환은 미정(TBD-16). 통화와 녹화의 카메라·마이크 동시 사용을 새 위험으로(RISK-08)
+- [PM] 안드로이드 제안 승인: 고화질 상시 인코딩·MP4(최종 수치는 RISK-01 뒤), 통화 경로, 파일 분할·이름, 보관 한도, 사전 버퍼, 자동 시작(재부팅 시험은 RISK-01과 함께), 소리 감지 1차. 숫자·기준값은 설정으로 변경 가능
+- [PM] IFC 전체 확정안은 담당 세션이 맞춘 뒤 보냄
+- [문서] 철회된 실시간 중계 결정과 관련 서술 정리
+- [문서] requirements v18(VIEW-07/08, RISK-08), design d11에 반영
+
+### RPi 서버: 새 IFC 구현
+- [RPi] 합의 IFC를 RPi에 구현. 공기계로 POST하던 `/cam/v1/heartbeat`, `/cam/v1/detect` 경로는 없애고, RPi가 공기계 `/events/stream`(SSE)에 붙음. 정리본은 `rpi-server/IFC-draft.md`
+- [RPi] `camera_ok`: SSE 메시지(heartbeat 포함)가 15초 안에 있으면 true, RPi 켜진 뒤 15초는 null(PM 확정과 같음)
+- [RPi] 실시간: 공기계 `/live` fMP4를 RPi가 나눠 보내고 브라우저 MSE로 재생
+- [RPi] 새 웹 API: `GET /api/live`, `POST /api/call/offer`(허용 꺼짐이면 403), `POST /api/call/hangup`
+- [RPi] 새 파일: `homecam/live.py`(실시간 fMP4 중계). 설정에 `camera.base_url` 추가. `TECH.md` 갱신
+- [RPi] 시험: 자동 시험 21개 통과. 이 PC에서 실시간 지연 약 1초, 저화질·고화질 녹화 재생 확인, 서버 메모리 약 27MB
+- [문서] design d10에 반영
+
+### IFC 담당 합의 (RPi ↔ 앱, PM 확정 전)
+- [앱][RPi] RPi 담당이 자기 초안 대신 공기계 제안 구조를 택함: 공기계 = HTTP 서버만, RPi = 클라이언트(SSE), fMP4 실시간. 정리본은 공유 노트 `ifc-agreed.md`, 구현 표는 `android-app/README.md`
+- [앱] IFC-02 detect에 `event_id`(`ev_<첫 감지 ms>`) 추가. RPi는 새 `event_id`일 때만 `*_seq` + 1
+- [앱] IFC-03 고화질 목록 항목에 `event_id` 추가
+- [앱] 고화질 파일 이름: `hq_<시작ms>_<끝ms>_<원인>_<이벤트 시작ms>.mp4`
+- [앱] IFC-01 실시간 조각 0.5초 이하(키프레임 1초). 새 시청자는 키프레임 조각부터
+- [앱] IFC-07 설정 `version`: 다르면 409, 성공하면 + 1
+- [앱] H.264 B프레임 없음. 저화질 Constrained Baseline 우선, 고화질 High 우선
+- [앱] 시험: 단위 시험 34개 통과, 빌드 성공. 실기기 시험 없음
+- [문서] design d9: 3.1절을 합의안으로 교체
+
+### Edge 드라이버 변경 (PM 확정 반영)
+- [PM] `camera_ok` false → contactSensor 열림 확정(TBD-10 해소)
+- [드라이버] `camera_ok` null이면 contactSensor를 바꾸지 않음. RPi가 꺼져 열림이었다가 켜지면 null 15초 동안 열림 유지, true가 되면 닫힘
+- [드라이버] RPi 재시작 처리 확인: seq 감소는 기준만 새로 잡고, 스위치는 재시작 뒤 꺼진 `call_enabled`에 맞춤
+- [드라이버] 스텁 시험 37 → 42개(재시작 시나리오 추가). 연동 시험 15개는 그대로
+- [문서] requirements v17, design d8에 반영
+
+### Edge 드라이버 연동 시험
+- [드라이버] RPi 담당이 `/hub` 형식이 드라이버 가정과 같다고 확인. 추가 사항: `camera_ok`는 RPi 시작 뒤 15초 null, seq는 공기계 `event_id` 단위로 +1, 오류 응답 401/403/400/411(본문 `{"ok": false}`)
+- [드라이버] 드라이버 Lua와 실제 RPi 서버(이 PC)의 연동 시험 15개 통과(두 번 실행). 감지, `event_id`, 유지 종료, 짧은 감지, 스위치 on/off, 401 재시도·되돌림, RPi 쪽 변경 동기화, `camera_ok` false → 열림과 회복
+- [드라이버] RISK-05 일부 해소: 요청 모양은 서버와 맞음. 허브 Lua 소켓의 `Content-Length` 전송은 허브 logcat으로 확인 필요
+- [드라이버] 새 파일: `edge-driver/tests/stub_env.py`(공용 스텁), `edge-driver/tests/rpi_test.py`(연동 시험). `stub_test.py` 정리, README "PC 시험" 갱신
+- [드라이버] 허브 설치는 아직 안 함(CLI 재로그인 필요, RISK-02)
+- [문서] requirements v16(5장 411, null 처리, RISK-05), design d7(IFH-04, IFH-05)에 반영
+
+### PM 결정 (RPi 1차 보고 검토)
+- [PM] 승인: RPi는 감지 상태만 유지하고 고화질 시작은 공기계가 정함 / 설정 기준은 공기계 / `camera_ok`는 하트비트·감지 보고 15초 기준, false면 contactSensor 열림, RPi 켜진 직후 15초는 null / RPi 재시작 시 `call_enabled` 꺼짐("마지막 값" 옵션) / 웹 화면의 통화 허용은 보기만
+- [PM] 기술 선택: 서버는 Python 표준 라이브러리
+- [PM] 제안: 실시간 송출은 기본 저화질, 웹 화면에서 고화질로 전환
+- [문서] requirements v15(5장 `camera_ok` 기준, contactSensor, `call_enabled` 초기값), design d6(TBD-03/09/10/12 해소)에 반영
+
+### IFC 방향 변경 (RPi·앱 담당, 합의 전)
+- [RPi] IFC 기준을 RPi 초안에서 안드로이드 담당 제안안으로 바꾸는 중: 공기계는 HTTP 서버만, RPi는 항상 클라이언트(SSE), 공기계 IP는 DHCP 예약 고정. 실시간은 fMP4(H.264+AAC)를 RPi가 나눠 보내고 브라우저 MSE로 재생
+- [RPi] 안드로이드 담당에 요청(합의 전): detect에 `event_id` 추가, 실시간 조각 0.5초 이하
+
+### 안드로이드 앱 1차 구현
+- [앱] 제안(PM 확정 전): 고화질 상시 인코딩 + 메모리 사전 버퍼, MP4 / 저화질 60초 파일, 고화질 이벤트당 파일 1개(최대 10분), `rec/lq|hq/<UTC 날짜>/` 폴더, 파일 이름 색인 / 사전 버퍼 5초, 마지막 감지 뒤 10초 / 소리 감지는 RMS -35dBFS 0.5초 이상 / 저화질 한도는 7일과 38GB 중 먼저, 고화질 26GB, 여유 2GB 미만이면 오래된 것부터 / 자동 시작은 부팅 알림 → 화면 → 서비스 / 과열 시 고화질 인코더 끔 / 움직임 감지 640x480 10fps, 8x6 격자
+- [앱] 인터페이스 제안: `GET /live?q=lq|hq`(fMP4), `GET /events/stream`(SSE), `GET /recordings`, `GET /recordings/{id}.mp4`(Range), `PUT /call-enable`, `GET`·`PUT /config`. 영상통화는 RPi가 `POST /call/offer` 전달, 미디어는 직접
+- [앱] 시험: 단위 시험 34개 통과, 디버그 APK 빌드 성공. 실기기 시험 없음
+- [앱] 새 파일: `android-app/`(Gradle 프로젝트. `CamService.kt`, `media/`, `core/`, `http/`, `call/CallManager.kt`, `README.md`)
+- [앱] 위험 후보: 카메라 출력 3개 동시 구성, 통화 중 마이크 두 개 동시 사용과 에코
+- [문서] design d6(2.1절 1차 구현, STO-05/06, IFV 제안, 위험 후보, TBD 갱신)에 반영
+
+### RPi 서버 정기 확인 답신
+- [RPi] 담당 결정(PM 확인 전)
+  - 언어: Python 3.11+ 표준 라이브러리만
+  - 녹화 재생: 공기계 MP4를 Range 요청 그대로 전달, RPi 저장 없음
+  - 로그인: 비밀번호 하나, scrypt 해시, 서명 쿠키(HttpOnly, SameSite=Strict), IP별 5회 실패 시 5분 잠금. HTTPS 아직 안 씀
+  - 로그: journald 메모리 저장(16MB), 허브 조회·접근 로그 없음
+- [RPi] 제안(PM 확인 대기): TBD-03 RPi는 상태만 유지·고화질 시작은 공기계 / TBD-09 설정 기준은 공기계 / TBD-10 15초 하트비트 기준, 켜진 직후 15초 null / TBD-12 재시작 시 통화 허용 꺼짐 / TBD-07 저화질 1분 단위 파일
+- [RPi] 인터페이스
+  - IFH: 요구사항 5장 그대로. 추가로 403/401/400(`{"ok": false}`), 쿼리 토큰 무시, 재시작 시 `*_seq` 0부터(드라이버는 이미 처리함)
+  - IFC 초안 `rpi-server/IFC-draft.md`(제안): 하트비트, 감지 보고, 녹화 목록·파일(Range 필수), 설정(version), 통화 허용, `X-Cam-Token` 인증
+  - IFW: `/api/login`, `/api/logout`, `/api/state`, `/api/system`, `/api/timeline`, `/api/media/<id>`, `/api/config`. 웹 화면의 통화 허용은 보기만
+- [RPi] 시험: 자동 시험 17개 통과. PC 시뮬레이터로 웹 화면 동작 확인. 실시간 영상·녹화 재생은 미시험(도구 준비 대기)
+- [RPi] 새 파일(`rpi-server/`): `README.md`, `TECH.md`, `IFC-draft.md`, `homecam/`(서버, 웹 화면), `sim/camsim.py`, `tests/`, `deploy/`(systemd 유닛, journald 설정, `install.sh`), `config.example.toml`
+- [문서] requirements v14(5장 오류 응답, 재시작 시 카운터), design d5(담당 결정·제안 표기, ARC-12/15, 2.2절, 3.1절 IFC 초안, IFH-04, 3.3절, STO-13, TBD 갱신)에 반영
+
+### PM 정기 확인 (10:19)
+- [사용자] RPi 담당 세션의 시험용 도구 내려받기 허락. `rpi-server/.tools/`에만 푼다.
+- [PM] TBD-10은 미정. PM 의견: NOTI-03에 맞으므로 `camera_ok: false`이면 contactSensor 열림이 타당하다. RPi·Edge 구현안이 같으면 확정한다.
+- [PM] 개발 단계(날짜 미정): 1 각 구성 요소 개발(진행 중), 2 IFC 확정, 3 공기계 실기기 시험(공기계 준비 뒤), 4 RPi 배포와 드라이버 설치(사용자 확인 뒤, CLI 로그인 확인 필요).
+- [문서] design d4에 개발 단계, TBD-04 후보, TBD-10 PM 의견, 세션 이름 갱신 반영. requirements는 변경 없음.
+
+### Edge 드라이버 구현
+- [드라이버] `edge-driver/` 구현 완료: `config.yml`, `profiles/homecam.yml`, `src/init.lua`, `tests/stub_test.py`, `README.md`(설치 절차와 동작 설명).
+- [드라이버] 식별: packageKey `homecam-rpi-hub`, 프로필 `homecam.v1`, 드라이버 이름 `Homecam RPi`. `device_network_id`는 고정값(문서에는 값을 적지 않음).
+- [드라이버] 설정: `rpiAddress` 기본 빈 값(빈 값이면 조회하지 않음), `hubToken`은 password 형식으로 가림 표시.
+- [드라이버] 조회: 실패 기준 정의(연결 실패·timeout 5초, HTTP 200 아님, JSON 아님, `ok`가 true 아님). seq 증가 시 `state_change`로 다시 보내고, 이미 inactive면 active 뒤 바로 inactive. seq가 줄면 RPi 재시작으로 보고 기준만 새로 잡음. 보낸 값과 seq는 persist. refresh는 모두 다시 보내고 실패 횟수에 넣지 않음.
+- [드라이버] 스위치: 명령 처리 중이거나 조회 도중 명령이 끝나면 그 조회로는 동기화하지 않음. 재시도는 1초 뒤. 주소·토큰이 없거나 앞 명령 처리 중이면 바로 되돌림. 응답에 boolean `enabled`가 없으면 실패. 401/403은 "토큰 확인" 로그.
+- [드라이버] TBD-10 잠정: `camera_ok: false`도 contactSensor 열림(상수 `CAMERA_FAIL_OPENS_CONTACT`로 끌 수 있음). PM 확인 중.
+- [드라이버] RISK-02: CLI 3.0.0, 2026-12-03 21:56까지 토큰 갱신 401 → 재로그인 필요. 허브가 이미 수집기 채널에 등록돼 있으면 enroll 없이 assign과 install만 함.
+- [문서] requirements v13(5장 preferences·실패 기준, RISK-02), design d4(2.3절 구현 세부, TBD-10)에 반영.
+
+### 역할 분담
+- [사용자] "Galaxy S20U 홈캠 설정" 세션이 PM을 맡는다. 개발은 담당 세션이 나눠 맡는다.
+  - RPi 서버: "홈캠 RPi 서버 구현", `rpi-server/`(시작함)
+  - 안드로이드 앱: "홈캠 공기계 안드로이드 앱 구현", `android-app/`(사용자 승인 대기)
+  - Edge 드라이버: "홈캠 SmartThings Edge 드라이버 구현", `edge-driver/`
+- [문서] design 머리말에 역할 분담 표 추가. 반복 확인 대상에 개발 세션들을 넣음(ListAgents에 나타난 뒤부터).
+
+### 문서 개정 (사용자 요청, 주 개발 세션 경유)
+- [사용자] 철회된 요구사항과 관련 서술 정리(requirements v12, design 대응표).
+- [사용자] requirements v10: 표기만 변경, 내용 변경 없음.
+  - RPi OS를 Raspberry Pi OS Lite로 표기(용어, HW-02).
+  - 우선순위를 한글로 변경: M→필수, S→권장, C→옵션, 보류→보류, —→불요.
+  - 2장 구성 개요를 Mermaid로 변경. `CLAUDE.md` 작성 규칙 참조 추가.
+- [사용자] design d3:
+  - 1장 전체 아키텍처 추가. 구성도 아래에 구성품별 제품 이름과 간단 설명(ARC-01~08, ARC-11~14).
+  - 설계 식별자 도입(ARC, CAM, SRV, DRV, WEB, IFC/IFH/IFW/IFV, FLOW, STO, PRT, OPS, TBD).
+  - 요구사항↔설계 대응표를 맨 아래 11장으로 이동. 텍스트 다이어그램을 Mermaid로 교체.
+  - 개조식으로 정리. TBD-14(소리 감지 방법), TBD-15(말 걸기 방식) 추가.
+- [사용자] design d3 보완: 구성품 표 열을 구성품 / 제품 이름 / 간단한 설명(역할)으로 정리. 집 안 서버, 허브, 스마트폰 설명 보강. 집 밖 접속을 그림에 점선 "보류"로 표시. 제품 이름은 아키텍처 장에만 둔다(CAP-01에는 쓰지 않음).
+- [사용자] requirements v11: 사실·제약 항목(REC-05, HW-02, HW-04)의 우선순위를 "해당없음"으로 변경. 범례: 불요 = 범위에서 뺀 기능, 해당없음 = 하드웨어 사양이나 제약처럼 사실을 적은 항목.
+- [사용자] 공유기 제품: ipTIME(모델명은 받지 않음). design ARC-06에 반영.
+- [사용자] 언어 규칙: 대화, 세션 사이의 메시지, 문서는 한국어. 코드 식별자, 명령어, 제품명만 원문. `CLAUDE.md` "언어" 절, design 머리말에 참조 추가.
+- [사용자] 문서 작성 규칙은 프로젝트 루트 `CLAUDE.md`에 둔다(개조식, Mermaid/SVG, 한글 우선순위, 설계 식별자, 대응표는 맨 아래).
+
+### 빌드 (RISK-01)
+- [주] 동시 인코딩 시험 앱 빌드 성공(디버그 APK). 앱 코드는 변경 없음.
+- [주] 빌드 도구 변경: Android Studio 내장 JDK 25에 맞춰 AGP 9.5.3(Kotlin 내장), Gradle 9.9.3(래퍼 포함), compileSdk 37. targetSdk 33, minSdk 29는 그대로.
+- [사용자] 공기계 시험은 공기계가 준비될 때까지 미룸.
+- [주] 새 파일: 프로젝트 루트 `CLAUDE.md`, `prototypes/dual-encode-test/`의 `gradlew`, `gradlew.bat`, `gradle/wrapper/*`.
+
+### 문서
+- [문서] `docs/design.md` 첫 판(d1) 작성. 기준은 requirements v9. 미정 항목 TBD-01~13 정리.
+- [문서] `docs/changelog.md` 작성.
+- [문서] 개발 세션 변경 사항 확인을 약 2시간 간격으로 시작.
+
+### 결정 (requirements v5~v9, 같은 날)
+- [사용자] 기성 앱 대신 공기계 앱을 직접 개발한다. 저화질과 고화질을 동시에 인코딩한다.
+- [사용자] 저화질 항상 녹화와 고화질 이벤트 녹화를 모두 공기계에 저장한다. RPi는 녹화를 저장하지 않는다(v9).
+- [사용자] 공기계 녹화 용량 기본 64GB. 저화질 기본 7일(약 38GB, 480p).
+- [사용자] 타임라인은 저화질 기준, 이벤트는 꺾쇠로 표시한다.
+- [사용자] 집 밖 접속은 보류한다.
+- [사용자][수집기] SmartThings 연동은 허브 v3 Edge 드라이버로 하고 RPi가 단독으로 중계한다. 수집기 드라이버와 같은 채널에 따로 올린다.
+- [사용자] 영상통화는 앱 내장 WebRTC로 한다. SmartThings 스위치로 켜고 끈다(v7).
+
+### 인터페이스
+- [수집기] RPi ↔ 허브 인터페이스 초안: `GET /hub/status`(메모리 응답, `*_seq` 카운터, 최소 유지 30초), `POST /hub/call-enable`(`X-Hub-Token` 헤더). requirements 5장(v6~v7).
+
+### 시험 준비 (RISK-01)
+- [주] 동시 인코딩 시험 기준 설정: 고화질 1080p H.264 4Mbps 30fps, 저화질 480p(848x480 우선, 미지원 시 854/720x480 또는 640x360) 0.5Mbps 30fps, 키프레임 1초. 확정이 아니라 시험용이다.
+- [주] 음성 AAC-LC 48kHz 모노 96kbps, 한 번 인코딩해 두 파일에 함께 넣음.
+- [주] 구조: Camera2 세션 하나에 인코더 Surface 두 개. 포그라운드 서비스(camera, microphone)와 부분 웨이크락. targetSdk 33, minSdk 29.
+- [주] 합격 기준 초안: 두 인코더 평균 29fps 이상, thermal_status 2 이하, 배터리 42℃ 이하, 하드웨어 인코더 사용, 영상과 소리 일치.
+- [주] 파일 분할은 미정. 시험 앱은 시험 1회에 파일 하나.
+- [주] 시험 결과 없음. 이 PC에 JDK, Android SDK, adb가 없어 빌드하지 못함. 도구 설치는 사용자 승인 대기.
+- [문서] design.md d2에 반영(2.1절, TBD-01/13). requirements는 바꾸지 않음(시험용 설정이므로).
+
+### 새 파일
+- [주] `prototypes/dual-encode-test/`: 동시 인코딩 검증 앱. 빌드 파일, AndroidManifest, 소스 3개(`DualEncodeService.kt`, `Encoders.kt`, `MainActivity.kt`), `README.md`(시험 절차와 합격 기준). 결과물은 `stats.csv`(10초 간격), `hq.mp4`, `lq.mp4`.
+
+### 인터페이스
+- [주] 변경 없음.
+- [수집기] Edge 드라이버, 채널, RISK-02 모두 변경 없음.
+
+## 확인 기록
+개발 세션에 변경 사항을 물은 기록. 답이 없으면 다시 묻지 않는다.
+
+| 일시 | 대상 세션 | 결과 |
+|---|---|---|
+| 2026-12-04 첫 질의 | Galaxy S20U 홈캠 설정 | 답 받음. 시험 기준 설정, 새 파일 반영(design d2) |
+| 2026-12-04 첫 질의 | [PM] SmartThings 센서 데이터 분석기 개발 | 변경 없음 |
+| 2026-12-04 첫 질의 | 새 RPi 홈캠: 집 안 대시보드 영상 설계 | 다른 프로젝트(iot_cam, USB 웹캠 홈캠)라 관련 없다는 답. 이후 대상에서 제외 |
+| 2026-12-04 (먼저 옴) | Galaxy S20U 홈캠 설정 | 문서 수정 요청과 빌드 변경을 보내옴. requirements v10, design d3 반영 |
+| 2026-12-04 (먼저 옴) | 홈캠 SmartThings Edge 드라이버 구현 | 구현 완료 보고. requirements v13, design d4 반영 |
+| 2026-12-04 10:19 정기 | [PM] 공기계 홈캠 개발(이전 이름 "Galaxy S20U 홈캠 설정") | 답 받음. 도구 허락, TBD-04·10 의견, 개발 단계 반영(design d4) |
+| 2026-12-04 10:19 정기 | [개발] 홈캠 RPi 서버 구현 | 답 받음. requirements v14, design d5 반영 |
+| 2026-12-04 10:19 정기 | 홈캠 공기계 안드로이드 앱 구현 | 답 받음. design d6 반영 |
+| 2026-12-04 10:19 정기 | 홈캠 SmartThings Edge 드라이버 구현 | 변경 없음 |
+| 2026-12-04 10:19 정기 | [PM] SmartThings 센서 데이터 분석기 개발 | 변경 없음 |

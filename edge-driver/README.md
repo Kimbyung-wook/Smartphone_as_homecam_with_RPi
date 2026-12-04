@@ -1,0 +1,285 @@
+# 홈캠 Edge 드라이버
+
+Aeotec SmartThings 허브 v3에 설치하는 LAN Edge 드라이버다. 허브가 집 안 RPi의 `/hub/` 경로를 직접 읽고 써서, 홈캠 상태를 SmartThings 기기 하나로 보여 준다.
+
+- 운영 중에는 SmartThings CLI나 클라우드 토큰을 쓰지 않는다(ST-09). CLI는 설치할 때 PC에서만 쓴다.
+- 수집기 드라이버와 따로 만들고, 같은 채널에 올린다(DRV-01, ST-07).
+- 설계 근거: `docs/requirements.md` 3.5장·5장, `docs/design.md` DRV-01~09, IFH-01~03
+
+## 앱에 보이는 항목 (DRV-03)
+
+| 항목 | capability | 값 | 근거 |
+|---|---|---|---|
+| 움직임 | `motionSensor` | 감지됨(active) / 감지 안 됨(inactive) | ST-01, ST-10 |
+| 소리 | `soundSensor` | 감지됨(detected) / 감지 안 됨(not detected) | ST-01, ST-10 |
+| 영상통화 허용 | `switch` | 켜짐 = 새 통화 허용(켠 뒤 1분 동안), 꺼짐 = 차단 | ST-05, REL-03, REL-04 |
+| 연결 이상 | `contactSensor` | 닫힘 = 정상, 열림 = 이상 | NOTI-03 |
+| 새로고침 | `refresh` | 상세 화면을 아래로 당기면 바로 다시 읽음 | — |
+
+- 모두 표준 capability라 `capabilities:create`, presentation, 번역 등록이 필요 없다.
+- 기기 이름은 "홈캠" 하나다. 스위치 이름은 앱이 정한 "전원"처럼 보일 수 있다(미확인). 헷갈리면 루틴 이름으로 구분한다.
+
+## 동작
+
+```mermaid
+sequenceDiagram
+  participant S as SmartThings 앱
+  participant H as 허브 드라이버
+  participant R as RPi 서버
+  loop pollSeconds마다 (기본 5초, 3~600)
+    H->>R: GET /hub/status
+    R-->>H: 상태 JSON
+    H->>S: 바뀌었거나 seq가 올랐을 때만 이벤트
+  end
+  S->>H: 영상통화 허용 on/off
+  H->>R: POST /hub/call-enable + X-Hub-Token
+  R-->>H: {"enabled": true, "call_allow_remaining_s": 60}
+  H->>S: 응답 값대로 스위치 상태
+  Note over R: 60초 뒤 RPi가 스스로 끔
+  H->>R: 만료 시각 + 1초에 GET /hub/status
+  H->>S: 스위치 off
+```
+
+### 조회 (DRV-05, DRV-06, DRV-08)
+- `GET /hub/status`를 `pollSeconds`마다 읽는다. timeout 5초.
+- 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, JSON이 아님, `ok`가 `true`가 아님
+- 움직임·소리
+  - 값이 바뀌면 이벤트를 보낸다.
+  - `*_seq`가 오르면 값이 그대로여도 감지 이벤트를 `state_change`로 한 번 더 보낸다. 루틴 알림이 다시 울린다(ST-10).
+  - `*_seq`가 올랐는데 이미 inactive면(조회 주기가 RPi의 최소 유지 시간보다 긴 경우) active를 보낸 뒤 바로 inactive를 보낸다. 짧은 감지를 놓치지 않기 위함이다.
+  - `*_seq`가 줄면 RPi가 다시 시작한 것으로 보고 기준만 새로 잡는다(이벤트 없음).
+  - 값이 null이면 보내지 않는다.
+- 영상통화 허용: 조회할 때마다 RPi의 `call_enabled`에 스위치를 맞춘다(REL-03). 스위치 명령을 처리하는 동안과, 조회 도중 명령이 끝난 경우에는 맞추지 않는다(명령 전 값으로 되돌리지 않게).
+- 연결 이상
+  - 3회 연속 조회 실패 → 열림(기본 주기로 약 15초)
+  - 조회 성공 + `camera_ok: true` → 닫힘
+  - 조회 성공 + `camera_ok: false`(공기계 소식 15초 넘게 없음) → 열림(TBD-10, PM 확정)
+  - 조회 성공 + `camera_ok: null`(RPi가 켜진 직후 15초) → 그대로 둔다. RPi가 꺼졌다 켜진 경우 열림이 이어지다가 `camera_ok`가 true가 되면 닫힌다.
+- RPi 재시작: seq는 0, `call_enabled`는 꺼짐으로 돌아온다. 드라이버는 seq 기준만 새로 잡고(감지 이벤트 없음), 스위치는 RPi 값(꺼짐)에 맞춘다.
+- 마지막으로 보낸 값과 seq는 persist로 저장한다. 드라이버·허브가 다시 시작해도 같은 값을 다시 올리지 않는다.
+- 새로고침
+  - 모든 항목을 비교 없이 다시 보낸다. 3초 안에 다시 당기면 건너뛴다.
+  - 새로고침의 실패는 연속 실패 횟수에 넣지 않는다.
+
+### 스위치 명령 (DRV-07)
+- on/off 명령이 오면 `POST /hub/call-enable`을 보낸다. timeout 5초.
+  - 헤더: `X-Hub-Token`, `Content-Type: application/json`, `Content-Length`
+  - 본문: `{"enabled":true}` 또는 `{"enabled":false}`
+- 성공(HTTP 200 + `enabled`가 boolean): 응답 값대로 스위치를 보낸다. 요청과 다르면 로그를 남긴다.
+- 실패: 1초 뒤 1회 재시도한다. 그래도 실패하면 스위치를 이전 상태로 되돌린다(REL-04).
+- 요청 없이 바로 되돌리는 경우: RPi 주소 없음, 허브 토큰 없음, 앞 명령 처리 중
+- 토큰은 헤더로만 보낸다. URL과 로그에는 넣지 않는다(SEC-05).
+
+### 영상통화 허용 자동 꺼짐
+- 스위치를 켜면 RPi가 정한 시간(`call.allow_s`, 기본 60초) 동안만 새 통화를 받는다. 진행 중인 통화는 스위치가 꺼져도 유지된다.
+- 기준 시계는 RPi다. 시간이 지나면 RPi가 `call_enabled`를 false로 바꾸고, 드라이버는 조회 때 스위치를 맞춘다(REL-03).
+- 만료 조회 타이머(표시용): 조회 주기가 길어도 꺼짐이 늦게 보이지 않도록, 남은 시간 + 1초 뒤에 한 번 더 조회한다.
+  - 남은 시간은 POST 응답과 `/hub/status`의 `call_allow_remaining_s`에서 얻는다. 없으면 60초로 가정한다.
+  - 조회한 남은 시간이 타이머 예정과 2초 넘게 다르면 다시 잡는다.
+  - 켜진 상태에서 다시 켜면 그대로 POST한다. RPi가 시간을 새로 시작하고, 타이머도 새로 잡는다.
+  - 끄기 명령, 조회에서 꺼짐 확인, 기기 삭제 때 타이머를 취소한다.
+- 허브가 다시 시작하는 동안 만료되면, 첫 조회에서 RPi 값(꺼짐)에 맞춘다. 아직 허용 중이면 남은 시간으로 타이머를 다시 잡는다.
+
+## 설정 (DRV-04)
+
+기기 → 오른쪽 위 메뉴 → 설정
+
+| 이름 | 설정 키 | 형식 | 기본 |
+|---|---|---|---|
+| RPi 주소 (IP:포트) | `rpiAddress` | 문자열. `http://`와 끝의 `/`는 붙여도 지운다 | 빈 값 |
+| 조회 주기 (초) | `pollSeconds` | 정수 3~600 | 5 |
+| 허브 토큰 | `hubToken` | 문자열(가려서 표시). RPi 설정과 같은 값 | 빈 값 |
+
+- 주소가 비어 있으면 조회하지 않고 연결 이상으로도 바꾸지 않는다. logcat에 경고만 한 번 남긴다.
+- 주소나 주기를 바꾸면 바로 새 주기로 다시 읽는다. 토큰은 다음 스위치 명령부터 쓴다.
+
+## 설치 절차 (사용자가 PC에서 직접)
+
+### 사용자가 할 순서 (한눈에)
+- 실행 시점은 PM이 사용자와 정한다. 아래 순서대로 하고, 막히면 그 단계에서 멈춘다.
+1. **CLI 로그인**(RISK-02)
+   - PowerShell에서 `smartthings edge:channels` 실행 → 브라우저 로그인 창에서 SmartThings 계정으로 로그인
+   - 채널 목록이 나오면 성공. `redirect_uri` 오류나 401이 나오면 멈추고 PM에 알린다(수집기 세션과 함께 해결)
+2. **채널 확인**
+   - 목록에서 수집기 드라이버가 쓰는 채널 id를 적어 둔다. 새 채널은 만들지 않는다
+3. **패키징·배정·설치**
+   - `iot_smartphone` 폴더에서 `smartthings edge:drivers:package edge-driver` → 드라이버 id를 적어 둔다
+   - `smartthings edge:channels:assign <driver-id> --channel <channel-id>`
+   - `smartthings edge:drivers:install <driver-id> --hub <hub-id> --channel <channel-id>`
+   - `smartthings edge:drivers:installed --hub <hub-id>`에 `Homecam RPi`가 보이면 성공
+4. **기기 추가·설정**
+   - SmartThings 앱 → 기기 추가(+) → 주변 기기 검색 → "홈캠" 기기가 생김
+   - 기기 설정: RPi 주소 = 허브용 HTTP 주소 `<RPi IP>:8080`(웹 HTTPS 포트 8443 아님, 아래 [준비](#준비)의 RPi 포트 참고), 조회 주기 5, 허브 토큰 = RPi 설정 `[hub] token`
+5. **logcat 확인**
+   - `smartthings edge:drivers:logcat` → 허브와 `Homecam RPi` 선택
+   - 아래 [확인 순서](#확인-순서) 1~8을 차례로 한다. 4번(영상통화 허용 켜기)이 RISK-05(Lua POST) 확인이다
+   - 결과(통과한 순서 번호, 실패한 로그 줄)를 PM에 알린다. 로그에 토큰 값은 나오지 않는다
+
+각 단계의 자세한 설명은 아래 1~5절에 있다.
+
+### 준비
+- PC에 SmartThings CLI 로그인. 지금 PC는 토큰 갱신이 401로 실패하고 있다(RISK-02). 먼저 로그인부터 해결한다.
+  - 로그: `%LOCALAPPDATA%\@smartthings\cli\Log\smartthings.log`
+  - 수집기 세션 "[PM] SmartThings 센서 데이터 분석기 개발"과 해결책을 함께 본다.
+- 허브와 RPi의 IP를 공유기 DHCP 예약으로 고정(SEC-04)
+- RPi에서 `/hub/` 경로를 허브 IP에만 열고, 토큰을 정해 둔다(IFH-03, RPi 담당 세션 참고)
+- RPi 포트: 허브 주소의 포트 = RPi 설정 `[server] port`(기본 8080). 드라이버는 이 포트를 http로 부른다
+  - 이 포트는 `/hub/*`만 받는다. 그 밖 경로는 308로 웹 HTTPS 주소로 보낸다
+  - 스마트폰 웹은 HTTPS(RPi 설정 `[tls] port`, 기본 8443)로 받으며, 그 포트에서 `/hub/*`는 404다(PM 확정)
+  - RPi 구현대로 HTTP와 HTTPS 포트를 나눈 서버에 붙인 연동 시험 18개 통과(2026-12-04)
+- 채널: 수집기 드라이버가 쓰는 채널을 그대로 쓴다. 새로 만들지 않는다.
+
+### 1. 로그인 확인
+
+```powershell
+smartthings edge:channels
+```
+
+- 채널 목록이 나오면 로그인 상태다. 수집기 채널의 id를 적어 둔다.
+- 브라우저 로그인 창이 뜨거나 401이 나오면 로그인부터 다시 한다.
+
+### 2. 패키징과 업로드
+
+`iot_smartphone` 폴더에서 실행한다.
+
+```powershell
+smartthings edge:drivers:package edge-driver
+```
+
+- 성공하면 드라이버 id와 버전이 나온다. 드라이버 이름은 `Homecam RPi`, packageKey는 `homecam-rpi-hub`다.
+- 수집기 드라이버(`stcollector-rpi-status`)와 packageKey가 달라 서로 덮어쓰지 않는다.
+
+### 3. 채널 배정과 허브 설치
+
+```powershell
+smartthings edge:channels:assign <driver-id> --channel <channel-id>
+```
+
+```powershell
+smartthings edge:drivers:install <driver-id> --hub <hub-id> --channel <channel-id>
+```
+
+- 허브는 수집기 때 이미 이 채널에 등록돼 있으므로 `edge:channels:enroll`은 필요 없다. `smartthings edge:channels:enrollments <hub-id>`에 채널이 없을 때만 한다.
+- id 없이 실행하면 목록에서 고를 수 있다.
+- 확인: `smartthings edge:drivers:installed --hub <hub-id>`에 `Homecam RPi`가 보여야 한다.
+- 드라이버를 고친 뒤에는 2단계와 `edge:channels:assign`을 다시 하고, 바로 반영하려면 `edge:drivers:install`도 다시 한다.
+
+### 4. 앱에서 기기 추가
+
+1. SmartThings 앱 → 기기 추가(+) → **주변 기기 검색**
+2. 드라이버가 "홈캠" 기기를 하나 만든다. 이미 있으면 새로 만들지 않는다.
+   - 수집기 드라이버도 검색에 응답하지만 이미 기기가 있어 새로 만들지 않는다.
+3. 기기 설정에서 RPi 주소, 조회 주기, 허브 토큰을 입력한다.
+
+### 5. 루틴
+
+- 움직임 알림: 조건 "홈캠 → 움직임 → 감지됨", 실행 "내게 알림 보내기"
+- 소리 알림: 조건 "홈캠 → 소리 → 감지됨"
+- 연결 이상 알림: 조건 "홈캠 → 열림/닫힘 → 열림". 회복 알림은 "닫힘"으로 하나 더 만든다.
+
+## 확인 방법 (logcat)
+
+```powershell
+smartthings edge:drivers:logcat
+```
+
+- 허브와 드라이버(`Homecam RPi`)를 고른다. PC와 허브가 같은 LAN에 있어야 한다.
+- 특정 드라이버만 보려면 `smartthings edge:drivers:logcat <driver-id> --hub-address <허브 IP>`
+
+### 확인 순서
+
+| 순서 | 할 일 | logcat에 보여야 할 것 |
+|---|---|---|
+| 1 | 기기 설정에 주소 입력 | `홈캠 상태 읽기 시작: 5초 주기` |
+| 2 | 아무것도 안 함 | 실패 로그가 없어야 한다(정상 조회는 로그를 남기지 않음) |
+| 3 | 공기계 앞에서 움직임 | `motion 감지 (seq N → N+1)`, 앱의 움직임이 감지됨으로 |
+| 4 | 앱에서 영상통화 허용 켜기 | `영상통화 허용 on (60초 뒤 자동 꺼짐)`. RISK-05(Lua POST) 확인 |
+| 5 | 1분 기다림 | `영상통화 허용을 RPi 값에 맞춤: off`, 앱의 스위치가 꺼짐으로 |
+| 6 | RPi 웹 서비스 중지 | `RPi 상태 읽기 실패 1~3회`, 앱의 열림/닫힘이 열림으로 |
+| 7 | RPi 웹 서비스 다시 시작 | `RPi 상태 읽기 회복`, 닫힘으로 |
+| 8 | 기기 설정의 토큰을 틀리게 바꾸고 스위치 켜기 | `HTTP 401 (토큰 확인)` 2회, `… 실패, off로 되돌림` |
+
+### 로그별 원인
+
+| 로그 | 원인 |
+|---|---|
+| `RPi 주소 설정이 비었거나 올바르지 않습니다` | 설정이 비었거나 경로·공백이 섞임. `IP:포트`만 넣는다 |
+| `연결 실패: timeout`, `connection refused` | RPi 꺼짐, 서비스 중지, 주소·포트 오타, 허브 IP가 ufw·systemd 허용 범위 밖 |
+| `HTTP 403`, `HTTP 404` | RPi 앱 단 허용 목록에 허브 IP 없음, 또는 RPi가 아직 `/hub/` 경로가 없는 버전 |
+| `RPi가 ok=false로 응답` | RPi 서버 내부 상태 이상. RPi 로그 확인 |
+| `응답 형식 오류` | JSON이 아닌 응답. RPi 버전 확인, 또는 주소에 웹 HTTPS 포트를 넣음 |
+| `연결 실패: closed` 등 연결 직후 끊김 | 주소에 웹 HTTPS 포트를 넣음. `[server] port`(기본 8080)로 바꾼다 |
+| `HTTP 404` (`/hub/status`) | 주소에 웹 HTTPS 포트를 넣었을 때도 나올 수 있다. `[server] port`로 바꾼다 |
+| `HTTP 308` | `/hub/` 밖 경로를 부름(드라이버는 그러지 않음). RPi 버전 확인 |
+| `… (토큰 확인)` | 기기 설정의 허브 토큰과 RPi 토큰이 다름 |
+| `허브 토큰 설정 없음` | 기기 설정에 허브 토큰을 넣지 않음 |
+| `응답에 enabled 없음` | `/hub/call-enable` 응답 형식이 IFH-02와 다름 |
+| `RPi가 요청과 다른 값을 반영함` | RPi가 요청을 거절하고 현재 값을 돌려줌 |
+
+## 파일
+
+| 파일 | 내용 |
+|---|---|
+| `config.yml` | 드라이버 이름, packageKey(`homecam-rpi-hub`), 권한(`lan`, `discovery`) |
+| `profiles/homecam.yml` | 기기 프로필(`homecam.v1`)과 설정 항목 |
+| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령 |
+| `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(52개) |
+| `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim에 붙여 보는 시험(감지 포함 18개) |
+
+### PC 시험
+
+- 두 시험 모두 Lua 5.3(lupa)으로 `init.lua`를 실행한다.
+
+```powershell
+python -m pip install lupa
+```
+
+**가짜 HTTP 시험**
+
+```powershell
+python -X utf8 edge-driver/tests/stub_test.py
+```
+
+- 이벤트 순서와 값, `state_change`, POST 요청 모양, 실패·재시도·되돌림, 설정 처리를 확인한다.
+
+**RPi 서버 연동 시험**
+
+- `rpi-server/README.md` 3장대로 시험용 설정을 만들고 서버를 켠다. 설정에서 바꿀 것
+  - `[hub] allow = ["127.0.0.1"]`
+  - `[detect] hold_s = 4`, `[call] allow_s = 10`(서버 하한)
+  - `[camera] base_url = "http://127.0.0.1:<빈 포트>"`
+  - HTTPS까지 켜려면 `[tls]`에 시험용 인증서와 빈 `port`를 넣는다. 시험은 `[server] port`만 부른다
+- 공기계 시뮬레이터(`rpi-server/sim/camsim.py`)는 시험이 직접 켜고 끈다. 따로 켜 두지 않는다.
+- 허브 토큰은 환경 변수로 준다(명령줄 기록에 남기지 않음).
+
+```powershell
+$env:HOMECAM_HUB_TOKEN = Read-Host "hub.token"
+```
+
+```powershell
+python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:8080 --config <설정 파일> --hold 4 --allow 10
+```
+
+- 드라이버가 만든 요청을 Python `http.client`로 실제 서버에 보낸다. 1분 남짓 걸린다.
+- 확인하는 것
+  - 감지: 새 감지, 같은 event_id 재보고, 소리, 유지 시간 종료, 조회 사이 짧은 감지
+  - 영상통화 허용: 켜기와 RPi 반영, 만료 타이머, 다시 켜기(연장), 만료 뒤 꺼짐, 허브 재시작 중 만료, 틀린 토큰(401) 재시도와 되돌림, 끄기, RPi 쪽 변경에 맞추기
+  - 연결 이상: 공기계 끊김(`camera_ok: false`)과 회복
+- camsim 감지가 안 될 때는 `--no-detect`로 감지 부분만 건너뛴다.
+- 2026-12-04 결과
+  - 1분 자동 꺼짐 반영 전: 15개 통과
+  - 반영 뒤: 18개 통과(연달아 세 번 실행). camsim 감지 오류가 고쳐진 뒤 감지 5개까지 확인
+- camsim은 진행 중인 공기계 이벤트 안의 감지를 같은 event_id로 잇는다. 이때 RPi seq가 오르지 않으므로 드라이버도 이벤트를 보내지 않는다. 시험은 RPi seq를 보고 기대값을 정한다.
+- 허브의 Lua 소켓 동작은 확인하지 못한다. 아래 미확인 항목은 logcat으로 본다.
+
+## 확인 못 한 점
+
+- Lua POST(`ltn12.source.string`, `Content-Length` 헤더)가 허브에서 동작하는지(RISK-05). 수집기 드라이버는 GET만 검증했다.
+  - PC 연동 시험으로 확인한 것: 드라이버가 만드는 URL·헤더·본문을 RPi 서버가 받고, 서버 응답을 드라이버가 읽는다.
+  - RPi 서버는 `Content-Length`가 없으면(chunked) 411로 거절한다. 허브의 `socket.http`가 이 헤더를 그대로 보내는지는 logcat으로 본다.
+- `cosock.socket.sleep`이 허브 런타임에서 재시도 대기에 쓰이는지
+- 설정의 `stringType: password`가 Edge 기기 설정에서 가려 보이는지
+- 같은 값 이벤트에 `state_change = true`를 붙였을 때 루틴이 다시 실행되는지(ST-10의 seq 증가 알림)
+- 스위치 명령 처리 중에 같은 기기의 조회 타이머가 동시에 도는지. 돌더라도 `cmd_gen`으로 오래된 값을 무시한다.
+- JSON 모듈 경로: `st.json`을 먼저 쓰고 없으면 `dkjson`을 쓴다(수집기 드라이버와 같음).
