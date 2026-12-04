@@ -40,6 +40,7 @@ class Config:
     call_allow_s: float = 60.0  # 허브 스위치를 켠 뒤 새 통화를 받는 시간
     # [log]
     log_level: str = "INFO"
+    log_live_debug: bool = False  # 실시간 시청 연결 시작·끝 로그(원인 조사용, 평소 끔)
 
 
 def _ips(values, key: str) -> list[str]:
@@ -82,6 +83,7 @@ def load(path: str | Path) -> Config:
         hold_s=float(d.get("hold_s", 30)),
         call_allow_s=float(call.get("allow_s", 60)),
         log_level=str(log.get("level", "INFO")).upper(),
+        log_live_debug=bool(log.get("live_debug", False)),
     )
     if cfg.camera_base_url and not cfg.camera_base_url.startswith("http://"):
         raise ConfigError("camera.base_url 은 http://<공기계 주소>:<포트> 형식입니다")

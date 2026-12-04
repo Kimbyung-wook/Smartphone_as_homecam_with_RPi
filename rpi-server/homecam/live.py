@@ -5,10 +5,12 @@
 - 새 시청자는 init + 키프레임 조각부터 받아 바로 재생을 시작한다.
 - 보는 사람이 없으면 10초 뒤 공기계 연결을 닫는다.
 - 따라오지 못하는 시청자는 끊는다(브라우저가 다시 연결한다).
+- 시청 연결 하나하나의 시작·끝(이유, 시간, 보낸 양)은 DEBUG 로그로 남긴다([log] live_debug = true, 원인 조사용).
 """
 
 from __future__ import annotations
 
+import itertools
 import logging
 import queue
 import struct
@@ -125,8 +127,15 @@ def fragment_is_key(buf: bytes, video_tracks: set[int]) -> bool:
     return False
 
 
+_viewer_ids = itertools.count(1)
+
+
 class Viewer:
     def __init__(self):
+        self.id = next(_viewer_ids)
+        self.t0 = time.monotonic()
+        self.sent = 0                  # 브라우저로 보낸 바이트(디버그 로그용)
+        self.reason: str | None = None  # 끝난 이유(처음 정한 것만 남김)
         self.q: queue.Queue = queue.Queue(VIEWER_QUEUE)
         self.mime: str | None = None
         self.closed = False
@@ -140,10 +149,12 @@ class Viewer:
             self.q.put_nowait(item)
             return True
         except queue.Full:
-            self.close()
+            self.close("따라오지 못함(대기열 넘침)")
             return False
 
-    def close(self):
+    def close(self, reason: str | None = None):
+        if self.reason is None and reason:
+            self.reason = reason
         if self.closed:
             return
         self.closed = True
@@ -178,6 +189,7 @@ class LiveRelay:
         with self.lock:
             self.viewers.add(v)
             self.last_viewer = time.monotonic()
+            log.debug("실시간(%s) 시청 #%d 시작, 시청자 %d", self.quality, v.id, len(self.viewers))
             if self.init:
                 v.mime = self.init.mime
                 v.push(self.init.data)
@@ -185,16 +197,20 @@ class LiveRelay:
                     v.push(f)
                 v.started = bool(self.gop)
                 v.ready.set()
-            if not self.thread or not self.thread.is_alive():
+            if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._run, name=f"live-{self.quality}", daemon=True)
                 self.thread.start()
         return v
 
-    def leave(self, v: Viewer):
-        v.close()
+    def leave(self, v: Viewer, reason: str = "브라우저가 끊음"):
+        v.close(reason)
         with self.lock:
             self.viewers.discard(v)
             self.last_viewer = time.monotonic()
+            left = len(self.viewers)
+        dur = max(time.monotonic() - v.t0, 0.001)
+        log.debug("실시간(%s) 시청 #%d 끝: %s, %.1f초, %.2fMbps, 남은 시청자 %d",
+                  self.quality, v.id, v.reason, dur, v.sent * 8 / dur / 1e6, left)
 
     def viewer_count(self) -> int:
         with self.lock:
@@ -206,7 +222,15 @@ class LiveRelay:
 
     def _run(self):
         delay = 1.0
-        while not self._idle():
+        while True:
+            if self._idle():
+                with self.lock:
+                    # 멈추기로 정한 사이에 새 시청자가 붙었으면 계속한다.
+                    # 그렇지 않으면 thread 를 비워 다음 join 이 새 스레드를 띄우게 한다
+                    # (전에는 끝나 가는 스레드를 살아 있다고 보고 새 시청자가 8초 기다린 뒤 503 을 받았다)
+                    if not self.viewers:
+                        self.thread = None
+                        break
             started = time.monotonic()
             try:
                 self._stream()
@@ -215,7 +239,7 @@ class LiveRelay:
             self.connected = False
             self._reset_viewers()
             if self._idle():
-                break
+                continue
             if time.monotonic() - started > 30:
                 delay = 1.0
             time.sleep(delay)
@@ -226,7 +250,11 @@ class LiveRelay:
         """공기계 쪽이 끊기면 init 이 바뀔 수 있으므로 시청자를 모두 끊는다(브라우저가 다시 붙음)."""
         with self.lock:
             for v in self.viewers:
-                v.close()
+                v.close("공기계 연결 끊김")
+            if self.viewers:
+                # 방금 끊은 시청자들이 다시 붙을 시간을 준다(바로 "시청자 없음"으로 멈추지 않게).
+                # 시청자가 없었으면 건드리지 않는다(그러면 중계가 멈추지 않고 공기계에 계속 다시 붙는다)
+                self.last_viewer = time.monotonic()
             self.viewers.clear()
             self.init = None
             self.gop = []
@@ -299,6 +327,10 @@ class LiveRelay:
                     dead.append(v)
             for v in dead:
                 self.viewers.discard(v)
+            if dead:
+                self.last_viewer = time.monotonic()
+        for v in dead:
+            log.info("실시간 영상(%s) 따라오지 못하는 시청자를 끊음(시청 #%d)", self.quality, v.id)
 
 
 def _read_exact(resp, n: int) -> bytes:

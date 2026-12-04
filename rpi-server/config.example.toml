@@ -54,3 +54,5 @@ allow_s = 60
 [log]
 # INFO 이하는 홈캠 전용 journald 네임스페이스(메모리)로만 간다(journalctl --namespace=homecam). 허브 조회는 기록하지 않는다.
 level = "INFO"
+# 실시간 시청 연결 하나하나의 시작·끝(이유, 시간, 보낸 양)을 남긴다. 끊김 원인 조사 때만 켠다
+live_debug = false

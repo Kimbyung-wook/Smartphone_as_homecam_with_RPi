@@ -393,9 +393,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             s1, lq = cam.json("GET", "/recordings", {"q": "lq", "from": frm, "to": to})
             s2, hq = cam.json("GET", "/recordings", {"q": "hq", "from": frm, "to": to})
-        except CameraUnavailable:
+        except CameraUnavailable as e:
+            # 원인을 남긴다(연결 거부·시간 초과 등). 웹은 실패하면 간격을 늘려 다시 묻는다
+            log.info("타임라인 실패: %s", e)
             return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
         if s1 != 200 or s2 != 200:
+            log.info("타임라인 실패: 공기계 응답 상태 lq=%s hq=%s", s1, s2)
             return self.send_json(502, {"ok": False, "error": "공기계 응답 오류"})
         self.send_json(200, {
             "from": frm, "to": to,
@@ -451,8 +454,13 @@ class Handler(BaseHTTPRequestHandler):
         if relay is None:
             return self.send_json(400, {"ok": False})
         viewer = relay.join()
+        reason = "브라우저가 끊음"
         try:
             if not viewer.ready.wait(8) or viewer.closed or not viewer.mime:
+                reason = "준비 안 됨(공기계 영상 없음)"
+                # 503: 8초 안에 공기계 영상(init)이 오지 않았거나, 그 전에 공기계 연결이 끊겼다
+                log.info("실시간 영상(%s) 준비 안 됨: 공기계 영상을 받지 못함(%s)", q,
+                         "공기계 연결됨" if relay.connected else "공기계 연결 안 됨")
                 return self.send_json(503, {"ok": False, "error": "실시간 영상이 없습니다"})
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
@@ -465,13 +473,21 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     item = viewer.q.get(timeout=15)
                 except Exception:
+                    reason = "15초 동안 영상 조각 없음"
                     break
                 if item is None:
+                    reason = "서버가 끊음"
                     break
-                self.wfile.write(item)
-                self.wfile.flush()
+                try:
+                    self.wfile.write(item)
+                    self.wfile.flush()
+                except OSError:
+                    # 브라우저가 연결을 닫았다(탭 숨김·화질 바꾸기·새로고침 등). 오류가 아니다
+                    self.close_connection = True
+                    break
+                viewer.sent += len(item)
         finally:
-            relay.leave(viewer)
+            relay.leave(viewer, reason)
 
     # ---------- 영상통화 시그널링 전달 (IFV-01) ----------
     def call_offer(self):

@@ -217,7 +217,8 @@ const CHUNK = 6 * HOUR;
 const timeline = {
   canvas: $("timeline"),
   center: Date.now(), zoom: 2, live: true,
-  segs: new Map(), evs: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=실패
+  segs: new Map(), evs: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=마지막으로 읽은(또는 실패한) 때
+  fails: new Map(),   // 청크별 연속 실패 수. 실패할수록 다시 묻는 간격을 늘린다(15초 → 최대 5분)
   drag: null, settleTimer: null,
 
   msPerPx() { return ZOOMS[this.zoom]; },
@@ -239,7 +240,9 @@ const timeline = {
       const stale = c + CHUNK > now - MIN;   // 아직 끝나지 않은 청크는 1분마다 다시 읽는다
       if (st === 0) continue;
       if (st === 1 && !stale) continue;
-      if (typeof st === "number" && st > 1 && now - st < (stale ? MIN : 15000)) continue;
+      const n = this.fails.get(c) || 0;
+      const wait = n ? Math.min(15000 * 2 ** (n - 1), 5 * MIN) : (stale ? MIN : 15000);
+      if (typeof st === "number" && st > 1 && now - st < wait) continue;
       this.load(c);
     }
   },
@@ -251,9 +254,11 @@ const timeline = {
       for (const s of j.segments) if (s.id) this.segs.set(s.id, s);
       for (const e of j.events) if (e.id) this.evs.set(e.id, e);
       this.chunks.set(c, c + CHUNK > Date.now() - MIN ? Date.now() : 1);
+      this.fails.delete(c);
       this.draw(); renderEventList();
     } catch (e) {
       this.chunks.set(c, Date.now());
+      this.fails.set(c, (this.fails.get(c) || 0) + 1);
     }
   },
 

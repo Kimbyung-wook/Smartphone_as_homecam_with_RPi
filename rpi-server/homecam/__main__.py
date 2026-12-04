@@ -52,6 +52,9 @@ def main(argv=None) -> int:
         return 2
     logging.basicConfig(level=getattr(logging, cfg.log_level, logging.INFO),
                         format="%(levelname)s %(name)s: %(message)s")
+    if cfg.log_live_debug:
+        # 실시간 시청 연결 하나하나의 시작·끝만 더 남긴다(다른 DEBUG 로그는 켜지 않음)
+        logging.getLogger("homecam.live").setLevel(logging.DEBUG)
     problems = config_mod.check_ready(cfg)
     if problems and not args.dev:
         for p in problems:
