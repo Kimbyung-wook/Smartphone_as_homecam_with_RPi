@@ -19,7 +19,7 @@
 flowchart LR
   subgraph HOME[집 안 네트워크]
     CAM["공기계 앱<br/>Galaxy S20 Ultra, Android 13"]
-    RPI["RPi 서버<br/>Raspberry Pi 3B, Raspberry Pi OS Lite"]
+    RPI["RPi 서버<br/>Raspberry Pi 3B+, Raspberry Pi OS Lite<br/>센서 수집기와 같이 씀"]
     PHONE["스마트폰 브라우저<br/>Android, Chrome"]
     HUB["SmartThings 허브<br/>Aeotec Smart Home Hub v3<br/>홈캠 Edge 드라이버"]
   end
@@ -102,7 +102,7 @@ flowchart TD
   - 결과: [docs/design.md](docs/design.md) 8.2절
 - 실기기에서 확인할 것
   - 공기계 동시 인코딩과 홈캠 앱 시험(RT-00~RT-60, [docs/design.md](docs/design.md) 8.1절)
-  - 성능·발열, RPi 3B 부하, 화질, 영상 방향(에뮬레이터에서 90도 누움), 실제 소리와 에코
+  - 성능·발열, RPi 부하(코어 1개 900MHz, 센서 수집기 공존), 화질, 영상 방향(에뮬레이터에서 90도 누움), 실제 소리와 에코
   - 허브에 드라이버 설치와 동작(RISK-02, RISK-05)
   - 스마트폰 CA 설치
 - 실기기 시험 뒤 정할 것: 사생활 모드 스위치를 별도 컴포넌트로 둘지 자식 기기로 만들지(TBD-17)

@@ -1,7 +1,7 @@
-# 공기계 홈캠 설계 (d44)
+# 공기계 홈캠 설계 (d45)
 
 - 작성일: 2026-12-04
-- 기준 문서: `docs/requirements.md` v29
+- 기준 문서: `docs/requirements.md` v30
 - 상태: 초안
   - 요구사항에 정해진 내용과 개발 세션이 알려 온 내용만 적었다.
   - 정해지지 않은 부분은 **미정**으로 두고 9장에 모았다.
@@ -33,7 +33,7 @@
 |---|---|
 | 공기계 | 카메라로 쓰는, 사용하지 않는 휴대폰 |
 | 스마트폰 | 사용자가 들고 다니는 휴대전화. 웹 화면으로 영상을 보는 쪽 |
-| RPi | 집 안 서버(Raspberry Pi 3B) |
+| RPi | 집 안 서버(Raspberry Pi 3B+). SmartThings 센서 수집기와 같이 씀 |
 | 허브 | SmartThings 허브(Aeotec Smart Home Hub v3) |
 | 드라이버 | 허브에서 돌아가는 홈캠 전용 Edge 드라이버 |
 | 저화질 녹화 | 항상 켜져 있는 연속 녹화 |
@@ -67,7 +67,7 @@ flowchart LR
   subgraph HOME["집 안 네트워크 (ipTIME 공유기)"]
     direction LR
     CAM["공기계<br/>Galaxy S20 Ultra<br/>홈캠 앱(직접 개발)"]
-    RPI["RPi<br/>Raspberry Pi 3B<br/>홈캠 서버"]
+    RPI["RPi<br/>Raspberry Pi 3B+<br/>홈캠 서버 + 센서 수집기"]
     HUB["허브<br/>Aeotec Smart Home Hub v3<br/>홈캠 Edge 드라이버"]
     PHONE["스마트폰<br/>웹 브라우저"]
   end
@@ -92,7 +92,7 @@ flowchart LR
 | ID | 구성품 | 제품 이름 | 간단한 설명(역할) |
 |---|---|---|---|
 | ARC-01 | 공기계 | Samsung Galaxy S20 Ultra, Android 13 | 직접 개발한 앱으로 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장(기본 64GB), WebRTC 영상통화 |
-| ARC-02 | 집 안 서버(RPi) | Raspberry Pi 3B(1GB RAM, 64GB SD카드), Raspberry Pi OS Lite | 웹 화면과 타임라인, 영상 중계, 이벤트 판정, 허브 중계. 녹화는 저장하지 않음. 전원 5V 2.4A 이상 |
+| ARC-02 | 집 안 서버(RPi) | Raspberry Pi 3B+(1GB RAM, SD카드 32GB), Raspberry Pi OS Lite(Debian 13 기반), Python 3.13. SmartThings 센서 수집기와 같이 쓰고, 전원 여유가 없어 코어 1개 900MHz로 제한(센서 프로젝트 설정) | 웹 화면과 타임라인, 영상 중계, 이벤트 판정, 허브 중계. 녹화는 저장하지 않음. 전원 5V 2.4A 이상 |
 | ARC-03 | SmartThings 허브 | Aeotec Smart Home Hub v3 | 홈캠 전용 Edge 드라이버로 감지 센서(움직임, 소리)와 영상통화 허용 스위치, 연결 이상 센서를 제공 |
 | ARC-04 | SmartThings 앱·클라우드 | Samsung SmartThings | 알림, 루틴, "영상통화 허용" 스위치 조작 |
 | ARC-05 | 스마트폰 | Android 휴대전화(Chrome 브라우저) | 브라우저로 RPi 웹 화면 접속(실시간 영상, 타임라인, 설정), WebRTC 영상통화. 별도 앱 없음 |
@@ -178,7 +178,7 @@ flowchart LR
 | SRV-08 | 동작 유지 | systemd 자동 시작, 전원 5V 2.4A 이상, 전압 부족 점검 | REL-01, HW-05 |
 | SRV-09 | 사생활 모드 상태 | 사생활 모드의 기준값을 가지고 공기계에 전달. 정전·재시작 뒤 마지막 상태 유지(`call_enabled`가 재시작 뒤 꺼지는 것과 다름). 켜져 있으면 실시간 보기를 막고, 영상통화 허용 켜기를 거절하고, 켜질 때 진행 중 통화를 끊음. 구현은 실기기 시험 뒤 | ST-03, VIEW-08 |
 
-- SD카드(64GB)에는 녹화를 두지 않는다. 운영체제, 서버 프로그램, 설정, 로그만 둔다(HW-02).
+- SD카드(32GB)에는 녹화를 두지 않는다. 운영체제, 서버 프로그램, 설정, 로그만 둔다(HW-02).
 
 **구현** (`rpi-server/`, 자세한 내용은 `rpi-server/README.md`, `rpi-server/TECH.md`)
 - PM 확정
@@ -203,7 +203,7 @@ flowchart LR
   - 기술 선택과 이유: `rpi-server/TECH.md`(SRV-T1~T12. SRV-T10 = 영상통화는 시그널링만 전달, SRV-T11 = 영상통화 허용 시간은 RPi가 잼, SRV-T12 = 웹 HTTPS)
 
 **미정**
-- 동시 처리 부하(RISK-04) → 시제품에서 측정
+- 동시 처리 부하(RISK-04): 코어 1개 900MHz 제한과 센서 수집기 공존. 설치 뒤 RT-31을 먼저 하고, 부족하면 실시간 고화질 제한과 홈캠 전용 RPi 마련 중에서 정함
 
 ### 2.3 허브 Edge 드라이버 (DRV)
 | ID | 항목 | 내용 | 관련 요구사항 |
@@ -211,7 +211,7 @@ flowchart LR
 | DRV-01 | 분리·채널 | 수집기 드라이버와 따로 만들고 같은 채널에 올림. 커스텀 capability, CPU·수집 항목은 가져오지 않음 | ST-07 |
 | DRV-02 | 식별 | `packageKey` `homecam-rpi-hub`, 프로필 `homecam.v1`, 드라이버 이름 `Homecam RPi`. `device_network_id`는 홈캠 전용 고정값(코드 상수). 탐색 없이 기기 1개 생성 | ST-07 |
 | DRV-03 | 기기 프로필 | `motionSensor`, `soundSensor`, `switch`(영상통화 허용), `contactSensor`(연결 이상), `refresh`. 모두 표준 capability | ST-01, ST-05, NOTI-03 |
-| DRV-04 | 설정 | `rpiAddress`(허브용 HTTP 주소 IP:8080. 웹 HTTPS 포트 8443 아님. 기본 빈 값), `pollSeconds`(정수 3~600, 기본 5), `hubToken`(password 형식으로 가림 표시) | ST-08, SEC-05 |
+| DRV-04 | 설정 | `rpiAddress`(허브용 HTTP 주소 `<RPi 주소>:8081`. 웹 HTTPS 포트 8443 아님. 기본 빈 값), `pollSeconds`(정수 3~600, 기본 5), `hubToken`(password 형식으로 가림 표시) | ST-08, SEC-05 |
 | DRV-05 | 조회 | `pollSeconds`마다 `GET /hub/status`. 값이 바뀌거나 카운터가 오를 때만 이벤트 발생 | ST-08, ST-10, NOTI-02 |
 | DRV-06 | 스위치 동기화 | 조회할 때마다 `call_enabled`에 스위치 상태를 맞춤. 시각은 비교하지 않음(허용 시간이 끝나 꺼지는 것도 이 동기화로 반영). 허브 재시작 중 만료되었으면 첫 조회에서 off로 맞춤 | REL-03, ST-05 |
 | DRV-07 | 스위치 명령 | on/off 명령 시 `POST /hub/call-enable`(5초 timeout). 1회 재시도 후에도 실패하면 이전 상태로 되돌림. 켜기 성공 뒤 만료 타이머: 응답의 남은 시간 + 1초에 한 번 더 조회(표시용, 기준은 RPi 값). 남은 시간이 없으면 60초로 가정, 예정과 2초 넘게 다르면 다시 잡음. 끄기·꺼짐 확인·기기 삭제 때 취소 | ST-05, REL-04 |
@@ -334,7 +334,7 @@ flowchart LR
 
 ### 3.2 RPi ↔ 허브 (IFH)
 - 요구사항 5장을 그대로 따른다.
-- 허브는 HTTP 포트(기본 8080)로 부른다. 이 포트는 `/hub/*`만 받는다(PRT-12).
+- 허브는 HTTP 포트(이 RPi에서는 8081)로 부른다. 이 포트는 `/hub/*`만 받는다(PRT-12).
 - 쓰기와 빠른 전달은 아직 검증 전이다(RISK-03, RISK-05).
 
 **IFH-01 읽기: `GET /hub/status`**
@@ -568,7 +568,7 @@ sequenceDiagram
 | PRT-09 | 통화 허용 | 스위치는 장소 구성원만 조작. 켠 뒤 허용 시간(기본 60초) 동안만 새 통화를 받고, 꺼져 있으면 새 통화를 막음 | VIEW-08 |
 | PRT-10 | 비밀값 관리 | 토큰, 비밀번호, IP, 기기 ID는 문서와 저장소에 적지 않음. 보관 위치와 교체 방법은 아래 | SEC-05 |
 | PRT-11 | 웹 HTTPS | RPi 웹은 자체 CA로 만든 인증서로 HTTPS. 가족 스마트폰마다 CA 인증서를 한 번 설치. CA 개인키는 RPi에만(root 600, 서비스에서 안 보임). 서버 TLS 개인키는 서비스 계정 600(인증서 만들기·갱신과 설치 스크립트가 맞춤). 인증서 644, 인증서 폴더 750. CA 10년, 서버 인증서 800일. 만들기·갱신은 `deploy/make-certs.sh`(init/renew/show), 설정 `[tls]`. 스마트폰 CA 설치와 갱신 순서는 `rpi-server/README.md` 6·7장 | SEC-07, VIEW-08 |
-| PRT-12 | HTTP 유지 구간 | 허브 경로(`/hub/*`)는 HTTP. 드라이버가 자체 CA 인증서를 검증하며 HTTPS로 부르기 어려움. 포트를 나눔: 웹 HTTPS는 `[tls] port`(기본 8443)로 웹 화면과 `/api/*`를 받고 `/hub/*`는 404. 허브 HTTP는 `[server] port`(기본 8080)로 `/hub/*`만 받고 그 밖은 308로 8443의 같은 경로에 보냄. ufw는 집 대역에서 8080과 8443만 엶. 보안은 PRT-03(허브 IP 허용), PRT-05(`X-Hub-Token`). 공기계 ↔ RPi 통신도 HTTP(집 안 구간, `X-Cam-Token`, IP 제한). 집 밖 접속을 검토할 때 다시 봄 | SEC-07, SEC-04, SEC-05, IFC-09 |
+| PRT-12 | HTTP 유지 구간 | 허브 경로(`/hub/*`)는 HTTP. 드라이버가 자체 CA 인증서를 검증하며 HTTPS로 부르기 어려움. 포트를 나눔: 웹 HTTPS는 `[tls] port`(기본 8443)로 웹 화면과 `/api/*`를 받고 `/hub/*`는 404. 허브 HTTP는 `[server] port`로 `/hub/*`만 받고 그 밖은 308로 8443의 같은 경로에 보냄. 같은 RPi의 8080은 센서 대시보드가 쓰므로 허브 HTTP는 8081로 설정(설정 기본값 8080을 바꿀지는 RPi 담당 보고 뒤). ufw는 집 대역에서 8081과 8443을 엶. 보안은 PRT-03(허브 IP 허용), PRT-05(`X-Hub-Token`). 공기계 ↔ RPi 통신도 HTTP(집 안 구간, `X-Cam-Token`, IP 제한). 집 밖 접속을 검토할 때 다시 봄 | SEC-07, SEC-04, SEC-05, IFC-09 |
 
 **PRT-10 비밀값 보관** (지금 구현을 규칙으로 함)
 - 보관 위치
@@ -662,7 +662,7 @@ flowchart LR
 | RT-20 | 움직임 감지 | 3번 지나감 모두 감지, 빈 방 1시간 잘못된 감지 2번 이하, 조명을 켜고 꺼도 감지 안 됨 |
 | RT-21 | 소리 감지 | 손뼉·울음 소리 감지, 조용한 방 1시간 잘못된 감지 2번 이하 |
 | RT-30 | 실시간 지연 | 1~2초(VIEW-03), 10분 끊김 없음 |
-| RT-31 | 고화질 실시간 부하 | 스마트폰 2대 `q=hq` 10분, 녹화 29fps 이상, 끊김 없음, RPi CPU 평균 70% 이하(RISK-04) |
+| RT-31 | 고화질 실시간 부하 | 스마트폰 2대 `q=hq` 10분, 녹화 29fps 이상, 끊김 없음, RPi CPU 평균 70% 이하(RISK-04). RPi 설치 뒤 가장 먼저 함(코어 1개 900MHz, 센서 수집기 공존). 부족하면 실시간 고화질 제한과 전용 RPi 중에서 정함 |
 | RT-40 | 양방향 통화 | 영상·음성 양방향, 공기계 스피커로 들림, 통화 중 녹화 계속, 허용이 꺼진 뒤 새 통화는 403이고 진행 중 통화는 유지(IFV-04) |
 | RT-41 | 마이크 넘겨받기 | 통화 시작·끝의 무음 1초 이내, 소리·영상 맞음, 통화 중 소리 감지 동작 |
 | RT-42 | 반향 | 스피커 최대 음량에서 스마트폰 쪽 되울림이 없거나 아주 작음 |
@@ -693,7 +693,7 @@ flowchart LR
   - 통과: 연결 닫힘, 움직임 active·inactive, 영상통화 허용 11개 전부
   - 건너뜀: 같은 `event_id` 재보고·짧은 감지(시뮬레이터 전용), 공기계 끊김·회복, 소리 감지
   - 움직임은 에뮬레이터 화면 회전(`--adb`)으로 일으킴
-- 확인 못 함: 성능·발열, RPi 3B 부하, 화질, 실제 소리와 에코 → 실기기 RT-11, RT-21, RT-31, RT-42, RT-43, RT-60
+- 확인 못 함: 성능·발열, RPi 부하, 화질, 실제 소리와 에코 → 실기기 RT-11, RT-21, RT-31, RT-42, RT-43, RT-60
 - 관찰
   - 영상이 90도 누워 있음(회전 보정 없음). RT-14로 실기기에서 확인
   - 에뮬레이터 저화질은 약 1Mbps(목표 0.5Mbps). 에뮬레이터 인코더 탓으로 보이며 RT-12에서 확인
@@ -752,6 +752,7 @@ flowchart LR
 | d42 | 2026-12-04 | v29 | 통화 밖 말 걸기 불요(WEB-07 정리, TBD-15 해소), `device:offline()` 쓰지 않음(DRV-08), PRT-10 비밀값 보관 위치·교체 방법 |
 | d43 | 2026-12-04 | v29 | PRT-10 설정 파일 권한 확정(서비스 계정 600), PRT-11 개인키·인증서 권한, 토큰 교체 절차 위치 |
 | d44 | 2026-12-04 | v29 | RPi 서버 시험 35개, 버전 읽기 세부(`version.py`, `install.sh`는 `VERSION` 없으면 멈춤), 에뮬레이터 종단 시험 RPi 쪽 결과 |
+| d45 | 2026-12-04 | v30 | 홈캠 RPi를 센서 수집기 RPi와 같이 씀: ARC-02(3B+, 코어 1개 900MHz), 구성도, 허브 HTTP 포트 8081(DRV-04, 3.2절, PRT-12 ufw), RISK-04·RT-31. OS Lite, SD카드 32GB |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |

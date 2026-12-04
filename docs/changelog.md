@@ -7,6 +7,12 @@
 
 ## 2026-12-04
 
+### 홈캠 RPi를 센서 수집기 RPi와 같이 씀 (사용자 결정, PM 전달)
+- [사용자] 홈캠 RPi 서버를 기존 SmartThings 센서 수집기 RPi(3B+)에 같이 올림. 전원 여유가 없어 코어 1개 900MHz로 제한 운영 중. Raspberry Pi OS Lite(Debian 13 기반), Python 3.13, SD카드 32GB
+- [사용자] 같은 RPi의 8080은 센서 대시보드가 쓰므로 허브용 HTTP 포트는 8081, 웹 HTTPS는 8443 그대로. 설정 기본값을 바꿀지는 RPi 담당 보고 뒤
+- [PM] RISK-04 강화: 설치 뒤 RT-31 부하 시험을 먼저 하고, 부족하면 실시간 고화질 제한 또는 전용 RPi 마련 중에서 정함
+- [문서] requirements v30(용어, HW-02, RISK-04, 결정 기록), design d45(ARC-02, 구성도, DRV-04, 3.2절, PRT-12, RT-31), 루트 README
+
 ### 줄 끝 문자 고정 (사용자 결정)
 - [사용자] 루트 `.gitattributes`로 `*.sh`, `*.service`, `*.conf`를 Windows에서도 LF로 꺼냄(커밋 8807ef0). Windows에서 RPi로 복사한 `install.sh`가 CRLF로 깨지는 것을 막음
 
