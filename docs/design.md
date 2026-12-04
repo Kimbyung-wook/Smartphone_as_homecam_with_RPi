@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d43)
+# 공기계 홈캠 설계 (d44)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v29
@@ -196,7 +196,8 @@ flowchart LR
   - SRV-02 로그인: 비밀번호 하나, scrypt 해시, 서명 쿠키(HttpOnly, SameSite=Strict, HTTPS 접속이면 Secure), IP별 5회 실패 시 5분 잠금. 웹은 HTTPS(PRT-11)
   - 로그: journald 메모리 저장(16MB). 허브 조회·접근 로그는 남기지 않음
 - 시험
-  - 자동 시험 21개 통과(감지 유지·카운터, 짧은 감지 보존, 허브 IP·토큰, 공기계 인증, 로그인, 타임라인·설정 중계, 새 IFC)
+  - 자동 시험 35개 통과(감지 유지·카운터, 짧은 감지 보존, 허브 IP·토큰, 공기계 인증, 로그인, 타임라인·설정 중계, 새 IFC, 버전 표기 `tests/test_version.py`)
+  - 에뮬레이터 종단 시험(8.2절): RPi 서버 쪽 문제 없음. 실제 공기계 앱과 WebRTC 통화까지 연결
   - PC에서 공기계 시뮬레이터(`sim/camsim.py`)로 웹 화면(로그인, 타임라인, 이벤트 목록, 설정, 상태) 동작 확인
   - 이 PC에서 시뮬레이터로 실시간 지연 약 1초, 저화질·고화질 녹화 재생 확인, 서버 메모리 약 27MB. RPi 실기 측정은 아직 없음(RISK-04)
   - 기술 선택과 이유: `rpi-server/TECH.md`(SRV-T1~T12. SRV-T10 = 영상통화는 시그널링만 전달, SRV-T11 = 영상통화 허용 시간은 RPi가 잼, SRV-T12 = 웹 HTTPS)
@@ -593,7 +594,7 @@ sequenceDiagram
 
 **OPS-08 구현 상황**
 - 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
-- RPi 서버(구현): `install.sh`가 설치할 때 `VERSION`과 `BUILD_DATE`를 설치본에 기록. 저장소에서 바로 실행하면 빌드 일자는 "dev". 시작 로그 1줄, `GET /api/system`(로그인 뒤)의 `version`·`build_date`, 웹 "상태" 탭 맨 아래에 표시
+- RPi 서버(구현): 버전은 루트 `VERSION`에서 읽음(`homecam/version.py`. 따로 두던 `__version__`은 없앰). `install.sh`가 설치할 때 `VERSION`과 `BUILD_DATE`를 설치본에 기록하고, `VERSION`이 없으면 멈춤(배포 절차의 복사 명령에 `VERSION` 포함). 저장소에서 바로 실행하면 빌드 일자는 "dev". 시작 로그 1줄, `GET /api/system`(로그인 뒤)의 `version`·`build_date`, 웹 "상태" 탭 맨 아래에 표시
   - 웹 "상태" 탭의 공기계 카드에는 공기계 앱 버전·빌드 일자(IFC-05 `app_version`, `build_date`)를 따로 표시
 - Edge 드라이버(구현): `init.lua` 상수 `DRIVER_VERSION`, `BUILD_DATE`. 드라이버 시작 로그 1줄, 기기 시작 로그, 기기 정보 모델 "homecam-rpi <버전> (<빌드 일자>)"(SmartThings 앱에 보이는지는 미확인). 패키징 전에 `edge-driver/tools/set-version.ps1`로 `VERSION`과 오늘 날짜를 넣음(`-Check`로 확인만 가능)
 
@@ -750,6 +751,7 @@ flowchart LR
 | d41 | 2026-12-04 | v28 | RISK-09 확인됨 반영, DRV-10 구현 세부(별도 컴포넌트 또는 자식 기기, TBD-17), 8.1절 RT-70~RT-73 추가 |
 | d42 | 2026-12-04 | v29 | 통화 밖 말 걸기 불요(WEB-07 정리, TBD-15 해소), `device:offline()` 쓰지 않음(DRV-08), PRT-10 비밀값 보관 위치·교체 방법 |
 | d43 | 2026-12-04 | v29 | PRT-10 설정 파일 권한 확정(서비스 계정 600), PRT-11 개인키·인증서 권한, 토큰 교체 절차 위치 |
+| d44 | 2026-12-04 | v29 | RPi 서버 시험 35개, 버전 읽기 세부(`version.py`, `install.sh`는 `VERSION` 없으면 멈춤), 에뮬레이터 종단 시험 RPi 쪽 결과 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
