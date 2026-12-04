@@ -11,6 +11,9 @@ WorkingDirectory=/opt/homecam
 Environment=PYTHONPATH=/opt/homecam
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
+# 로그는 홈캠 전용 journald 네임스페이스로(메모리 16MB, /etc/systemd/journald@homecam.conf).
+# 조회: sudo journalctl --namespace=homecam
+LogNamespace=homecam
 ExecStart=/usr/bin/python3 -P -m homecam serve --config /etc/homecam/config.toml
 Restart=always
 RestartSec=5

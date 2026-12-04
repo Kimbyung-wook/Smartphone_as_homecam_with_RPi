@@ -14,7 +14,7 @@
 | SRV-T6 | 로그인 | scrypt 비밀번호 해시 + 서명 쿠키(HttpOnly, SameSite=Strict), IP별 5회 실패 시 5분 잠금 | 세션 DB: 디스크 쓰기 생김 |
 | SRV-T7 | 설정 파일 | TOML(`/etc/homecam/config.toml`, 소유자 `homecam` 0600. 토큰·비밀번호 해시가 여기만 있음, PRT-10) | 환경 변수나 별도 비밀 저장소: RPi 한 대에 과함 |
 | SRV-T8 | 운영 | systemd 서비스 하나(homecam), `Restart=always`, `MemoryMax=96M`, 보안 제한 옵션 | — |
-| SRV-T9 | 로그 | journald `Storage=volatile`(메모리, 16MB 한도). 허브 조회·접근 로그는 남기지 않음 | 파일 로그: SD카드 쓰기 |
+| SRV-T9 | 로그 | 홈캠 전용 journald 네임스페이스(`LogNamespace=homecam`, `journald@homecam.conf`: `Storage=volatile`, 16MB 한도). 허브 조회·접근 로그는 남기지 않음. 같은 RPi의 다른 서비스 로그·전역 journald 설정은 건드리지 않음 | 전역 journald 설정(`journald.conf.d`): 다른 서비스 로그까지 메모리로 바뀜. 파일 로그: SD카드 쓰기 |
 | SRV-T10 | 영상통화 | 스마트폰 브라우저 ↔ 공기계 앱 WebRTC 직접 연결. RPi는 offer/answer를 HTTP 한 번으로 전달하고 로그인·출처·`call_enabled`만 확인(`android-app/IFC.md` IFV-01, 아래 3장) | RPi가 미디어 중계: CPU·메모리 부담. WebSocket 시그널링: trickle 없이 한 번 주고받으면 충분 |
 | SRV-T11 | 영상통화 허용 시간 | 허브가 켜면 RPi가 60초(설정)를 재고 끝나면 스스로 끔. 남은 초를 허브·웹에 알림(3.1절) | 허브 드라이버가 시간을 잼: 허브와 RPi 시계가 어긋나고 기준값이 둘이 됨 |
 | SRV-T12 | 웹 HTTPS | 자체 CA + 서버 인증서(EC P-256). 웹은 HTTPS 포트(8443), 허브 `/hub/`는 HTTP 포트(8080)만(PM 결정, 4장) | 한 포트에서 첫 바이트로 가르기: 처음 구현했으나 PM 결정으로 포트를 나눔(규칙이 단순). 443·80: root 권한 필요. 공개 인증서(Let's Encrypt): 집 안 IP에는 발급 안 됨. 역방향 프록시(nginx): 프로세스·메모리 추가 |

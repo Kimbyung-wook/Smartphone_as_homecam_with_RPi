@@ -4,6 +4,7 @@
 
 [server]
 host = "0.0.0.0"
+# 허브 HTTP 포트(/hub/ 만). 다른 서비스가 8080 을 쓰는 RPi 에 같이 올리면 8081(README 5.11)
 port = 8080
 
 [web]
@@ -51,5 +52,5 @@ hold_s = 30
 allow_s = 60
 
 [log]
-# INFO 이하는 journald(메모리)로만 간다. 허브 조회는 기록하지 않는다.
+# INFO 이하는 홈캠 전용 journald 네임스페이스(메모리)로만 간다(journalctl --namespace=homecam). 허브 조회는 기록하지 않는다.
 level = "INFO"

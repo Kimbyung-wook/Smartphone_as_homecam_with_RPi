@@ -1,6 +1,8 @@
 #!/bin/sh
 # 홈캠 RPi 서버 설치(Raspberry Pi OS Lite). 여러 번 실행해도 된다.
 # 사용: sudo HOMECAM_LAN=<집 대역 CIDR> sh deploy/install.sh
+#  - 다른 서비스와 같은 RPi 에 올릴 때(README 5.11):
+#    HOMECAM_HUB_PORT=8081  허브 HTTP 포트(8080 이 이미 쓰이면). 새로 만드는 설정 파일의 [server] port 와 ufw 에 쓴다
 #  - 사용자·PM 확인 뒤에만 실제 RPi 에서 실행한다.
 #  - 비밀값은 /etc/homecam 아래 실제 설정 파일에만 들어간다.
 set -eu
@@ -34,6 +36,10 @@ echo "홈캠 $(head -n 1 /opt/homecam/VERSION) (빌드 $(cat /opt/homecam/BUILD_
 install -d -m 0750 -o root -g homecam /etc/homecam
 if [ ! -f /etc/homecam/config.toml ]; then
   install -m 0600 -o homecam -g homecam "$SRC/config.example.toml" /etc/homecam/config.toml
+  if [ -n "${HOMECAM_HUB_PORT:-}" ]; then
+    # [server] 의 port 줄(예시 파일에서 처음 나오는 "port = 8080")만 바꾼다
+    sed -i "0,/^port = 8080\r\?\$/s//port = $HOMECAM_HUB_PORT/" /etc/homecam/config.toml
+  fi
   echo "/etc/homecam/config.toml 을 만들었습니다. 비밀번호 해시와 토큰, 허브 IP, [tls] san_ips 를 채우세요."
 fi
 
@@ -56,10 +62,11 @@ chmod 0600 /etc/homecam/config.toml
 # systemd
 sed "s|@LAN@|$LAN|" "$SRC/deploy/homecam.service" > /etc/systemd/system/homecam.service
 
-# 로그는 메모리에만
-install -d /etc/systemd/journald.conf.d
-install -m 0644 "$SRC/deploy/journald-homecam.conf" /etc/systemd/journald.conf.d/homecam.conf
-systemctl restart systemd-journald
+# 로그: 홈캠 전용 journald 네임스페이스(유닛의 LogNamespace=homecam). 메모리에만 둔다.
+# 시스템 전체 journald 설정과 다른 서비스 로그는 건드리지 않는다. 조회: sudo journalctl --namespace=homecam
+install -m 0644 "$SRC/deploy/journald-homecam.conf" /etc/systemd/journald@homecam.conf
+# 설정이 바뀌었을 때 홈캠 네임스페이스 인스턴스만 다시 읽힌다(돌고 있을 때만. 전역 journald 는 재시작하지 않음)
+systemctl try-restart systemd-journald@homecam.service || true
 
 # ufw: 집 대역에서만. 8443 = 웹 HTTPS(스마트폰), 8080 = HTTP(허브 /hub/ 만, 그 밖은 8443 으로 안내).
 # 포트를 설정에서 바꿨으면 HOMECAM_WEB_PORT, HOMECAM_HUB_PORT 로 넘긴다.

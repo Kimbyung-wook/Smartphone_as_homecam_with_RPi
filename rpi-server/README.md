@@ -157,6 +157,61 @@ $env:MSYS_NO_PATHCONV = '1'; $env:PYTHON = 'python'; & "C:\Program Files\Git\bin
   - 공기계 쪽이 스마트폰의 음성과 영상을 받음(양방향)
   - 마이크 끄기·켜기, 끊기 → 화면 닫힘, 실시간 영상 다시 붙음, 공기계 `call_active` false
 
+### 4.6 RPi 부하 시험(RT-31)
+- 목적: RPi(특히 코어 1개, 낮은 클럭으로 제한한 RPi)가 고화질 실시간 2명을 버티는지, 같이 도는 서비스가 밀리지 않는지 본다
+- 실제 공기계가 없으면 이 PC의 시뮬레이터를 공기계 대신 RPi에 붙인다
+  - 시뮬레이터 실시간 영상: 설정 값 크기·비트레이트(기본 고화질 1920x1080 4Mbps, 저화질 848x480 0.5Mbps, 30fps). 실제 공기계 기본값과 같다
+  - 영상 왼쪽 위에 이 PC 시각(밀리초)이 찍힌다. 지연 측정용
+  - 시뮬레이터는 공기계의 녹화(29fps 이상) 항목은 확인하지 못한다. 그 항목은 실제 공기계로 다시 본다
+
+```mermaid
+flowchart LR
+  S["이 PC: camsim<br/>PC 주소:8090"] -- "fMP4 1개(화질마다)" --> R["RPi 홈캠 서버"]
+  R -- "HTTPS 8443" --> A["스마트폰 1<br/>q=hq"]
+  R -- "HTTPS 8443" --> B["스마트폰 2(또는 PC 브라우저)<br/>q=hq"]
+```
+
+- 준비
+  - 이 PC: 시뮬레이터용 설정(예: `config.dev-load.toml`, 커밋 안 됨)에 `[camera] base_url = "http://<이 PC 주소>:8090"`, `[camera] token` = RPi 설정과 같은 값
+  - 이 PC: Windows 방화벽에서 `python`의 8090 받기를 집 대역에만 허용한다(처음 실행 때 뜨는 창에서 "개인 네트워크")
+  - RPi: `[camera] base_url`을 `http://<이 PC 주소>:8090`으로 바꾸고 재시작. 시험이 끝나면 공기계 주소로 되돌린다
+  - 시뮬레이터 실행: `python -X utf8 sim/camsim.py --config config.dev-load.toml`
+
+- 진행(10분)
+  - 스마트폰 2대(없으면 1대 + PC 브라우저)로 로그인하고 실시간 화질을 고화질로 둔다
+  - RPi에서 시작 값을 적고, 10분 뒤 다시 적는다
+
+```powershell
+systemctl show homecam -p CPUUsageNSec -p MemoryCurrent -p MemoryPeak
+```
+
+```powershell
+vmstat 10 60
+```
+
+```powershell
+vcgencmd get_throttled; vcgencmd measure_temp
+```
+
+  - 홈캠 CPU 평균(%) = (끝 `CPUUsageNSec` − 시작 값) ÷ (경과 초 × 10⁹) × 100. 코어가 1개면 그대로 전체 대비 비율이다
+  - 전체 CPU: `vmstat`의 `us + sy` 평균(`id`가 남은 몫)
+  - 지연: 스마트폰 화면의 영상 시각과 이 PC 시계를 같이 사진으로 찍어 뺀다(스마트폰과 PC 시계는 인터넷 시각으로 맞아 있어야 한다). 1분마다 3번
+  - 끊김: 웹 영상이 멈추거나 "다시 연결"이 뜬 횟수. PC 브라우저면 개발자 도구에서 `video.getVideoPlaybackQuality()`의 `droppedVideoFrames`
+  - 같이 도는 서비스: 시험 전후 `systemctl is-active <서비스들>`와 그 서비스 로그의 경고 수
+
+| 지표 | 합격 기준 | 근거 |
+|---|---|---|
+| RPi 전체 CPU 평균(`us + sy`) | 70% 이하 | RT-31, RISK-04 |
+| 실시간 지연 | 2초 이하(평균), 3초를 넘는 때 없음 | VIEW-03(1~2초) |
+| 끊김 | 10분 동안 영상 멈춤·재연결 0번 | RT-31 |
+| 홈캠 메모리 | `MemoryPeak` 80MB 이하(`MemoryMax` 96MB는 그대로 둔다. 같은 RPi 서비스들의 메모리 상한 합 약 576MB 안) | SRV-T8 |
+| RPi 남은 메모리 | `free -m`의 `available`이 시험 내내 150MB 이상. 한 번이라도 밑돌면 실패 | 공동 사용(센서 쪽 기준) |
+| 전원·온도 | `get_throttled` 0x0 유지(전압 부족이 한 번이라도 생기면 실패), 온도 80℃ 미만 | 해당없음(하드웨어) |
+| 같이 도는 서비스(센서 수집기) | 모두 active, 시험 중 새 경고 없음. 수집 CLI 1회가 15초를 넘거나 저장 간격이 10분을 넘으면 실패 | 공동 사용(센서 쪽 기준, 센서 로그로 확인) |
+
+- 기준을 넘으면: 저화질(q=lq)로 같은 시험을 해서 어디까지 되는지 적고 PM에 알린다. CPU가 원인이면 TLS 암호화 몫이 큰지(HTTP와 비교) 본다
+- 홈캠의 CPU 양보(`Nice`, `CPUWeight`)는 지금 두지 않았다. 센서 쪽 기준을 넘으면 그때 정한다(PM 결정 대기)
+
 ## 5. RPi 배포 절차(사용자·PM 확인 뒤에만)
 - 이 절은 절차만 적는다. 실제 배포는 사용자와 PM이 확인한 뒤에 한다
 - IP, 토큰, 비밀번호는 이 문서에 적지 않는다. `<…>` 자리에 실제 값을 넣는다
@@ -235,7 +290,7 @@ sudo HOMECAM_LAN=<집 대역 CIDR> sh ~/rpi-server/deploy/install.sh
   - 버전 기록: 저장소 루트 `VERSION`을 `/opt/homecam/VERSION`으로, 설치한 날을 `/opt/homecam/BUILD_DATE`(YYYY-MM-DD)로. `VERSION`을 빠뜨리면 멈춘다
   - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만 만듦, 권한은 매번 homecam 600)
   - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700). 서버 개인키 `server.key`가 있으면 homecam 600으로 맞춤
-  - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), journald 메모리 로그, ufw(집 대역에서 8443·8080)
+  - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), 홈캠 전용 journald 네임스페이스(`/etc/systemd/journald@homecam.conf`, 메모리 로그, 다른 서비스 로그는 그대로), ufw(집 대역에서 8443·8080)
 - 이 시점에는 설정이 비어 있어 서비스가 "설정 오류"로 멈춰 있다. 정상이다
 - `install.sh`는 ufw 규칙만 넣고 ufw를 켜지는 않는다(SSH가 끊길 수 있어서). 처음 한 번 사용자가 직접 켠다
   - SSH(22)를 집 대역에 먼저 열고 켠다. 순서를 바꾸면 SSH가 끊긴다
@@ -300,7 +355,7 @@ systemctl status homecam --no-pager
 ```
 
 ```powershell
-journalctl -u homecam -n 30 --no-pager
+sudo journalctl --namespace=homecam -n 30 --no-pager
 ```
 
 - 로그에 "홈캠 서버 <버전> (빌드 <설치한 날>)"과 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8080"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
@@ -369,9 +424,32 @@ sudo systemctl restart homecam
 5. 확인
    - 허브용: SmartThings에서 "영상통화 허용"을 켠다. 웹 "상태" 탭의 "영상통화 허용"이 "켜짐"이면 된다. 안 바뀌면 허브 토큰이 서로 다르다
    - 공기계용: 몇 초 뒤 웹 상단 "공기계"가 초록, 상태 탭 연결이 "정상"이면 된다. "끊김"이 이어지면 공기계 토큰이 서로 다르다
-   - 로그에 토큰 값은 나오지 않는다: `journalctl -u homecam -n 30 --no-pager`
+   - 로그에 토큰 값은 나오지 않는다: `sudo journalctl --namespace=homecam -n 30 --no-pager`
 - 3과 4 사이에는 바꾸는 쪽이 잠깐 끊긴다(허브 명령 거절, 또는 공기계 연결 끊김). 4를 마치면 저절로 돌아온다
 - 웹 비밀번호를 바꿀 때: `hash-password`로 새 해시를 만들어 `[web] password_hash`에 넣고 재시작한다. 해시가 바뀌므로 로그인해 있던 스마트폰은 모두 다시 로그인해야 한다
+
+### 5.11 다른 서비스가 있는 RPi에 같이 올릴 때
+- 예: 센서 수집기가 이미 도는 RPi. 5.1~5.3(OS, SSH)은 이미 되어 있으므로 건너뛴다
+- 겹칠 수 있는 곳과 처리
+
+| 겹치는 곳 | 처리 |
+|---|---|
+| 허브 HTTP 포트 8080(다른 서비스가 씀) | 홈캠 허브 포트를 8081로: 설치 때 `HOMECAM_HUB_PORT=8081`. 새로 만드는 설정 파일 `[server] port`와 ufw 규칙에 들어간다. 허브 드라이버 `rpiAddress`도 `<RPi 주소>:8081` |
+| 웹 HTTPS 포트 8443 | 비어 있는지 먼저 확인한다(`sudo ss -ltnp`). 쓰이고 있으면 `[tls] port`와 `HOMECAM_WEB_PORT`를 같이 바꾼다 |
+| journald | 홈캠은 전용 네임스페이스(`LogNamespace=homecam`)에 메모리로만 쓴다. 전역 설정(`journald.conf.d`)과 전역 journald 재시작은 하지 않으므로 다른 서비스의 로그 정책은 그대로다 |
+| ufw | 이미 켜져 있으면 규칙만 더한다(`homecam-web`, `homecam-hub`). `ufw enable`, `reset`, `disable`, 기본 정책 변경은 하지 않는다. 기존 규칙(SSH 등)은 그대로 |
+| 서비스·계정·폴더 이름 | `homecam.service`, 계정 `homecam`, `/opt/homecam`, `/etc/homecam`. 다른 서비스와 이름이 겹치는지 확인한다 |
+| CPU·메모리 | 홈캠은 `MemoryMax=96M`. CPU 상한은 두지 않았다. 4.6절 부하 시험으로 다른 서비스가 밀리지 않는지 본다 |
+| apt | `apt full-upgrade`는 하지 않는다(다른 서비스에 영향). `ufw`, `openssl`이 없을 때만 `apt install` |
+
+- 설치 명령(5.4 대신)
+
+```powershell
+sudo HOMECAM_LAN=<집 대역 CIDR> HOMECAM_HUB_PORT=8081 sh ~/rpi-server/deploy/install.sh
+```
+
+- 설정 파일이 이미 있으면 `HOMECAM_HUB_PORT`가 `[server] port`를 바꾸지 않는다. 직접 `port = 8081`로 고친다
+- 확인: 로그에 "허브 HTTP 포트 8081", `sudo ss -ltnp`에 8080은 원래 서비스, 8081·8443은 `python3`
 
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)

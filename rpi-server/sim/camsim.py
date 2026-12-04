@@ -89,6 +89,23 @@ def find_ffmpeg() -> str | None:
     return shutil.which("ffmpeg")
 
 
+CLOCK_FONTS = ("C:/Windows/Fonts/consola.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
+
+
+def clock_filter() -> str | None:
+    """실시간 영상 왼쪽 위에 이 PC 시각(시:분:초.밀리초)을 찍는다. 지연 측정용(RT-31).
+    -re 로 실시간 속도로 만들므로 pts + 시작 시각 = 벽시계에 가깝다. 글꼴이 없으면 찍지 않는다."""
+    font = next((f for f in CLOCK_FONTS if Path(f).exists()), None)
+    if not font:
+        return None
+    now = time.time()
+    t = time.localtime(now)
+    start = t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec + (now % 1)
+    font = font.replace(":", "\\:")
+    return (f"drawtext=fontfile='{font}':text='%{{pts\\:hms\\:{start:.3f}}}'"
+            ":fontsize=h/14:fontcolor=white:box=1:boxcolor=black@0.6:x=w/40:y=h/40")
+
+
 class FakeCamera:
     def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
         self.lock = threading.Lock()
@@ -244,10 +261,15 @@ class FakeCamera:
         return path
 
     def live_cmd(self, q: str) -> list[str]:
-        size, br = ("848x480", "500k") if q == "lq" else ("1280x720", "2500k")
+        # 크기·비트레이트는 설정 값(기본: 저화질 848x480 0.5Mbps, 고화질 1920x1080 4Mbps = 실제 공기계 기본값)
+        c = self.config
+        size = f"{c[q + '_width']}x{c[q + '_height']}"
+        br = str(c[q + "_bitrate"])
+        vf = clock_filter()
         return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
                 "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                *(["-vf", vf] if vf else []),
                 "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                 "-profile:v", "baseline" if q == "lq" else "high", "-bf", "0",
                 "-g", "30", "-b:v", br, "-pix_fmt", "yuv420p",
