@@ -1,6 +1,19 @@
+import java.time.LocalDate
+import java.time.ZoneId
+
 plugins {
     id("com.android.application")
 }
+
+// 버전의 단일 기준은 저장소 루트의 VERSION 파일(X.Y.Z)이다.
+val appVersion: String = rootDir.resolve("../VERSION").readText().trim()
+val versionParts = Regex("""^(\d+)\.(\d+)\.(\d+)$""").matchEntire(appVersion)?.groupValues?.drop(1)?.map { it.toInt() }
+    ?: error("VERSION 형식은 X.Y.Z여야 합니다: '$appVersion'")
+require(versionParts[1] < 100 && versionParts[2] < 100) { "VERSION의 부(minor)·수(patch)는 0~99여야 합니다: $appVersion" }
+// 0.1.0 → 100, 1.2.3 → 10203. 버전이 오르면 항상 커진다.
+val appVersionCode = versionParts[0] * 10_000 + versionParts[1] * 100 + versionParts[2]
+// 빌드 일자(한국 시각, YYYY-MM-DD)
+val buildDate: String = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
 
 android {
     namespace = "com.homecam.cam"
@@ -11,8 +24,9 @@ android {
         minSdk = 29
         // 공기계(Galaxy S20 Ultra)의 마지막 OS가 Android 13이므로 13 기준으로 맞춘다.
         targetSdk = 33
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = appVersionCode
+        versionName = appVersion
+        buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         // 공기계는 arm64 하나뿐이다. WebRTC 네이티브 라이브러리 크기를 줄인다.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -21,6 +35,10 @@ android {
         release {
             isMinifyEnabled = false
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {

@@ -23,7 +23,7 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import sysinfo
+from . import sysinfo, version
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
@@ -94,6 +94,7 @@ class App:
         self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
+        self.version = version.read()
         self.static = {}
         for p in WEB_DIR.iterdir():
             if p.is_file() and p.suffix in CONTENT_TYPES:
@@ -314,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state" and method in ("GET", "HEAD"):
             return self.send_json(200, app.state.web_status())
         if path == "/api/system" and method == "GET":
-            return self.send_json(200, {**sysinfo.snapshot(), "tls": app.tls_info})
+            return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})
         if path == "/api/ca.crt" and method == "GET":
             return self.ca_cert()
         if path == "/api/timeline" and method == "GET":

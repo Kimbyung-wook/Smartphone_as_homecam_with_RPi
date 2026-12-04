@@ -128,6 +128,8 @@ function new_device(prefs)
     if opt and opt.persist then self.persisted[k] = true end
   end
   function dev:emit_event(e) table.insert(self.events, e) end
+  dev.metadata_updates = {}
+  function dev:try_update_metadata(m) table.insert(self.metadata_updates, m) end
   dev.thread = {
     call_on_schedule = function(_, interval, fn, name) local t = { interval = interval, fn = fn, name = name }; table.insert(dev.timers, t); return t end,
     call_with_delay = function(_, delay, fn, name) local t = { delay = delay, fn = fn, name = name }; table.insert(dev.timers, t); return t end,

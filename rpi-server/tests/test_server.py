@@ -132,12 +132,22 @@ class ServerTest(unittest.TestCase):
     def test_status_from_camera(self):
         ck = self.login()
         self.assertTrue(wait_for(lambda: "battery_pct" in self.req("GET", "/api/state", headers=ck)[1]["camera"]))
+        cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+        self.assertRegex(cam["app_version"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(cam["build_date"], r"^\d{4}-\d{2}-\d{2}$")
 
     # ---- IFW ----
     def test_api_requires_login(self):
         self.assertEqual(self.req("GET", "/api/state")[0], 401)
+        self.assertEqual(self.req("GET", "/api/system")[0], 401)
         self.assertEqual(self.req("GET", "/api/media/lq_1")[0], 401)
         self.assertEqual(self.req("GET", "/api/live")[0], 401)
+
+    def test_system_has_version(self):
+        s, j, _ = self.req("GET", "/api/system", headers=self.login())
+        self.assertEqual(s, 200)
+        self.assertRegex(j["version"], r"^\d+\.\d+\.\d+")
+        self.assertEqual(j["build_date"], "dev")
 
     def test_login_wrong_password(self):
         s, _, _ = self.req("POST", "/api/login", {"password": "nope"}, {"Content-Type": "application/json"})

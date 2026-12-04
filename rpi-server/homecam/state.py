@@ -81,6 +81,7 @@ CAMERA_INFO_KEYS = (
     "uptime_s", "battery_temp_c", "battery_pct", "plugged", "thermal_status",
     "storage_free_bytes", "quota_bytes", "lq_used_bytes", "hq_used_bytes", "lq_oldest_ms",
     "hq_recording", "hq_enabled", "call_active", "lq_fps", "hq_fps", "camera_running", "app_version",
+    "build_date",
 )
 
 

@@ -11,6 +11,7 @@ import sys
 import threading
 
 from . import config as config_mod
+from . import version
 from .auth import hash_password
 
 
@@ -61,6 +62,7 @@ def main(argv=None) -> int:
 
     from .server import App, make_server, make_tls_server
     app = App(cfg)
+    logging.info("홈캠 서버 %s", version.label(app.version))
     srv = make_server(app)
     tls_srv = make_tls_server(app) if cfg.tls_enabled else None
     app.start()

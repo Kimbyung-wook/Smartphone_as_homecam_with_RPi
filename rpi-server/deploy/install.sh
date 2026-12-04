@@ -20,6 +20,14 @@ cp -r "$SRC/homecam" /opt/homecam/
 find /opt/homecam -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0755 "$SRC/deploy/make-certs.sh" /opt/homecam/make-certs.sh
 
+# 버전(저장소 루트 VERSION 이 단일 기준)과 빌드 일자(설치한 날)
+if [ -f "$SRC/VERSION" ]; then VER="$SRC/VERSION"; else VER="$SRC/../VERSION"; fi
+[ -f "$VER" ] || { echo "VERSION 파일이 없습니다(저장소 루트의 VERSION 을 함께 복사하세요)"; exit 1; }
+install -m 0644 "$VER" /opt/homecam/VERSION
+date +%F > /opt/homecam/BUILD_DATE
+chmod 0644 /opt/homecam/BUILD_DATE
+echo "홈캠 $(head -n 1 /opt/homecam/VERSION) (빌드 $(cat /opt/homecam/BUILD_DATE)) 설치"
+
 # 설정(없을 때만 만든다)
 install -d -m 0750 -o root -g homecam /etc/homecam
 if [ ! -f /etc/homecam/config.toml ]; then

@@ -103,7 +103,8 @@ sequenceDiagram
 2. **채널 확인**
    - 목록에서 수집기 드라이버가 쓰는 채널 id를 적어 둔다. 새 채널은 만들지 않는다
 3. **패키징·배정·설치**
-   - `iot_smartphone` 폴더에서 `smartthings edge:drivers:package edge-driver` → 드라이버 id를 적어 둔다
+   - `iot_smartphone` 폴더에서 버전 표기를 갱신한다: `powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1`([버전 표기](#버전-표기))
+   - `smartthings edge:drivers:package edge-driver` → 드라이버 id를 적어 둔다
    - `smartthings edge:channels:assign <driver-id> --channel <channel-id>`
    - `smartthings edge:drivers:install <driver-id> --hub <hub-id> --channel <channel-id>`
    - `smartthings edge:drivers:installed --hub <hub-id>`에 `Homecam RPi`가 보이면 성공
@@ -140,7 +141,11 @@ smartthings edge:channels
 
 ### 2. 패키징과 업로드
 
-`iot_smartphone` 폴더에서 실행한다.
+`iot_smartphone` 폴더에서 실행한다. 먼저 버전 표기를 갱신한다([버전 표기](#버전-표기)).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
+```
 
 ```powershell
 smartthings edge:drivers:package edge-driver
@@ -190,6 +195,7 @@ smartthings edge:drivers:logcat
 
 | 순서 | 할 일 | logcat에 보여야 할 것 |
 |---|---|---|
+| 0 | logcat을 켠 뒤 드라이버 설치·재시작 | `홈캠 Edge 드라이버 <버전> (<빌드 일자>) 시작`, `홈캠 기기 시작, 드라이버 <버전> (<빌드 일자>)`. 버전이 루트 `VERSION`과 같은지 본다 |
 | 1 | 기기 설정에 주소 입력 | `홈캠 상태 읽기 시작: 5초 주기` |
 | 2 | 아무것도 안 함 | 실패 로그가 없어야 한다(정상 조회는 로그를 남기지 않음) |
 | 3 | 공기계 앞에서 움직임 | `motion 감지 (seq N → N+1)`, 앱의 움직임이 감지됨으로 |
@@ -216,6 +222,27 @@ smartthings edge:drivers:logcat
 | `응답에 enabled 없음` | `/hub/call-enable` 응답 형식이 IFH-02와 다름 |
 | `RPi가 요청과 다른 값을 반영함` | RPi가 요청을 거절하고 현재 값을 돌려줌 |
 
+## 버전 표기
+
+- 버전의 단일 기준은 저장소 루트 `VERSION` 파일이다(예: `0.1.0`).
+- `src/init.lua` 맨 위의 두 상수가 드라이버 버전과 빌드 일자다.
+  - `local DRIVER_VERSION = "0.1.0"`
+  - `local BUILD_DATE = "2026-12-04"`
+- 표기되는 곳
+  - 드라이버 시작 로그 1줄: `홈캠 Edge 드라이버 0.1.0 (2026-12-04) 시작`
+  - 기기 시작 로그: `홈캠 기기 시작, 드라이버 0.1.0 (2026-12-04)`
+  - 기기 정보의 모델: `homecam-rpi 0.1.0 (2026-12-04)`. 새 기기는 만들 때, 이미 있는 기기는 버전이 바뀐 뒤 처음 시작할 때 `try_update_metadata`로 바꾼다. 앱의 기기 정보 화면에 보이는지는 미확인이다. 설정 화면에는 고정 문구만 둘 수 있어 넣지 않았다
+- 패키징 전에 갱신한다(`iot_smartphone` 폴더에서)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
+```
+
+- `VERSION`과 오늘 날짜로 두 줄만 바꾼다. 다른 날짜를 쓰려면 `-Date 2026-12-04`를 붙인다.
+- 바꾸지 않고 맞는지만 보려면 `-Check`를 붙인다. `VERSION`과 다르면 종료 코드 1이다.
+- 스텁 시험(`stub_test.py`)도 `init.lua`의 버전이 루트 `VERSION`과 같은지 확인한다.
+- 커밋은 PM이 한다. 갱신한 `init.lua`를 PM에 알린다.
+
 ## 파일
 
 | 파일 | 내용 |
@@ -224,7 +251,8 @@ smartthings edge:drivers:logcat
 | `profiles/homecam.yml` | 기기 프로필(`homecam.v1`)과 설정 항목 |
 | `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령 |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(52개) |
+| `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(59개) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim에 붙여 보는 시험(감지 포함 18개) |
 
 ### PC 시험

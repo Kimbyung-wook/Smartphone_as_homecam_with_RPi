@@ -71,6 +71,10 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 48, 48, 48)
             addView(TextView(this@MainActivity).apply { text = "공기계 홈캠"; textSize = 22f })
+            addView(TextView(this@MainActivity).apply {
+                text = "버전 ${BuildConfig.VERSION_NAME} (빌드 ${BuildConfig.BUILD_DATE})"
+                textSize = 13f
+            })
             addView(statusView)
             addView(token)
             addView(port)

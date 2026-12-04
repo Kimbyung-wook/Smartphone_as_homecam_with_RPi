@@ -24,7 +24,7 @@
 | 경로 | 내용 |
 |---|---|
 | `POST /api/login`, `POST /api/logout` | 로그인(비밀번호 하나) |
-| `GET /api/state`, `GET /api/system` | 감지·공기계 상태, RPi 상태(HTTPS 인증서 남은 날, CA 지문 포함) |
+| `GET /api/state`, `GET /api/system` | 감지·공기계 상태, RPi 상태(버전·빌드 일자, HTTPS 인증서 남은 날, CA 지문 포함) |
 | `GET /api/ca.crt` | 스마트폰에 설치할 공개 CA 인증서 내려받기(로그인 뒤에만) |
 | `GET /api/timeline?from=&to=` | 저화질 구간과 고화질 이벤트(최대 2일 범위) |
 | `GET /api/media/<id>`, `GET /api/thumb/<id>` | 녹화 파일·썸네일 중계(Range) |
@@ -41,6 +41,7 @@
 | `homecam/live.py` | 실시간 fMP4 중계(연결 하나 → 시청자 여러 명) |
 | `homecam/auth.py` | 비밀번호 해시, 세션 쿠키, 로그인 제한 |
 | `homecam/sysinfo.py` | RPi 온도·메모리·전압 부족 |
+| `homecam/version.py` | 버전(저장소 루트 `VERSION`)과 빌드 일자(설치본의 `BUILD_DATE`, 없으면 `dev`) |
 | `homecam/web/` | 웹 화면 정적 파일 |
 | `sim/camsim.py` | 공기계 시뮬레이터(`android-app/IFC.md`대로. 통화는 가짜 answer) |
 | `tests/` | 자동 시험(unittest) |
@@ -221,7 +222,7 @@ ssh <사용자>@<RPi 주소> mkdir -p rpi-server
 ```
 
 ```powershell
-scp -r rpi-server/homecam rpi-server/deploy rpi-server/config.example.toml <사용자>@<RPi 주소>:~/rpi-server/
+scp -r VERSION rpi-server/homecam rpi-server/deploy rpi-server/config.example.toml <사용자>@<RPi 주소>:~/rpi-server/
 ```
 
 - RPi에서 설치 스크립트를 돌린다
@@ -231,6 +232,7 @@ sudo HOMECAM_LAN=<집 대역 CIDR> sh ~/rpi-server/deploy/install.sh
 ```
 
 - 하는 일
+  - 버전 기록: 저장소 루트 `VERSION`을 `/opt/homecam/VERSION`으로, 설치한 날을 `/opt/homecam/BUILD_DATE`(YYYY-MM-DD)로. `VERSION`을 빠뜨리면 멈춘다
   - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만, root:homecam 640)
   - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700)
   - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), journald 메모리 로그, ufw(집 대역에서 8443·8080)
@@ -301,7 +303,7 @@ systemctl status homecam --no-pager
 journalctl -u homecam -n 30 --no-pager
 ```
 
-- 로그에 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8080"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
+- 로그에 "홈캠 서버 <버전> (빌드 <설치한 날>)"과 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8080"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
 - PC에서 허브 경로가 막혀 있는지 확인한다(PC는 `hub.allow`에 없으므로 403이 정상)
 
 ```powershell
@@ -315,7 +317,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8080/hub/status
 - SmartThings 허브 드라이버: 기기 설정 `rpiAddress` = `<RPi 주소>:8080`, `hubToken` = 허브용 토큰(`edge-driver/README.md`)
 - 가족 스마트폰: 6장대로 CA를 설치하고 `https://<RPi 주소>:8443` 을 홈 화면에 추가한다
 - 끝난 뒤 확인
-  - 웹 "상태" 탭: 공기계 "정상", 허브 마지막 조회가 몇 초 전, HTTPS 인증서 남은 기간
+  - 웹 "상태" 탭: 공기계 "정상", 허브 마지막 조회가 몇 초 전, HTTPS 인증서 남은 기간, 맨 아래 "홈캠 <버전> · 빌드 <설치한 날>"
   - 공기계 앞에서 움직이면 SmartThings 기기의 움직임이 바뀐다
   - SmartThings에서 "영상통화 허용"을 켜고 1분 안에 웹에서 "영상통화"를 누르면 연결된다
 

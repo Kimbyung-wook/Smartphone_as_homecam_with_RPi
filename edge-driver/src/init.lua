@@ -23,6 +23,13 @@ do
   end
 end
 
+-- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
+-- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
+local DRIVER_VERSION = "0.1.0"
+local BUILD_DATE = "2026-12-04"
+local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
+local MODEL = "homecam-rpi"
+
 local DEVICE_NETWORK_ID = "homecam-rpi-hub"
 local PROFILE = "homecam.v1"
 local STATUS_PATH = "/hub/status"
@@ -413,9 +420,26 @@ end
 -- 수명 주기와 기기 생성
 ---------------------------------------------------------------------------
 
+-- 기기 정보의 모델에 버전을 적는다(앱의 기기 정보 화면에 보일 것으로 추정, 미확인).
+-- 버전이 바뀌었을 때만 한 번 요청한다. 실패해도 동작에는 영향이 없다.
+local function update_version_metadata(device)
+  local want = MODEL .. " " .. VERSION_TEXT
+  if device:get_field("meta_model") == want then return end
+  local ok, err = pcall(function()
+    device:try_update_metadata({ model = want })
+  end)
+  if ok then
+    device:set_field("meta_model", want, PERSIST)
+  else
+    log.warn("기기 정보에 버전 적기 실패: " .. tostring(err))
+  end
+end
+
 local function device_init(driver, device)
   device:set_field("polling", nil)
   device:set_field("cmd_busy", nil)
+  log.info("홈캠 기기 시작, 드라이버 " .. VERSION_TEXT)
+  update_version_metadata(device)
   start_polling(device)
 end
 
@@ -457,7 +481,7 @@ local function discovery(driver, _, should_continue)
     label = "홈캠",
     profile = PROFILE,
     manufacturer = "homecam",
-    model = "homecam-rpi",
+    model = MODEL .. " " .. VERSION_TEXT,
     vendor_provided_label = "홈캠",
   })
   if not ok then
@@ -484,4 +508,5 @@ local driver = Driver("homecam-rpi-hub", {
   },
 })
 
+log.info("홈캠 Edge 드라이버 " .. VERSION_TEXT .. " 시작")
 driver:run()

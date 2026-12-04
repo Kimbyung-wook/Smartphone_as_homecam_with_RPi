@@ -7,10 +7,33 @@ import json, sys
 from stub_env import *  # noqa: F401,F403
 from stub_env import lua, g, D, T, responses, requests, logs, failures
 
+# 버전 표기: 저장소 루트 VERSION과 init.lua 상수가 맞는지, 시작 로그와 기기 정보에 나오는지
+import os, re
+_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+_version = open(os.path.join(_root, "VERSION"), encoding="utf-8").read().strip()
+_src = open(os.path.join(_root, "edge-driver", "src", "init.lua"), encoding="utf-8").read()
+_m = re.search(r'^local DRIVER_VERSION = "([^"]*)"$', _src, re.M)
+_d = re.search(r'^local BUILD_DATE = "(\d{4}-\d{2}-\d{2})"$', _src, re.M)
+check("init.lua 버전 = 루트 VERSION, 빌드 일자 형식", (_m and _m.group(1), bool(_d)), (_version, True))
+VERSION_TEXT = "%s (%s)" % (_version, _d.group(1))
+check("드라이버 시작 로그 1줄", [m for _, m in logs if "드라이버 " + VERSION_TEXT + " 시작" in m and m.startswith("홈캠 Edge")],
+      ["홈캠 Edge 드라이버 %s 시작" % VERSION_TEXT])
+
 # 기기 생성
 T.discovery(D, None, None)
 check("discovery: 기기 1개 생성", (len(D.created), D.created[1].device_network_id, D.created[1].profile),
       (1, "homecam-rpi-hub", "homecam.v1"))
+check("새 기기 모델에 버전", D.created[1].model, "homecam-rpi " + VERSION_TEXT)
+_vd = mkdev()
+logs.clear()
+T.lifecycle_handlers.init(D, _vd)
+check("기기 시작 로그에 버전", any(m == "홈캠 기기 시작, 드라이버 " + VERSION_TEXT for _, m in logs), True)
+check("기기 정보 모델에 버전(한 번)", [m.model for m in _vd.metadata_updates.values()], ["homecam-rpi " + VERSION_TEXT])
+T.lifecycle_handlers.init(D, _vd)
+check("다시 시작해도 같은 버전이면 다시 요청하지 않음", len(_vd.metadata_updates), 1)
+_vd.fields.meta_model = "homecam-rpi 0.0.9 (2026-11-01)"
+T.lifecycle_handlers.init(D, _vd)
+check("버전이 바뀌면 다시 요청", len(_vd.metadata_updates), 2)
 D.devices = lua.table(mkdev())
 T.discovery(D, None, None)
 check("discovery: 이미 있으면 안 만듦", len(D.created), 1)

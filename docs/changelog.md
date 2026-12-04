@@ -7,6 +7,28 @@
 
 ## 2026-12-04
 
+### Edge 드라이버 버전 표기 (드라이버 담당)
+- [드라이버] `init.lua` 상수 `DRIVER_VERSION`, `BUILD_DATE`. 드라이버·기기 시작 로그, 기기 정보 모델에 버전과 빌드 일자 표시(앱 표시 여부는 미확인)
+- [드라이버] 패키징 전 `tools/set-version.ps1` 실행을 설치 순서에 넣음. logcat 확인 0번: 시작 로그의 버전 확인
+- [드라이버] 스텁 시험 52개 → 59개 통과, 연동 18개 통과
+- [문서] design d36(OPS-08)에 반영. 버전 표기(CFG-05)는 세 구성요소 모두 구현
+
+### RPi 서버 버전 표기 (PM 전달)
+- [RPi] `install.sh`가 설치본에 `VERSION`과 `BUILD_DATE`를 기록(저장소에서 바로 실행하면 "dev"). 시작 로그, `/api/system`의 `version`·`build_date`, 웹 "상태" 탭 맨 아래에 표시
+- [드라이버] 버전 표기 구현 중
+- [문서] design d34(OPS-08, IFW-03)에 반영
+- [RPi] 웹 "상태" 탭의 공기계 카드에 공기계 앱 버전·빌드 일자 표시(RPi 서버 버전과 따로). design d35(WEB-05)에 반영
+
+### 공기계 앱 버전 표기 (앱 담당)
+- [앱] `/status`에 `app_version`, `build_date`(한국 시각) 추가, `IFC.md` 갱신. versionName은 `VERSION`에서 읽고 versionCode = 주×10000 + 부×100 + 수. 앱 화면 제목 아래에 버전과 빌드 일자 표시
+- [문서] design d33(OPS-08, IFC-05)에 반영
+
+### v0.1.0 베이스라인 (PM)
+- [PM] 저장소 베이스라인 커밋 c29e3b5, 태그 `v0.1.0`, 빌드 일자 2026-12-04. requirements v25, design d31까지 포함
+- [PM] 버전 규칙: 단일 기준은 저장소 루트 `VERSION` 파일, 태그는 `v<버전>`. 커밋은 PM이 함
+- [사용자] 구성요소별 버전·빌드 일자 표기 요청(공기계 앱, RPi 서버, Edge 드라이버). 문서 변경분은 버전 표기 구현이 끝나면 PM이 함께 커밋
+- [문서] requirements v26(CFG-05), design d32(OPS-08)에 반영
+
 ### RPi 배포 절차 (RPi 담당)
 - [RPi] `rpi-server/README.md` 5장 배포 절차 작성: OS 설치 → DHCP 예약 → SSH → 코드 복사·`install.sh` → ufw 켜기 → 설정 → `make-certs.sh init` → 서비스 확인 → 공기계·허브·스마트폰 CA 연결
 - [RPi] `install.sh`는 ufw 규칙만 넣고 켜지 않음. 사용자가 SSH를 집 대역에 먼저 열고 `ufw enable`. 공기계는 무작위 MAC을 끄고 DHCP 예약

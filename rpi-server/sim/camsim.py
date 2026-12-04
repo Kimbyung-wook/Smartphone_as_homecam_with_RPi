@@ -29,6 +29,13 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# 앱 버전은 저장소 루트 VERSION(IFC-05 app_version). 빌드 일자는 시뮬레이터를 띄운 날(한국 시각)
+try:
+    SIM_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
+except OSError:
+    SIM_VERSION = "0.0.0"
+SIM_BUILD_DATE = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 9 * 3600))
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SEG_MS = 60_000
@@ -155,7 +162,7 @@ class FakeCamera:
                 "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
-                "app_version": "sim-0.2"}
+                "app_version": SIM_VERSION, "build_date": SIM_BUILD_DATE}
 
     # ---- SSE ----
     def publish(self, event: str, data: dict):

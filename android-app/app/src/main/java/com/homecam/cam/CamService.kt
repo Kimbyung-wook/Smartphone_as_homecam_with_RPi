@@ -376,6 +376,8 @@ class CamService : Service(), CamBackend {
         val pm = getSystemService(PowerManager::class.java)
         return JSONObject().apply {
             put("ok", true)
+            put("app_version", BuildConfig.VERSION_NAME)
+            put("build_date", BuildConfig.BUILD_DATE)
             put("uptime_s", (System.currentTimeMillis() - startedAtMs) / 1000)
             put("battery_temp_c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
             put("battery_pct", battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1)

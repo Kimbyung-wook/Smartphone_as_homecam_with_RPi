@@ -123,7 +123,7 @@ flowchart LR
   - RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(알림 반복 방지, NOTI-02).
   - `seq`는 종류별로 공기계가 매긴다. 앱이 다시 시작하면 1부터라 RPi 판정에는 쓰지 않는다.
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
-- 상태 필드: `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`
+- 상태 필드: `app_version`, `build_date`, `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
 
 - H.264 설정: 두 인코더 모두 B프레임 없음, 키프레임 1초
@@ -136,6 +136,11 @@ flowchart LR
 - 도구: AGP 9.5.3(Kotlin 내장), Gradle 9.9.3(래퍼 포함), compileSdk 37, targetSdk 33, minSdk 29. JDK는 Android Studio의 JBR을 쓴다.
 - `local.properties`에 SDK 경로가 있어야 한다(시험 앱과 같은 파일).
 - 라이브러리: `io.getstream:stream-webrtc-android`(Google libwebrtc 배포판). `arm64-v8a`만 넣는다.
+- 버전
+  - `versionName`은 저장소 루트 `VERSION` 파일(X.Y.Z)에서 읽는다. 버전을 올릴 때는 이 파일만 고친다.
+  - `versionCode` = 주×10000 + 부×100 + 수(예: 0.1.0 → 100). 부·수는 0~99.
+  - 빌드 일자(한국 시각, YYYY-MM-DD)는 `BuildConfig.BUILD_DATE`에 들어간다.
+  - 앱 화면 제목 아래와 `/status`의 `app_version`, `build_date`에 나온다.
 
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat assembleDebug

@@ -673,7 +673,7 @@ function renderStatus(s, sys) {
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
-      ["앱 버전", c.app_version],
+      ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
     ]);
     kv($("st-detect"), [
       ["움직임", `${s.motion === "active" ? "감지됨" : "없음"} (누적 ${s.motion_seq})`],
@@ -695,6 +695,7 @@ function renderStatus(s, sys) {
       ["전압 부족 기록", sys.throttled == null ? null : sys.throttled === "0x0" ? "없음" : sys.throttled],
       ["켜진 시간", sys.uptime_s != null ? `${Math.floor(sys.uptime_s / 86400)}일 ${Math.floor(sys.uptime_s % 86400 / 3600)}시간` : null],
     ]);
+    if (sys.version) $("app-version").textContent = `홈캠 ${sys.version} · 빌드 ${sys.build_date}`;
     const t = sys.tls || {};
     $("tls-card").hidden = !t.enabled;
     if (t.enabled) {

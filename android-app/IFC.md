@@ -132,12 +132,13 @@ flowchart LR
 
 ### IFC-05 상태: `GET /status`
 ```json
-{"ok": true, "uptime_s": 3600, "battery_temp_c": 36.5, "battery_pct": 80, "plugged": true,
+{"ok": true, "app_version": "0.1.0", "build_date": "2026-12-04", "uptime_s": 3600, "battery_temp_c": 36.5, "battery_pct": 80, "plugged": true,
  "thermal_status": 1, "storage_free_bytes": 0, "quota_bytes": 64000000000,
  "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
  "hq_enabled": true, "call_enabled": false, "call_active": false,
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true}
 ```
+- `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - 값이 없으면 null
 
@@ -236,6 +237,7 @@ sequenceDiagram
 | 2026-12-04 | IFV-01: SDP 형식 오류를 400 `bad_sdp`로 정함. RPi 쪽 확인 순서와 HTTPS 제약을 옮겨 옴 |
 | 2026-12-04 | PM 확정(TBD-02). 이 파일을 유일한 기준으로 정함 |
 | 2026-12-04 | TBD-06 확정(공기계 ↔ RPi HTTP 유지). RPi 판에서 오류 코드 `code` 전달 규칙과 요구사항 대응표를 옮겨 옴 |
+| 2026-12-04 | IFC-05에 `app_version`, `build_date` 추가(PM 요청) |
 
 ## 6. 요구사항과 설계 대응
 | 요구 | 설계 |

@@ -1,7 +1,7 @@
-# 공기계 홈캠 설계 (d31)
+# 공기계 홈캠 설계 (d36)
 
 - 작성일: 2026-12-04
-- 기준 문서: `docs/requirements.md` v25
+- 기준 문서: `docs/requirements.md` v26
 - 상태: 초안
   - 요구사항에 정해진 내용과 개발 세션이 알려 온 내용만 적었다.
   - 정해지지 않은 부분은 **미정**으로 두고 9장에 모았다.
@@ -238,7 +238,7 @@ flowchart LR
 - RPi 재시작 처리
   - seq가 줄면 기준만 새로 잡는다(DRV-05).
   - 스위치는 `call_enabled`(재시작 뒤 꺼짐, SRV-06)에 맞춘다(DRV-06).
-- 시험: 스텁 시험 52개(재시작 시나리오, 만료 타이머 포함), RPi 서버 연동 시험 18개 모두 통과(IFH-05, 포트를 나눈 HTTPS RPi에서도 통과)
+- 시험: 스텁 시험 59개(재시작 시나리오, 만료 타이머, 버전 표기 포함), RPi 서버 연동 시험 18개 모두 통과(IFH-05, 포트를 나눈 HTTPS RPi에서도 통과)
 - DRV-09 설치
   - 허브가 이미 수집기 채널에 등록돼 있으면 enroll 없이 assign과 install만 한다.
   - 설치 PC의 CLI(3.0.0)는 토큰 갱신이 401로 실패해 재로그인이 필요하다(RISK-02).
@@ -255,7 +255,7 @@ flowchart LR
 | WEB-02 | 타임라인 | 저화질 타임라인 빠른 스크롤. 이벤트는 꺾쇠로 표시, 누르면 고화질 재생. 두 화질을 합치지 않음 | VIEW-04 |
 | WEB-03 | 영상통화 | 앱 내장 WebRTC로 공기계와 통화. 화면 위쪽에 "통화 허용 N초" 표시. 허용 켜고 끄기는 SmartThings에서만 | VIEW-08 |
 | WEB-04 | 설정 | 화질, 감지(민감도·영역), 보관 용량. IFC-07 필드(평평한 구조)를 쓰고 바뀐 필드만 보냄 | CFG-02, CAP-05, REC-08 |
-| WEB-05 | 상태 | 연결, 공기계 온도, 공기계 남은 공간, 화질별 사용량, 통화 허용 남은 시간 | CFG-03 |
+| WEB-05 | 상태 | 연결, 공기계 온도, 공기계 남은 공간, 화질별 사용량, 통화 허용 남은 시간, 공기계 앱과 RPi 서버의 버전·빌드 일자(OPS-08) | CFG-03, CFG-05 |
 | WEB-06 | 음성만 듣기 | 음성만 계속 재생 | VIEW-06(옵션) |
 | WEB-07 | 말 걸기 | 양방향 음성. 통화 중에는 WEB-03(영상통화)으로 충족 | VIEW-07(옵션) |
 
@@ -306,7 +306,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후와 10초마다 보냄 |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후와 10초마다 보냄. `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 화질 항목과 `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -385,7 +385,7 @@ flowchart LR
 |---|---|---|
 | IFW-01 | 실시간 영상: `GET /api/live`. fMP4를 브라우저 MSE로 재생 | PM 확정 |
 | IFW-02 | 타임라인: `/api/timeline`, 녹화 재생 `/api/media/<id>`(Range 그대로 전달) | 담당 결정 |
-| IFW-03 | 설정·상태: `/api/config`, `/api/state`, `/api/system`(`tls`: 인증서 남은 날, CA 지문). `GET /api/ca.crt`(로그인 뒤 CA 공개 인증서 받기). 영상통화 허용은 웹 화면에서 보기만 함(조작은 SmartThings 스위치, VIEW-08) | 담당 결정. 통화 허용 보기만은 PM 확정 |
+| IFW-03 | 설정·상태: `/api/config`, `/api/state`, `/api/system`(`tls`: 인증서 남은 날, CA 지문. `version`, `build_date`). `GET /api/ca.crt`(로그인 뒤 CA 공개 인증서 받기). 영상통화 허용은 웹 화면에서 보기만 함(조작은 SmartThings 스위치, VIEW-08) | 담당 결정. 통화 허용 보기만은 PM 확정 |
 | IFW-05 | 영상통화 시그널링: `POST /api/call/offer {"sdp"}`. RPi가 로그인·출처·`call_enabled`를 확인한 뒤 공기계 `/call/offer`로 전달하고 answer를 돌려줌(IFV-01). 403 허용 꺼짐, 409 통화 중, 502 공기계 오류. `POST /api/call/hangup`. trickle ICE 없음 | 담당 결정 |
 | IFW-04 | 로그인: `/api/login`, `/api/logout`. 비밀번호 하나, 서명 쿠키. HTTPS(PRT-11) | 담당 결정(HTTPS는 사용자 결정) |
 
@@ -538,6 +538,14 @@ sequenceDiagram
 | OPS-05 | RPi 전원 | 5V 2.4A 이상, `vcgencmd get_throttled`로 점검 | HW-05 |
 | OPS-06 | 사생활 모드 | SmartThings 모드에 따라 감시 켜고 끄기. 방식 미정 | ST-03(옵션) |
 | OPS-07 | RPi 배포 | 절차 원문은 `rpi-server/README.md` 5장. 아래 순서 | REL-01, SEC-04 |
+| OPS-08 | 버전 표기 | 단일 기준은 저장소 루트 `VERSION` 파일, 태그는 `v<버전>`. 각 구성요소가 버전과 빌드 일자를 표시: 공기계 앱(앱 화면, `/status` 응답), RPi 서버(시작 로그, 웹 화면, 상태 API), Edge 드라이버(시작 로그). 표시 방식 세부는 각 담당이 구현 뒤 보고 | CFG-05 |
+
+**OPS-08 구현 상황**
+- 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
+- RPi 서버(구현): `install.sh`가 설치할 때 `VERSION`과 `BUILD_DATE`를 설치본에 기록. 저장소에서 바로 실행하면 빌드 일자는 "dev". 시작 로그 1줄, `GET /api/system`(로그인 뒤)의 `version`·`build_date`, 웹 "상태" 탭 맨 아래에 표시
+  - 웹 "상태" 탭의 공기계 카드에는 공기계 앱 버전·빌드 일자(IFC-05 `app_version`, `build_date`)를 따로 표시
+- Edge 드라이버(구현): `init.lua` 상수 `DRIVER_VERSION`, `BUILD_DATE`. 드라이버 시작 로그 1줄, 기기 시작 로그, 기기 정보 모델 "homecam-rpi <버전> (<빌드 일자>)"(SmartThings 앱에 보이는지는 미확인). 패키징 전에 `edge-driver/tools/set-version.ps1`로 `VERSION`과 오늘 날짜를 넣음(`-Check`로 확인만 가능)
+
 
 **OPS-07 배포 순서**
 ```mermaid
@@ -645,6 +653,11 @@ flowchart LR
 | d29 | 2026-12-04 | v25 | 포트 분리 확정(PM): PRT-12, 3.2절, DRV-04 |
 | d30 | 2026-12-04 | v25 | WEB-03 영상통화 화면 구현 반영, IFV-03 |
 | d31 | 2026-12-04 | v25 | OPS-07 RPi 배포 순서, PRT-03 ufw 켜기, PRT-04 공기계 DHCP 예약 |
+| d32 | 2026-12-04 | v26 | OPS-08 버전 표기(CFG-05) |
+| d33 | 2026-12-04 | v26 | 공기계 앱 버전 표기 구현 반영: OPS-08, IFC-05 |
+| d34 | 2026-12-04 | v26 | RPi 서버 버전 표기 구현 반영: OPS-08, IFW-03 |
+| d35 | 2026-12-04 | v26 | WEB-05 상태 탭에 공기계 앱·RPi 서버 버전 표시 |
+| d36 | 2026-12-04 | v26 | Edge 드라이버 버전 표기 구현 반영(OPS-08), 스텁 시험 59개 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
@@ -675,6 +688,7 @@ flowchart LR
 | CFG-02 | SRV-01, WEB-04, IFC-07 | |
 | CFG-03 | WEB-05, IFC-05 | |
 | CFG-04 | ARC-05, WEB 공통 | |
+| CFG-05 | OPS-08, IFC-05, IFW-03, WEB-05 | 세 구성요소 모두 구현 |
 | ST-01 | DRV-03, SRV-05, IFH-01 | |
 | ST-02 | ARC-04, FLOW-04 | |
 | ST-03 | OPS-06 | 옵션, 방식 미정 |
