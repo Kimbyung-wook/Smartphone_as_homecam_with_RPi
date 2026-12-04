@@ -7,6 +7,10 @@
 
 ## 2026-12-04
 
+### 센서 수집기 RPi 공동 배포 준비 (RPi 담당)
+- [RPi] 로그를 홈캠 전용 journald 네임스페이스로 바꿈(값은 메모리 16MB 그대로, 전역 설정은 건드리지 않음). 공동 배포 절차(README 5.11): 허브 HTTP 8081, ufw는 규칙만 더함, `apt full-upgrade` 안 함. RT-31 방법과 합격 기준(README 4.6, 1차 시뮬레이터·2차 실제 공기계). Nice·CPUWeight는 부하 시험 뒤 PM 결정. 시험 35개 통과(systemd 동작은 RPi에서 처음 확인). design d46
+- [PM][사용자] RT-31 세부 승인. 부족하면 코어·클럭 단계 조정(S1 1코어 1200MHz ~ S5 4코어 1200MHz, 센서 프로젝트가 실행) → 실시간 고화질 제한 → 전용 RPi 순서. 홈캠 쪽은 부팅 설정을 바꾸지 않음. requirements v30 RISK-04, design d46
+
 ### 홈캠 RPi를 센서 수집기 RPi와 같이 씀 (사용자 결정, PM 전달)
 - [사용자] 홈캠 RPi 서버를 기존 SmartThings 센서 수집기 RPi(3B+)에 같이 올림. 전원 여유가 없어 코어 1개 900MHz로 제한 운영 중. Raspberry Pi OS Lite(Debian 13 기반), Python 3.13, SD카드 32GB
 - [사용자] 같은 RPi의 8080은 센서 대시보드가 쓰므로 허브용 HTTP 포트는 8081, 웹 HTTPS는 8443 그대로. 설정 기본값을 바꿀지는 RPi 담당 보고 뒤
