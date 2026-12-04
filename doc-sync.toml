@@ -1,0 +1,25 @@
+# doc-sync 설정(최소 구성). 이 파일이 있는 폴더 기준으로 경로를 읽는다.
+# 문서 형식은 바꾸지 않는다: 변경 기록 미반영(☐), 요구사항 상태 대조, 확인 기록 점검은 쓰지 않는다.
+# 쓰는 점검: 담당별 커밋 안 된 파일, 다른 세션에 맡긴 파일(--expect)이 실제로 바뀌었는지.
+
+[project]
+root = "."
+language = "ko"
+default_role = "PM"        # 루트 README.md, VERSION, .gitignore, doc-sync.toml, prototypes/ 등
+
+# 파일 ↔ 담당 세션. 위에서부터 첫 일치(glob의 *는 /도 넘는다)
+[[roles]]
+role = "문서"              # 홈캠 문서 담당
+globs = ["docs/*"]
+
+[[roles]]
+role = "앱"                # 공기계 안드로이드 앱 구현
+globs = ["android-app/*"]
+
+[[roles]]
+role = "RPi"               # RPi 서버 구현
+globs = ["rpi-server/*"]
+
+[[roles]]
+role = "드라이버"          # SmartThings Edge 드라이버 구현
+globs = ["edge-driver/*"]
