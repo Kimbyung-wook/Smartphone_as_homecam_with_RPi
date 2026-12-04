@@ -52,7 +52,9 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat inst
   - 발열 상태(`thermal_status`: 0=없음, 1=약함, 2=보통, 3=심함, 4 이상=위험)와 여유(`thermal_headroom`: 1.0에 가까울수록 발열 제한에 가까움)
 - 첫 줄의 주석에는 실제로 쓰인 해상도, 코덱 이름, 하드웨어 인코더 여부가 적힙니다.
 
-## 합격 기준 (초안)
+## 합격 기준 (RT-01, RT-02)
+- 기준의 원본은 `docs/design.md`의 실기기 시험 RT-01(60분), RT-02(8시간)입니다. 둘이 다르면 설계 문서를 따릅니다.
+
 | 항목 | 기준 |
 |---|---|
 | 프레임 | 두 인코더 모두 평균 29fps 이상, 25fps 미만인 구간이 연속 30초 이상 없음 |
