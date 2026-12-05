@@ -501,7 +501,7 @@ class CamService : Service(), CamBackend {
             put("lq_height", pp?.lqSize?.height ?: JSONObject.NULL)
             put("fps", pp?.fps ?: JSONObject.NULL)
             put("device_orientation", deviceOrientation ?: JSONObject.NULL)
-            put("rotation", rotation() ?: JSONObject.NULL)
+            put("upright_rotation", rotation() ?: JSONObject.NULL)
             val lc = lensChoice
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)
