@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d114)
+# 공기계 홈캠 설계 (d115)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -291,6 +291,10 @@ flowchart LR
     - 진단 설정 `[log] live_debug`(기본 false): 켜면 시청 연결 하나하나의 시작·끝(끝 이유, 시간, 평균 Mbps)을 로그에 남긴다. 끊김 원인을 조사할 때만 켠다
   - 영상통화: RPi는 시그널링 중계, 로그인 확인, `call_enabled` 확인만 한다. 미디어는 스마트폰과 공기계가 직접 주고받는다
 - IFC 클라이언트(3.1절 합의안 기준): RPi가 공기계 `/events/stream`(SSE)에 붙는다. 공기계 주소는 설정 `camera.base_url`(DHCP 예약 고정)
+  - 다시 붙기(RPi 담당, 커밋 전): 끊기면 최대 10초 간격으로 다시 시도한다
+    - 연결 시도 시간 한도는 `camera.request_timeout_s`(기본 4초). 연결 뒤 이벤트 스트림 읽기 한도 20초는 그대로
+    - 다시 붙으면 일반 로그에 끊긴 시간, 실패 횟수, 마지막 실패 이유를 남기고, 감사 로그 공기계 연결 이벤트에 `down_s`, `tries`, `last_fail`을 넣는다
+    - 30초 넘게 못 붙으면 1분에 한 번 "다시 붙는 중" 로그를 남긴다
 - 담당 결정
   - SRV-03 녹화 재생 중계: 공기계 MP4를 Range 요청 그대로 전달. RPi에 저장하지 않음
   - SRV-02 로그인: 비밀번호 하나, scrypt 해시, 서명 쿠키(HttpOnly, SameSite=Strict, HTTPS 접속이면 Secure), IP별 5회 실패 시 5분 잠금, 모든 IP 합쳐 1분에 20회를 넘으면 잠시 모두 막음(PRT-14). 세션은 PRT-15. 웹은 HTTPS(PRT-11)
@@ -327,7 +331,7 @@ flowchart LR
   - 조회: 실시간 시청 시작·끝(화질, 초, 바이트, 끝난 이유). 녹화 보기는 같은 세션의 같은 녹화를 30분에 한 번. 썸네일은 세션마다 30분에 한 번. 타임라인 조회는 기간(`frm`, `to`)을 세션·기간마다 10분에 한 번. CA 인증서 내려받기, 감사 로그 내려받기
   - 변경: 공기계 설정 변경(`changes`: 바뀐 키의 전·후 값. 이름에 token·pass·secret·key가 든 키는 `***`), 화면 회전 변경, 통화 시작·끊기, 통화 허용 만료로 꺼짐
   - 허브: 접근 거부(10분에 한 번), 토큰 틀림(1분에 한 번), 허브의 통화 켜기. 정상 조회는 남기지 않는다
-  - 공기계: 연결, 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
+  - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`. 커밋 전), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
   - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
   - 허브 서명 실패(`hub_sig_bad`, IFH-07)
   - 앱 업데이트: 게시, 승인, 제공, APK 전송(결과), 실패(`error`), 설치됨
@@ -1395,6 +1399,7 @@ flowchart LR
 | d112 | 2026-12-05 | v49 | 앱 0.3.3 release 실기 측정(8.3절, SECR-02·03 실기 확인, 업데이트 뒤 재연결 약 2분, 전면 렌즈 회전 값, 온도). IFH-07·SECR-08 상태: 드라이버 허브 설치됨, 기기 설정 전 |
 | d113 | 2026-12-05 | v49 | IFC-05 `start_reason`(boot/update/restart/manual) 진단 값 채택(PM 결정, 다음 앱 판). 8.3절 제안 표시 정리 |
 | d114 | 2026-12-05 | v49 | IFC-05 `start_reason` 앱 구현 8847c57, 공기계 배포 전 |
+| d115 | 2026-12-05 | v49 | 2.2절 공기계 다시 붙기 진단(연결 시도 한도 `camera.request_timeout_s`, 일반·감사 로그 `down_s`·`tries`·`last_fail`, 30초 넘으면 1분마다 로그. RPi 커밋 전) |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
