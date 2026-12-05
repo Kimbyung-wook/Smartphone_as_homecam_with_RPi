@@ -42,6 +42,9 @@ class Config:
     hold_s: float = 30.0
     # [call]
     call_allow_s: float = 60.0  # 허브 스위치를 켠 뒤 새 통화를 받는 시간
+    # [audit] 감사 로그(<state_dir>/audit). 보관 일수와 전체 용량 상한(SD 카드 보호)
+    audit_keep_days: int = 90
+    audit_max_mb: int = 20
     # [log]
     log_level: str = "INFO"
     log_live_debug: bool = False  # 실시간 시청 연결 시작·끝 로그(원인 조사용, 평소 끔)
@@ -68,6 +71,7 @@ def load(path: str | Path) -> Config:
 
     s, w, h, c = (raw.get(k, {}) for k in ("server", "web", "hub", "camera"))
     d, call, log, tls = (raw.get(k, {}) for k in ("detect", "call", "log", "tls"))
+    au = raw.get("audit", {})
     cfg = Config(
         host=str(s.get("host", "0.0.0.0")),
         port=int(s.get("port", 8080)),
@@ -87,6 +91,8 @@ def load(path: str | Path) -> Config:
         camera_request_timeout_s=float(c.get("request_timeout_s", 4)),
         hold_s=float(d.get("hold_s", 30)),
         call_allow_s=float(call.get("allow_s", 60)),
+        audit_keep_days=int(au.get("keep_days", 90)),
+        audit_max_mb=int(au.get("max_mb", 20)),
         log_level=str(log.get("level", "INFO")).upper(),
         log_live_debug=bool(log.get("live_debug", False)),
     )
@@ -98,6 +104,10 @@ def load(path: str | Path) -> Config:
         raise ConfigError("call.allow_s 는 10~3600 입니다")
     if not 1 <= cfg.hold_s <= 600:
         raise ConfigError("detect.hold_s 는 1~600 입니다")
+    if not 7 <= cfg.audit_keep_days <= 3650:
+        raise ConfigError("audit.keep_days 는 7~3650 입니다")
+    if not 1 <= cfg.audit_max_mb <= 1024:
+        raise ConfigError("audit.max_mb 는 1~1024 입니다")
     return cfg
 
 

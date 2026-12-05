@@ -1001,7 +1001,90 @@ function renderStatus(s, sys) {
 async function refreshStatus() {
   renderStatus(lastState, null);
   try { renderStatus(null, await apiJson("/api/system")); } catch (_) {}
+  refreshAudit();
 }
+
+// ---------------- 최근 접속 기록(감사 로그) ----------------
+// RPi가 남긴 기록(/api/audit)을 그대로 보여 준다. 쿠키 대신 세션 별명(sid)으로 같은 기기를 묶어 본다
+const AUDIT_TEXT = {
+  server_start: "RPi 서버 시작", login_ok: "로그인", login_fail: "로그인 실패(비밀번호 틀림)",
+  login_blocked: "로그인 막힘(실패가 많음)", logout: "로그아웃", no_session: "로그인 없이 접근",
+  session_expired: "만료된 로그인으로 접근", session_bad: "잘못된 로그인 쿠키", session_revoked: "로그아웃한 로그인으로 접근",
+  origin_denied: "다른 사이트에서 온 요청 거부", live_start: "실시간 시청 시작", live_end: "실시간 시청 끝",
+  rec_view: "녹화 보기", config_change: "공기계 설정 변경", view_change: "화면 회전 변경",
+  call_start: "영상통화 걸기", call_hangup: "영상통화 끊기", ca_download: "인증서 받기",
+  hub_seen: "허브 조회", hub_denied: "허용 안 된 곳의 허브 요청", hub_token_bad: "허브 토큰 틀림",
+  hub_call_enable: "허브: 영상통화 허용", cam_connected: "공기계 연결", cam_disconnected: "공기계 끊김",
+  cam_auth_rejected: "공기계가 RPi 토큰 거절", ota_published: "앱 업데이트 게시", ota_offered: "공기계에 앱 업데이트 알림",
+  ota_approved: "공기계에서 앱 업데이트 승인", ota_apk_sent: "공기계에 앱 파일 보냄",
+};
+const AUDIT_DENY = new Set(["login_fail", "login_blocked", "no_session", "session_expired", "session_bad",
+  "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected"]);
+const AUDIT_GROUP = {
+  login: (e) => /^(login_|logout|session_|no_session)/.test(e),
+  view: (e) => /^(live_|rec_view|call_|ca_download)/.test(e),
+  change: (e) => /^(config_change|view_change|ota_|hub_call_enable)/.test(e),
+  deny: (e) => AUDIT_DENY.has(e),
+  device: (e) => /^(cam_|hub_|server_start|ota_)/.test(e),
+};
+function uaShort(ua) {
+  if (!ua) return "";
+  const os = /Android/.test(ua) ? "Android" : /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad"
+    : /Windows/.test(ua) ? "Windows" : /Mac OS X/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  const br = /SamsungBrowser/.test(ua) ? "삼성 인터넷" : /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox"
+    : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : ua.slice(0, 40);
+  return [os, br].filter(Boolean).join(" ");
+}
+function auditDetail(it) {
+  const out = [];
+  if (it.q) out.push(it.q === "hq" ? "고화질" : "저화질");
+  if (typeof it.secs === "number") out.push(it.secs >= 60 ? `${Math.floor(it.secs / 60)}분 ${it.secs % 60}초` : `${it.secs}초`);
+  if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.join(", ") || "-"}`);
+  if (it.rotation !== undefined) out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
+  if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
+  if (it.id) out.push(it.id);
+  if (it.version) out.push(it.version);
+  if (it.result !== undefined && it.result !== 200) out.push(`결과 ${it.result}`);
+  if (it.reason) out.push(it.reason);
+  if (it.path && AUDIT_DENY.has(it.ev)) out.push(it.path);
+  return out.join(" · ");
+}
+let auditItems = [];
+function renderAudit() {
+  const f = $("audit-filter").value, pick = AUDIT_GROUP[f];
+  const items = auditItems.filter((it) => !pick || pick(it.ev)).slice(0, 100);
+  const ul = $("audit-list");
+  ul.replaceChildren(...items.map((it) => {
+    const li = document.createElement("li");
+    if (AUDIT_DENY.has(it.ev)) li.className = "deny";
+    const t = Date.parse(it.t);
+    const what = document.createElement("div"); what.className = "what";
+    what.textContent = `${Number.isNaN(t) ? it.t : `${fmtDay(t)} ${fmtTime(t)}`} · ${AUDIT_TEXT[it.ev] || it.ev}`;
+    const sub = document.createElement("div"); sub.className = "sub";
+    sub.textContent = [it.ip, uaShort(it.ua), it.sid ? `세션 ${it.sid.slice(0, 6)}` : "", auditDetail(it)].filter(Boolean).join(" · ");
+    li.append(what, sub);
+    return li;
+  }));
+  if (!items.length) { const li = document.createElement("li"); li.className = "empty"; li.textContent = "기록이 없습니다"; ul.append(li); }
+}
+async function refreshAudit() {
+  try {
+    const j = await apiJson("/api/audit?limit=300");
+    auditItems = j.items || [];
+    renderAudit();
+    if (!j.stored) $("audit-verify-note").textContent = "저장 폴더가 없어 메모리에만 있습니다(다시 켜면 사라짐)";
+    else if (!j.write_ok) $("audit-verify-note").textContent = "⚠ 기록 파일을 쓰지 못하고 있습니다(SD 카드 확인)";
+  } catch (_) {}
+}
+$("audit-filter").addEventListener("change", renderAudit);
+$("audit-verify").addEventListener("click", async () => {
+  const n = $("audit-verify-note");
+  n.textContent = "확인 중…";
+  try {
+    const c = (await apiJson("/api/audit?limit=1&verify=1")).chain;
+    n.textContent = !c ? "확인하지 못했습니다" : c.ok ? `이상 없음(${c.checked}줄)` : `⚠ 고쳐지거나 지워진 기록이 있습니다(${c.broken})`;
+  } catch (e) { n.textContent = `확인하지 못했습니다: ${e.message}`; }
+});
 setInterval(() => { if ($("tab-status").classList.contains("on")) refreshStatus(); }, 10000);
 $("logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});

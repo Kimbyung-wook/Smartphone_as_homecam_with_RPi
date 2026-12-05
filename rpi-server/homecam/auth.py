@@ -66,21 +66,27 @@ class Sessions:
         return f"{payload}.{self._sign(payload)}"
 
     def valid(self, token: str | None) -> bool:
-        if not token or len(token) > 200:
-            return False
+        return self.check(token) == "ok"
+
+    def check(self, token: str | None) -> str:
+        """ok / none(쿠키 없음) / bad(서명 틀림·형식 틀림) / expired(만료) / revoked(로그아웃한 세션)."""
+        if not token:
+            return "none"
+        if len(token) > 200:
+            return "bad"
         parts = token.split(".")
         if len(parts) != 3:
-            return False
+            return "bad"
         payload = f"{parts[0]}.{parts[1]}"
         if not hmac.compare_digest(self._sign(payload), parts[2]):
-            return False
+            return "bad"
         try:
             if int(parts[0]) <= self.clock():
-                return False
+                return "expired"
         except ValueError:
-            return False
+            return "bad"
         with self._lock:
-            return parts[1] not in self._revoked
+            return "revoked" if parts[1] in self._revoked else "ok"
 
     def revoke(self, token: str | None):
         if not self.valid(token):

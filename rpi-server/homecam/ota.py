@@ -85,6 +85,10 @@ class Ota:
         self._busy = False                   # 제안 보내는 중
         self._retry_at = 0.0                 # 보내기에 실패하면 30초 뒤에야 다시 보낸다
 
+    @property
+    def _audit(self):
+        return getattr(self.cam, "audit", None)   # 감사 로그(시험용 가짜 공기계에는 없음)
+
     # ---------- 올린 APK ----------
     def reload(self, force: bool = False):
         """offer.json·app.apk 가 바뀌었으면 다시 읽는다. 크기·해시가 맞을 때만 제안으로 쓴다."""
@@ -122,6 +126,8 @@ class Ota:
         if offer:
             log.info("공기계 앱 업데이트 준비: %s (빌드 %s, %d바이트)",
                      offer["version"], offer["build_date"], offer["size"])
+            if self._audit:
+                self._audit.write("ota_published", version=offer["version"], size=offer["size"])
 
     # ---------- 공기계 상태에 따라 ----------
     def on_connect(self):
@@ -142,6 +148,9 @@ class Ota:
             want_apk = (newer and info.get("update_state") == "requested"
                         and info.get("update_version") == offer["version"] and not self._sending
                         and time.monotonic() >= self._retry_at)
+            if (newer and info.get("update_state") == "requested" and info.get("update_version") == offer["version"]
+                    and self._audit and self._audit.once(("ota_approved", offer["sha256"]), 86400)):
+                self._audit.write("ota_approved", version=offer["version"])   # 공기계에서 설치를 승인함
             if need_offer:
                 self._busy = True
             if want_apk:
@@ -159,6 +168,8 @@ class Ota:
                     self._offered = offer["sha256"]
                 log.info("공기계에 앱 업데이트(%s)를 알렸습니다(%s)", offer["version"],
                          obj.get("state") if isinstance(obj, dict) else "-")
+                if self._audit:
+                    self._audit.write("ota_offered", version=offer["version"])
             else:
                 log.warning("공기계가 앱 업데이트 제안을 거절했습니다: %s %s", status,
                             obj.get("error") if isinstance(obj, dict) else "")
@@ -206,6 +217,8 @@ class Ota:
                 self._sending = False
                 self._last_send = result
                 self._retry_at = 0.0 if result == "보냄" else time.monotonic() + 30
+            if self._audit:
+                self._audit.write("ota_apk_sent", version=offer["version"], result=result)
 
     # ---------- 웹 상태(WEB-05) ----------
     def web_status(self, info: dict) -> dict:

@@ -33,6 +33,7 @@ class CameraClient:
         self._push_cv = threading.Condition()
         self._push_pending = False
         self._push_thread: threading.Thread | None = None
+        self.audit = None   # 감사 로그(AuditLog). 공기계가 RPi 토큰을 거절하면 남긴다
 
     def request(self, method: str, path: str, params: dict | None = None, body=None,
                 headers: dict | None = None, timeout: float | None = None):
@@ -54,6 +55,8 @@ class CameraClient:
             conn.close()
             raise CameraUnavailable(f"공기계 연결 실패: {type(e).__name__}") from e
         resp._homecam_conn = conn
+        if resp.status in (401, 403) and self.audit and self.audit.once(("cam_auth", resp.status), 600):
+            self.audit.write("cam_auth_rejected", status=resp.status, path=path.split("?")[0])
         return resp
 
     def json(self, method: str, path: str, params=None, body=None) -> tuple[int, object]:
@@ -109,6 +112,10 @@ class CameraEvents:
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
 
+    @property
+    def _audit(self):
+        return getattr(self.cam, "audit", None)   # 감사 로그(시험용 가짜 공기계에는 없음)
+
     def start(self):
         self.thread.start()
 
@@ -119,10 +126,16 @@ class CameraEvents:
             try:
                 self._session()
             except CameraUnavailable as e:
+                reason = str(e)
                 if self.connected or delay == 1.0:
                     log.info("공기계 이벤트 스트림 끊김: %s", e)
             except (OSError, http.client.HTTPException) as e:
+                reason = type(e).__name__
                 log.info("공기계 이벤트 스트림 끊김: %s", type(e).__name__)
+            else:
+                reason = "끝남"
+            if self.connected and self._audit:
+                self._audit.write("cam_disconnected", reason=reason)
             self.connected = False
             if time.monotonic() - started > 30:
                 delay = 1.0
@@ -138,6 +151,8 @@ class CameraEvents:
                 raise CameraUnavailable(f"상태 {resp.status}")
             self.connected = True
             log.info("공기계 이벤트 스트림 연결")
+            if self._audit:
+                self._audit.write("cam_connected")
             self.state.camera.seen()
             if self.on_connect:
                 self.on_connect()

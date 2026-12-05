@@ -185,6 +185,36 @@ class ServerTest(unittest.TestCase):
             orient(0)
             self.req("PUT", "/api/view", {"rotation": "auto"}, js)
 
+    def test_audit_trail(self):
+        """감사 로그: 로그인 실패·성공, 로그인 없는 접근, 설정 변경, 허브 거부가 남고 비밀값은 없다."""
+        h = {"Content-Type": "application/json"}
+        self.app.audit._once.clear()   # 다른 시험이 같은 출발지로 먼저 남겼어도 이 시험에서 다시 남게
+        self.req("POST", "/api/login", {"password": "wrong-pw-xyz"}, h)
+        ck = self.login()
+        self.req("GET", "/api/state", headers={"Cookie": "homecam_session=1.2.3"})   # 위조 쿠키
+        self.req("GET", "/api/timeline?from=0&to=1")                                  # 쿠키 없음
+        self.req("PUT", "/api/config", {"pre_buffer_s": 6}, {**ck, **h})
+        self.req("PUT", "/api/config", {"pre_buffer_s": 5}, {**ck, **h})
+        self.app.cfg.hub_allow = ["192.0.2.1"]
+        try:
+            self.req("GET", "/hub/status")
+        finally:
+            self.app.cfg.hub_allow = ["127.0.0.1"]
+        self.assertEqual(self.req("GET", "/api/audit")[0], 401)
+        s, j, _ = self.req("GET", "/api/audit?limit=200&verify=1", headers=ck)
+        self.assertEqual(s, 200)
+        evs = [x["ev"] for x in j["items"]]
+        for ev in ("login_fail", "login_ok", "config_change", "hub_denied"):
+            self.assertIn(ev, evs)
+        self.assertTrue({"session_bad", "no_session"} & set(evs))
+        cfg = next(x for x in j["items"] if x["ev"] == "config_change")
+        self.assertEqual((cfg["keys"], cfg["result"], cfg["ip"]), (["pre_buffer_s"], 200, "127.0.0.1"))
+        raw = json.dumps(j)
+        cookie = ck["Cookie"].split("=", 1)[1]
+        for secret in ("wrong-pw-xyz", "pw-for-test", cookie, cookie.split(".")[1], HUB_TOKEN, CAM_TOKEN):
+            self.assertNotIn(secret, raw)
+        self.assertTrue(j["chain"]["ok"])
+
     def test_lens_select(self):
         # 렌즈 목록은 공기계 것을 그대로, 선택은 설정(lens_id·zoom), 상태에 지금 렌즈와 lens_missing
         ck = self.login()

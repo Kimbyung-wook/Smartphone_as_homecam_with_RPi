@@ -109,6 +109,23 @@
       <p class="note">새 스마트폰은 아래 파일을 받아 CA 인증서로 설치합니다. 지문이 RPi에서 본 값과 같은지 확인하세요.</p>
       <a class="button" href="/api/ca.crt" download="homecam-ca.crt">CA 인증서 받기</a>
     </div>
+    <div class="card" id="audit-card">
+      <h2>최근 접속 기록</h2>
+      <div class="field">
+        <label for="audit-filter">보기</label>
+        <select id="audit-filter">
+          <option value="all">전체</option>
+          <option value="login">로그인·접속</option>
+          <option value="view">시청·조회</option>
+          <option value="change">설정 변경</option>
+          <option value="deny">거부·실패</option>
+          <option value="device">공기계·허브</option>
+        </select>
+      </div>
+      <ul class="audit" id="audit-list"></ul>
+      <p class="note" id="audit-note">누가 언제 어디서 접속해 무엇을 봤고 바꿨는지 RPi에 남긴 기록입니다(보안 사고 대비). 비밀번호·쿠키는 남기지 않습니다.</p>
+      <div class="form-actions"><span class="note" id="audit-verify-note"></span><button type="button" id="audit-verify">위변조 확인</button></div>
+    </div>
     <div class="form-actions"><span class="note" id="app-version"></span><button type="button" id="logout">로그아웃</button></div>
   </section>
 </main>

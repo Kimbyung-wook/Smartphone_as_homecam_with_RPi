@@ -221,3 +221,10 @@ dialog.notice ul { margin: 0; padding-left: 18px; font-size: 14px; }
 dialog.notice li { margin: 4px 0; }
 dialog.notice .note { color: var(--muted); font-size: 13px; }
 dialog.notice .form-actions { justify-content: flex-end; padding: 6px 0 8px; }
+
+/* 최근 접속 기록(감사 로그) */
+ul.audit { list-style: none; margin: 4px 0 0; padding: 0; max-height: 420px; overflow-y: auto; }
+ul.audit li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+ul.audit li:last-child { border-bottom: 0; }
+ul.audit .sub { color: var(--muted); font-size: 12px; word-break: break-all; }
+ul.audit li.deny .what { color: var(--bad); }

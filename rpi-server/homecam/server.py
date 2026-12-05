@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import sysinfo, version
+from .audit import AuditLog, session_id
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
@@ -104,6 +105,10 @@ class App:
         self.events = CameraEvents(self.cam, self.state)
         self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
         self.view = ViewPrefs(Path(cfg.state_dir) / "view.json" if cfg.state_dir else None)
+        # 감사 로그(접속·조회·변경 기록, 보안 사고 대비). 일반 로그와 따로 <state_dir>/audit 에 남긴다
+        self.audit = AuditLog(Path(cfg.state_dir) / "audit" if cfg.state_dir else None,
+                              cfg.audit_keep_days, cfg.audit_max_mb * 1024 * 1024)
+        self.cam.audit = self.audit
         self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
         self.diag_lock = threading.Lock()
         # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
@@ -120,6 +125,7 @@ class App:
 
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
+        self.audit.write("server_start", version=self.version.get("version"))
         self.ota.reload(force=True)
         if self.cfg.camera_base_url:
             self.events.start()
@@ -145,6 +151,23 @@ class Handler(BaseHTTPRequestHandler):
     @property
     def client_ip(self) -> str:
         return norm_ip(self.client_address[0])
+
+    # ---------- 감사 로그 ----------
+    def audit(self, ev: str, **fields):
+        """이 요청의 출발지와 함께 감사 로그에 남긴다. 토큰·비밀번호·쿠키 값은 넘기지 않는다."""
+        self.app.audit.write(ev, self.client_ip, **fields)
+
+    def audit_once(self, key: tuple, window_s: float, ev: str, **fields):
+        if self.app.audit.once((self.client_ip, *key), window_s):
+            self.audit(ev, **fields)
+
+    @property
+    def ua(self) -> str:
+        return (self.headers.get("User-Agent") or "")[:160]
+
+    @property
+    def sid(self) -> str | None:
+        return session_id(self.session_token())
 
     # ---------- 응답 도우미 ----------
     def send_json(self, status: int, obj, headers: dict | None = None):
@@ -290,13 +313,18 @@ class Handler(BaseHTTPRequestHandler):
     def hub(self, method: str, path: str):
         app = self.app
         if self.client_ip not in app.cfg.hub_allow:
+            # 허용하지 않은 곳에서 온 허브 요청(같은 곳은 10분에 한 번만 남긴다)
+            self.audit_once(("hub403",), 600, "hub_denied", path=path, ua=self.ua)
             return self.send_json(403, {"ok": False})
         if path == "/hub/status" and method in ("GET", "HEAD"):
+            # 허브가 5초마다 부른다. 한 시간에 한 번만 남긴다
+            self.audit_once(("hub_seen",), 3600, "hub_seen")
             return self.send_json(200, app.state.hub_status())
         if path == "/hub/call-enable" and method == "POST":
             # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05).
             if not token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token):
                 self.read_body(1024)
+                self.audit_once(("hub401",), 60, "hub_token_bad", path=path)
                 return self.send_json(401, {"ok": False})
             body = self.read_json(1024)
             if body is None:
@@ -305,6 +333,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(enabled, bool):
                 return self.send_json(400, {"ok": False})
             app.state.set_call_enabled(enabled)
+            self.audit("hub_call_enable", enabled=enabled)
             return self.send_json(200, {"ok": True, "enabled": app.state.call_enabled,
                                         "call_allow_remaining_s": app.state.call_allow_remaining_s()})
         self.send_json(404, {"ok": False})
@@ -330,14 +359,26 @@ class Handler(BaseHTTPRequestHandler):
     def api(self, method: str, path: str):
         app = self.app
         if method in ("POST", "PUT", "DELETE") and not self.same_origin():
+            self.audit_once(("origin",), 600, "origin_denied", path=path, ua=self.ua)
             return self.send_json(403, {"ok": False})
         if path == "/api/login" and method == "POST":
             return self.login()
-        if not app.sessions.valid(self.session_token()):
+        why = app.sessions.check(self.session_token())
+        if why != "ok":
+            # 로그인 없이 온 요청(none)과 만료·위조·로그아웃한 쿠키. 같은 곳·같은 이유는 10분에 한 번만
+            self.audit_once(("session", why), 600, "no_session" if why == "none" else f"session_{why}",
+                            path=path, ua=self.ua)
             return self.send_json(401, {"ok": False, "login": True})
         if path == "/api/logout" and method == "POST":
+            self.audit("logout", sid=self.sid)
             app.sessions.revoke(self.session_token())
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie("", 0)})
+        if path == "/api/audit" and method == "GET":
+            out = {"items": app.audit.recent(self._int_q("limit") or 100), "stored": app.audit.dir is not None,
+                   "write_ok": app.audit.write_ok}
+            if self.query.get("verify", [""])[0] == "1":
+                out["chain"] = app.audit.verify()
+            return self.send_json(200, out)
         if path == "/api/state" and method in ("GET", "HEAD"):
             # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
@@ -357,6 +398,7 @@ class Handler(BaseHTTPRequestHandler):
                 if out is None:
                     return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나입니다"})
                 log.info("화면 회전 %s", "자동" if out["rotation"] == "auto" else f"{out['rotation']}°")
+                self.audit("view_change", sid=self.sid, rotation=out["rotation"])
                 return self.send_json(200, out)
         if path == "/api/system" and method == "GET":
             return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})
@@ -371,12 +413,19 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json(64 * 1024)
                 if body is None:
                     return
-                return self.cam_json("PUT", "/config", body)
+                status = self.cam_json("PUT", "/config", body)
+                # 바꾼 항목 이름만 남긴다(공기계 설정에는 비밀값이 없지만 값은 넣지 않는다)
+                self.audit("config_change", sid=self.sid, keys=sorted(k for k in body if k != "version")[:40],
+                           result=status)
+                return
         if path == "/api/lenses" and method == "GET":
             # 공기계가 실제로 쓸 수 있는 렌즈 목록(기종마다 다름). 고른 값은 /api/config 의 lens_id·zoom 으로 보낸다
             return self.cam_json("GET", "/lenses")
         if path.startswith("/api/media/") and method in ("GET", "HEAD"):
             mid = path[len("/api/media/"):]
+            if MEDIA_ID.match(mid):
+                # 재생은 구간 요청이 여러 번 온다. 같은 세션·같은 파일은 30분에 한 번만 남긴다
+                self.audit_once(("media", self.sid, mid), 1800, "rec_view", sid=self.sid, id=mid)
             return self.media(f"/recordings/{mid}.mp4", mid)
         if path.startswith("/api/thumb/") and method == "GET":
             mid = path[len("/api/thumb/"):]
@@ -387,6 +436,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.call_offer()
         if path == "/api/call/hangup" and method == "POST":
             self.read_body(1024)
+            self.audit("call_hangup", sid=self.sid)
             return self.cam_json("POST", "/call/hangup", {})
         self.send_json(404, {"ok": False})
 
@@ -403,14 +453,17 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         if app.limiter.blocked(ip):
+            self.audit_once(("login429",), 60, "login_blocked", ua=self.ua)
             return self.send_json(429, {"ok": False, "error": "잠시 뒤에 다시 시도하세요"})
         pw = body.get("password")
         if not isinstance(pw, str) or not app.cfg.password_hash or not verify_password(pw, app.cfg.password_hash):
             app.limiter.failed(ip)
             log.warning("로그인 실패")
+            self.audit("login_fail", ua=self.ua)   # 입력한 비밀번호는 남기지 않는다
             return self.send_json(401, {"ok": False, "error": "비밀번호가 맞지 않습니다"})
         app.limiter.succeeded(ip)
         token = app.sessions.create()
+        self.audit("login_ok", sid=session_id(token), ua=self.ua)
         self.warm_live()
         self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
 
@@ -445,15 +498,19 @@ class Handler(BaseHTTPRequestHandler):
         try:
             status, obj = self.app.cam.json(method, cam_path, params, body)
         except CameraUnavailable:
-            return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
+            self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
+            return 502
         if status >= 400:
             err = {"ok": False, "error": "공기계가 요청을 거절했습니다"}
             code = obj.get("error") if isinstance(obj, dict) else None
             if isinstance(code, str) and re.fullmatch(r"[a-z_:]{1,64}", code):
                 err["code"] = code   # 공기계 오류 코드(IFC 2장). 형식이 맞을 때만 넘긴다
             # 503(공기계가 아직 준비 중, 예: lenses_not_ready)은 그대로, 다른 5xx는 502
-            return self.send_json(502 if status >= 500 and status != 503 else status, err)
+            out = 502 if status >= 500 and status != 503 else status
+            self.send_json(out, err)
+            return out
         self.send_json(200, obj)
+        return 200
 
     def _int_q(self, name: str) -> int | None:
         try:
@@ -531,6 +588,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"ok": False})
         viewer = relay.join()
         reason = "브라우저가 끊음"
+        started = None
         try:
             if not viewer.ready.wait(8) or viewer.closed or not viewer.mime:
                 reason = "준비 안 됨(공기계 영상 없음)"
@@ -545,6 +603,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            started = time.monotonic()
+            self.audit("live_start", sid=self.sid, q=q)
             while True:
                 try:
                     item = viewer.take(timeout=15)
@@ -564,6 +624,9 @@ class Handler(BaseHTTPRequestHandler):
                 viewer.sent += len(item)
         finally:
             relay.leave(viewer, reason)
+            if started is not None:
+                self.audit("live_end", sid=self.sid, q=q, secs=round(time.monotonic() - started),
+                           bytes=viewer.sent, reason=reason)
 
     # ---------- 영상통화 시그널링 전달 (IFV-01) ----------
     def call_offer(self):
@@ -576,7 +639,8 @@ class Handler(BaseHTTPRequestHandler):
         sdp = body.get("sdp")
         if not isinstance(sdp, str) or len(sdp) > 60_000:
             return self.send_json(400, {"ok": False})
-        self.cam_json("POST", "/call/offer", {"sdp": sdp})
+        status = self.cam_json("POST", "/call/offer", {"sdp": sdp})
+        self.audit("call_start", sid=self.sid, result=status)
 
     # ---------- CA 인증서 내려받기(로그인 뒤에만) ----------
     def ca_cert(self):
@@ -590,6 +654,7 @@ class Handler(BaseHTTPRequestHandler):
         if b"PRIVATE KEY" in body or b"-----BEGIN CERTIFICATE-----" not in body:
             log.error("tls.ca_file 이 인증서가 아닙니다. 내려주지 않습니다")
             return self.send_json(500, {"ok": False})
+        self.audit("ca_download", sid=self.sid)
         self.send_bytes(200, body, "application/x-x509-ca-cert", {
             "Content-Disposition": 'attachment; filename="homecam-ca.crt"',
             "Cache-Control": "no-store",
