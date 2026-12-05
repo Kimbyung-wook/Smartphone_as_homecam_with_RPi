@@ -146,12 +146,14 @@ flowchart LR
  "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
  "hq_enabled": true, "call_enabled": false, "call_active": false,
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
+ "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
+- `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
 - `lens_id`, `zoom`: 지금 실제로 쓰는 렌즈와 줌(CAM-11). 렌즈 시험이 끝나기 전에는 null
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
@@ -196,6 +198,7 @@ flowchart LR
 | `lens_id` | `""` | `GET /lenses`의 `id`, 또는 `""` | 렌즈(CAM-11). `""`는 기본 렌즈 |
 | `zoom` | 1.0 | 고른 렌즈의 `zoom_min`~`zoom_max` | 줌 배율 |
 
+- 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 848×480·854×480·720×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
 - 화질 항목(`hq_*`, `lq_*`, `fps`), `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
 - `zoom`만 바꾸면 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다.
 - 렌즈 필드 검사
@@ -209,7 +212,9 @@ flowchart LR
 ```json
 {"lenses": [
  {"id": "cam-2", "facing": "back", "kind": "ultrawide", "zoom_min": 1.0, "zoom_max": 4.0, "focal_mm": 2.2, "equiv_mm": 13.0, "optical_x": 0.5, "default": false},
- {"id": "cam-0", "facing": "back", "kind": "wide", "zoom_min": 1.0, "zoom_max": 8.0, "focal_mm": 6.7, "equiv_mm": 24.2, "optical_x": 1.0, "default": true},
+ {"id": "cam-0", "facing": "back", "kind": "wide", "zoom_min": 1.0, "zoom_max": 8.0, "focal_mm": 6.7, "equiv_mm": 24.2, "optical_x": 1.0, "default": true,
+  "hq_sizes": [{"w": 3840, "h": 2160, "fps": [30]}, {"w": 1920, "h": 1080, "fps": [15, 24, 30]}],
+  "lq_sizes": [{"w": 720, "h": 480, "fps": [15, 24, 30]}, {"w": 640, "h": 480, "fps": [15, 24, 30]}]},
  {"id": "cam-1", "facing": "front", "kind": "wide", "zoom_min": 1.0, "zoom_max": 4.0, "focal_mm": 3.2, "equiv_mm": 17.3, "optical_x": 1.0, "default": false}]}
 ```
 | 필드 | 뜻 |
@@ -221,11 +226,17 @@ flowchart LR
 | `focal_mm`, `equiv_mm` | 초점거리, 35mm 환산 초점거리. 모르면 생략 |
 | `optical_x` | 같은 방향 기본 렌즈 대비 광학 배율(35mm 환산 초점거리 비). 웹에 "망원 10배"처럼 보일 때 쓴다. 모르면 생략 |
 | `default` | `lens_id` `""`일 때 쓰는 렌즈. 하나만 true. 공개 후면 카메라 중 첫 번째 |
+| `hq_sizes` | 그 렌즈에서 저화질과 함께 실제로 열어 영상이 나온 고화질 크기. 큰 것부터. 후보: 3840×2160, 2560×1440, 1920×1080, 1280×720 |
+| `lq_sizes` | 카메라와 인코더가 지원한다고 알리는 저화질 크기. 큰 것부터. 실제로는 하나(렌즈 시험 때 쓴 것)만 시험한다. 후보: 1280×720, 960×540, 854×480, 848×480, 720×480, 640×480, 640×360, 320×240 |
+| `w`, `h`, `fps` | 크기와 그 크기에서 되는 fps(10, 15, 20, 24, 25, 30 중). 카메라 고정 fps 범위, 출력 최소 프레임 간격, 인코더 능력으로 거른 값. 실제 시험은 지금 설정 fps로만 한다 |
+
+- 웹은 `hq_width`·`hq_height`를 `hq_sizes`에서, `lq_width`·`lq_height`를 `lq_sizes`에서 고르고, `fps`는 고른 두 크기의 fps 교집합에서 고른다
 
 - 렌즈 찾기
   - 후보: 공개 카메라, 논리 카메라에 속한 물리 카메라, 공개 목록에 없는 카메라 ID(숨겨진 렌즈) 중 특성을 읽을 수 있는 것. 특성이 같은 후보는 하나만 남긴다(공개 카메라 우선)
   - 후보마다 카메라를 실제로 열어 저화질·고화질 인코더 둘 다 4초 안에 영상이 나오는지 시험한다. 통과한 것만 넣는다
-  - 시험은 기기 빌드와 앱 버전마다 한 번 하고 결과를 공기계에 저장한다. 그동안(첫 시작 때 몇 초에서 수십 초) 카메라 시작이 늦고, `GET /lenses`는 503 `lenses_not_ready`
+  - 통과한 렌즈는 `hq_sizes` 후보마다 한 번씩 더 열어 본다
+  - 시험은 기기 빌드나 시험 방식이 바뀔 때만 다시 하고(앱 업데이트만으로는 다시 하지 않음) 결과를 공기계에 저장한다. 그동안(첫 시작 때 몇 초에서 수십 초) 카메라 시작이 늦고, `GET /lenses`는 503 `lenses_not_ready`
 - 보관 항목을 바꾸면 바로 정리한다.
 
 ### IFV-01 영상통화 시그널링: `POST /call/offer`, `POST /call/hangup`
@@ -353,6 +364,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-07 `GET /lenses`에 렌즈별 `hq_sizes`·`lq_sizes`(크기와 fps) 추가, IFC-05에 실제 `hq_width`·`hq_height`·`lq_width`·`lq_height`·`fps` 추가(PM 요청, 웹 설정 콤보박스). 렌즈 시험은 앱 업데이트마다 하지 않음 |
 | 2026-12-05 | IFC-07 렌즈 선택 추가: `GET /lenses`, 설정 `lens_id`·`zoom`, IFC-05 `lens_id`·`zoom`·`lens_missing`. RPi 담당과 합의(PM 요청, CAM-11) |
 
 ## 6. 요구사항과 설계 대응

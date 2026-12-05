@@ -69,6 +69,8 @@ class CameraPipeline(
         private set
     var audio: AudioCapture? = null
         private set
+    /** 이 파이프라인이 쓰는 fps */
+    val fps: Int get() = cfg.fps
     var hqSize: Size? = null
         private set
     var lqSize: Size? = null

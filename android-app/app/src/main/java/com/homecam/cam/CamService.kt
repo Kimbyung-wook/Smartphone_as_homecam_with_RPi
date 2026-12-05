@@ -445,6 +445,13 @@ class CamService : Service(), CamBackend {
             put("lq_fps", lqFps)
             put("hq_fps", hqFps)
             put("camera_running", pipeline != null)
+            // 실제로 쓰는 크기·fps(설정한 크기를 지원하지 않으면 바뀐 값). 카메라가 꺼져 있으면 null
+            val pp = pipeline
+            put("hq_width", pp?.hqSize?.width ?: JSONObject.NULL)
+            put("hq_height", pp?.hqSize?.height ?: JSONObject.NULL)
+            put("lq_width", pp?.lqSize?.width ?: JSONObject.NULL)
+            put("lq_height", pp?.lqSize?.height ?: JSONObject.NULL)
+            put("fps", pp?.fps ?: JSONObject.NULL)
             val lc = lensChoice
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)

@@ -7,6 +7,25 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.sqrt
 
+/** 렌즈 하나에서 쓸 수 있는 해상도와 fps(IFC-07 `hq_sizes`, `lq_sizes`) */
+data class SizeOption(val w: Int, val h: Int, val fps: List<Int>) {
+    fun toJson(): JSONObject = JSONObject().put("w", w).put("h", h).put("fps", JSONArray(fps))
+
+    companion object {
+        fun fromJson(o: JSONObject) = SizeOption(
+            o.getInt("w"), o.getInt("h"),
+            o.getJSONArray("fps").let { a -> (0 until a.length()).map { a.getInt(it) } },
+        )
+
+        fun listToJson(l: List<SizeOption>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+
+        fun listFromJson(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map { fromJson(a.getJSONObject(it)) }
+
+        /** 큰 것부터 */
+        fun sorted(l: List<SizeOption>) = l.sortedWith(compareByDescending<SizeOption> { it.w * it.h }.thenByDescending { it.w })
+    }
+}
+
 /**
  * 공기계가 실제로 쓸 수 있는 렌즈 하나(IFC-07 `lens_id`, `GET /lenses`).
  * 기종마다 렌즈 구성이 달라 고정 목록을 두지 않고, 앱이 카메라를 열어 시험한 것만 넣는다.
@@ -27,6 +46,10 @@ data class LensInfo(
     /** 같은 방향 기본 렌즈 대비 광학 배율 */
     val opticalX: Double? = null,
     val isDefault: Boolean = false,
+    /** 저화질과 동시에 실제로 열어 영상이 나온 고화질 크기 */
+    val hqSizes: List<SizeOption> = emptyList(),
+    /** 카메라·인코더가 지원한다고 알리는 저화질 크기 */
+    val lqSizes: List<SizeOption> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("facing", facing); put("kind", kind)
@@ -35,6 +58,8 @@ data class LensInfo(
         equivMm?.let { put("equiv_mm", it) }
         opticalX?.let { put("optical_x", it) }
         put("default", isDefault)
+        put("hq_sizes", SizeOption.listToJson(hqSizes))
+        put("lq_sizes", SizeOption.listToJson(lqSizes))
     }
 
     /** 공기계 안 저장용(카메라 ID 포함). IFC 응답에는 [toJson]을 쓴다. */
@@ -51,6 +76,8 @@ data class LensInfo(
             zoomMin = o.getDouble("zoom_min"), zoomMax = o.getDouble("zoom_max"),
             focalMm = o.optNum("focal_mm"), equivMm = o.optNum("equiv_mm"), opticalX = o.optNum("optical_x"),
             isDefault = o.optBoolean("default", false),
+            hqSizes = SizeOption.listFromJson(o.optJSONArray("hq_sizes")),
+            lqSizes = SizeOption.listFromJson(o.optJSONArray("lq_sizes")),
         )
 
         private fun JSONObject.optNum(k: String): Double? = if (has(k)) getDouble(k) else null
@@ -68,6 +95,8 @@ data class LensCandidate(
     val zoomMax: Double,
     /** 공개 목록(cameraIdList)에 있는지 */
     val public: Boolean,
+    val hqSizes: List<SizeOption> = emptyList(),
+    val lqSizes: List<SizeOption> = emptyList(),
 ) {
     val equivMm: Double?
         get() = if (focalMm != null && sensorWmm != null && sensorHmm != null && sensorWmm > 0 && sensorHmm > 0) {
@@ -104,6 +133,7 @@ object Lenses {
                     kind = kindOf(x), zoomMin = r2(c.zoomMin), zoomMax = r2(c.zoomMax),
                     focalMm = c.focalMm?.let(::r2), equivMm = c.equivMm?.let(::r1), opticalX = x,
                     isDefault = c === def,
+                    hqSizes = SizeOption.sorted(c.hqSizes), lqSizes = SizeOption.sorted(c.lqSizes),
                 )
             }
     }
