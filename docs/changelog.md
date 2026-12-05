@@ -7,6 +7,10 @@
 
 ## 2026-12-05
 
+### 공기계 보안 후속 결정 (design d103)
+- [PM] RPi ↔ 공기계 TLS는 다음 판 이후 권장, 녹화 내부 폴더 이동은 보류, SSE `access`는 감사 로그에 합침. 앱 커밋 ed2b9f5
+- [PM] 운영 중 측정은 RPi에서 ssh로 공기계 API를 부름(8.1절)
+
 ### 공기계 앱 보안 조치 (design d102, 앱 담당)
 - [앱] SECR-02: Wi-Fi 주소에만 바인드, 허용 IP(403 `ip_not_allowed`), 토큰 실패 제한(429), 접속 기록과 SSE `access`
 - [앱] SECR-03 release 빌드로 앱 업데이트, SECR-13 토큰 칸 가림, SECR-15 시험 추가. 커밋 전, RPi 회신 전
