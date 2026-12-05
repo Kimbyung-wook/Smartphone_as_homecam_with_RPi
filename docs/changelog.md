@@ -7,6 +7,10 @@
 
 ## 2026-12-05
 
+### RPi 주소 고정, cbbc0aa 배포 (design d110)
+- [PM] RPi 주소는 공유기 DHCP 예약으로 고정(사용자 확인). 공기계 허용 IP의 전제로 PRT-04·OPS-11에 적음
+- [PM] cbbc0aa RPi 배포, 실시간 영상 정상
+
 ### 허브 서명, 감사 로그 보강, CA 교체 절차 (requirements v49, design d109, RPi 담당)
 - [RPi] 허브 HMAC 서명 IFH-07(1회용 nonce, `require_sig` 기본 false). 드라이버 쪽 구현 대기(cbbc0aa)
 - [RPi] 감사 로그 날짜별 내려받기, 공기계 접속 기록 합치기, 공기계 거절 경고. pytest 83 passed
