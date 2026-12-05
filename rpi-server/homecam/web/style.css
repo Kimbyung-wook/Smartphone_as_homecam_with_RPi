@@ -144,6 +144,8 @@ canvas.timeline {
 .kv { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; font-size: 14px; }
 .card[hidden] { display: none; }
 .card .note { color: var(--muted); font-size: 13px; margin: 10px 0; }
+.card .rot-status { font-size: 14px; margin: 8px 0 0; }
+.card .rot-status #rotation-note { font-weight: 600; }
 .kv.fp { grid-template-columns: 1fr; gap: 2px; }
 .kv.fp dd { text-align: left; margin-bottom: 8px; }
 .kv.fp dd:last-child { font-size: 12px; word-break: break-all; font-family: ui-monospace, monospace; }

@@ -1669,10 +1669,12 @@ const viewRot = {
     this.choice = v.rotation;
     if (document.activeElement !== sel) sel.value = String(v.rotation);
     const auto = v.rotation === "auto";
-    $("rotation-auto").textContent = !auto ? ""
-      : v.upright == null && v.held ? `자동: 공기계 자세를 몰라 직전 ${v.effective}° 유지`
-      : v.upright == null ? "자동: 공기계가 자세를 알려 준 적이 없어 0°로 보입니다(공기계를 한 번 세우거나 각도를 직접 고르세요)"
-      : `자동: 지금 ${v.effective}° 돌려 보는 중`;
+    // 지금 RPi에 저장된 값을 늘 보여 준다(저장 버튼 없이 바로 저장되므로)
+    const flat = lastState && lastState.camera && lastState.camera.orientation_state === "flat";
+    $("rotation-auto").textContent = !auto ? `저장된 값: ${v.rotation}° (직접 고름, 공기계 자세와 상관없이 고정)`
+      : v.upright == null && v.held ? `저장된 값: 자동 · 공기계 자세를 몰라 직전 ${v.effective}° 유지`
+      : v.upright == null ? "저장된 값: 자동 · 공기계가 자세를 알려 준 적이 없어 0°로 보입니다(공기계를 한 번 세우거나 각도를 직접 고르세요)"
+      : `저장된 값: 자동 · 지금 ${v.effective}° 돌려 보는 중${flat ? "(공기계가 눕혀져 있어 마지막으로 잰 자세 기준)" : ""}`;
     const rot = v.effective;
     if (![0, 90, 180, 270].includes(rot) || (this.applied && rot === this.rot)) return;
     this.applied = true; this.rot = rot; this.side = rot === 90 || rot === 270;
@@ -1690,7 +1692,11 @@ $("rotation").addEventListener("change", async (e) => {
       body: JSON.stringify({ rotation: e.target.value === "auto" ? "auto" : Number(e.target.value) }),
     });
     viewRot.apply(j);
-    note.textContent = "저장했습니다";
+    note.textContent = "✓ 저장했습니다";
+    clearTimeout(viewRot.noteTimer);
+    viewRot.noteTimer = setTimeout(() => { note.textContent = ""; }, 4000);
+    // 아래 저장 막대는 공기계 설정용이라 흐린 채로 둔다. 헷갈리지 않게 거기에도 잠깐 알린다
+    if (settingsData) updateSaveBar("화면 회전은 고르자마자 저장했습니다(저장 버튼은 공기계 설정용)");
   } catch (err) {
     if (err.message !== "login") note.textContent = `저장하지 못했습니다: ${err.message}`;
     e.target.value = String(viewRot.choice);
