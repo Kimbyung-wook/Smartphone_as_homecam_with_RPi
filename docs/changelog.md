@@ -7,6 +7,10 @@
 
 ## 2026-12-05
 
+### 공기계 앱 보안 조치 (design d102, 앱 담당)
+- [앱] SECR-02: Wi-Fi 주소에만 바인드, 허용 IP(403 `ip_not_allowed`), 토큰 실패 제한(429), 접속 기록과 SSE `access`
+- [앱] SECR-03 release 빌드로 앱 업데이트, SECR-13 토큰 칸 가림, SECR-15 시험 추가. 커밋 전, RPi 회신 전
+
 ### VPN 범위 (requirements v46, design d101)
 - [사용자] VPN은 집 밖 접속에만 씀. 집 안 Wi-Fi 접속은 VPN 없이(SEC-01)
 
