@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d123)
+# 공기계 홈캠 설계 (d124)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -209,7 +209,7 @@ flowchart LR
   - CAM-08 자동 시작: 부팅 알림을 받으면 화면을 띄우고, 화면이 서비스를 시작한다. "다른 앱 위에 표시" 권한이 필요하다(Android 11부터 백그라운드에서 시작한 서비스는 카메라를 쓸 수 없음). 재부팅 시험은 RISK-01과 함께
   - CAM-08 화면 잠금과 재부팅(사용자 결정): 공기계는 운영 중 PIN을 켠다. 앱은 직접 부팅(잠금 전 실행)을 지원하지 않으므로, 재부팅 뒤 사람이 잠금을 한 번 풀어야 부팅 알림이 오고 앱이 시작된다. 그 전에는 RPi 연결, 실시간 보기, 녹화가 모두 멈춘다(에뮬레이터 확인, 실기 미확인). 운영 절차는 OPS-10
     - 앱 업데이트(CAM-10)로 앱이 바뀐 뒤에도 서비스가 다시 시작한다(에뮬레이터 약 3초). 화면이 앞에 있을 때 자동 시작 요청이 무시되던 문제를 고침
-  - CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0.3.4 예정, 커밋 전)
+  - CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0fcabad, 0.3.4 배포 시점 미정)
     - 배경: 같은 공기계에서 0.3.1·0.3.2(debug)는 업데이트 뒤 약 3초 만에 자동 시작됐고, 처음 release로 올린 0.3.3만 실패함(8.3절). 에뮬레이터에서는 재현 안 됨. 원인은 0.3.4 업데이트 때 진단 기록으로 가린다
     - 자동 시작 때 "홈캠이 꺼져 있습니다. 눌러서 다시 시작하세요" 알림을 함께 띄우고, 서비스가 시작되면 지운다. 화면 띄우기가 막혀도 사람이 알림을 한 번 눌러 켤 수 있다
     - 단계별 기록을 남겨 상태(IFC-05 `last_auto_start`)로 알린다: 시스템 알림 받음 → 화면 띄우기 → 알림 띄움 → 화면이 받음 → 서비스 시작
@@ -307,6 +307,12 @@ flowchart LR
   - 앱 시작 이유(IFC-05 `start_reason`, PM 결정, RPi fd7e0ec, 배포됨)
     - 공기계 상태에서 `start_reason`(boot/update/restart/manual)을 받는다
     - 웹 상태 탭 공기계 칸에 "앱 시작 이유" 줄: 공기계 부팅, 앱 업데이트, 앱 다시 시작, 직접 켬. 필드가 없는 옛 앱이면 줄을 숨긴다
+  - 자동 시작 진단 표시(IFC-05 `last_auto_start`·`last_crash`, 앱 0.3.4, PM 결정, RPi 커밋 전)
+    - 판정은 `android-app/IFC.md` "읽는 법"을 따른다: `ok`(화면이 떴고 `service_reason`이 `trigger`와 같음), `blocked_manual`(화면이 안 뜨고 사람이 켬), `waiting`(서비스 시작 전), `other`
+    - 웹 상태 탭 공기계 칸
+      - "자동 시작" 줄: 성공이면 "화면 N초 뒤 · 서비스 N초 뒤". 막혀 사람이 켰으면 경고와 "다른 앱 위에 표시" 권한 없음. 그 밖에 대기 중, 화면 띄우기 실패, 알림 권한 꺼짐. 끝에 받은 시각. 요청이 없었으면 "요청 없음"
+      - "마지막 비정상 종료" 줄: 시각 · 종류(위치). 없으면 "없음"
+      - 두 줄 모두 필드가 없는 옛 앱이면 숨긴다. 최근 접속 기록에도 같은 문구
 - 담당 결정
   - SRV-03 녹화 재생 중계: 공기계 MP4를 Range 요청 그대로 전달. RPi에 저장하지 않음
   - SRV-02 로그인: 비밀번호 하나, scrypt 해시, 서명 쿠키(HttpOnly, SameSite=Strict, HTTPS 접속이면 Secure), IP별 5회 실패 시 5분 잠금, 모든 IP 합쳐 1분에 20회를 넘으면 잠시 모두 막음(PRT-14). 세션은 PRT-15. 웹은 HTTPS(PRT-11)
@@ -343,6 +349,7 @@ flowchart LR
   - 조회: 실시간 시청 시작·끝(화질, 초, 바이트, 끝난 이유). 녹화 보기는 같은 세션의 같은 녹화를 30분에 한 번. 썸네일은 세션마다 30분에 한 번. 타임라인 조회는 기간(`frm`, `to`)을 세션·기간마다 10분에 한 번. CA 인증서 내려받기, 감사 로그 내려받기
   - 변경: 공기계 설정 변경(`changes`: 바뀐 키의 전·후 값. 이름에 token·pass·secret·key가 든 키는 `***`), 화면 회전 변경, 통화 시작·끊기, 통화 허용 만료로 꺼짐
   - 허브: 접근 거부(10분에 한 번), 토큰 틀림(1분에 한 번), 허브의 통화 켜기. 정상 조회는 남기지 않는다
+  - 공기계 자동 시작(`cam_auto_start`: `outcome`, `trigger`, `launch`, `notified`, `activity_s`, `service_s`(`received_ms` 기준 초), `service_reason`, `received_ms`), 비정상 종료(`cam_crash`: `crash_ms`, `type`, `where`. 예외 메시지 없음). `received_ms`나 `last_crash.ts_ms`가 바뀌었을 때 한 번 남기고, 기억은 메모리에만 있어 RPi를 다시 켜면 한 번 더 남는다(커밋 전)
   - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`(822f908). `start_reason`은 연결 직후 상태를 읽은 뒤 기록하고, 옛 앱이거나 못 읽으면 null(fd7e0ec, 배포됨)), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
   - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
   - 허브 서명 실패(`hub_sig_bad`, IFH-07)
@@ -368,7 +375,7 @@ flowchart LR
     - "허브 요청" 줄: "RPi 허용" 줄과 같은 방식. 거절 이유, 확인할 곳(설정의 `[hub] allow`에 허브 주소), 언제부터, 몇 번을 보인다. 거절이 없으면 "-"
     - "허브 마지막 조회" 줄: 조회가 없으면 "아직 없음", 1분이 넘으면 "N분 전 (허브가 조회하지 않음)" 경고
     - 최근 접속 기록의 서버 시작 항목에 "`[hub] allow`에 RPi 자신의 주소가 있음" 또는 "`[hub] allow`가 비어 있음" 경고
-- 시뮬레이터: camsim이 요청마다 `access` 이벤트를 보내고, `POST /sim/reject`로 거절을 흉내 낸다
+- 시뮬레이터: camsim이 요청마다 `access` 이벤트를 보내고, `POST /sim/reject`로 거절을 흉내 낸다. `POST /sim/auto-start`(`case`: ok/blocked/null, `crash`: true/false)로 자동 시작 기록을 흉내 낸다(커밋 전)
 - 로컬 시험: pytest 66 passed. `test_audit.py`(체인 이어 쓰기, 고침·삭제 찾기, 보관, 메모리 모드, `sid`), `test_audit_trail`(이벤트 기록, 비밀값 미포함). 이 PC 브라우저에서 카드, 필터, 위변조 확인
 - 공기계 API에 직접 붙는 접근은 공기계 앱의 접속 기록을 받아 합친다(`cam_access`, SECR-02)
 - 관련: SECR-09. 로그인 실패 일반 로그에는 원격 IP를 남기고, 영구 보관은 감사 로그가 맡는다
@@ -613,7 +620,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0.3.4 예정, 커밋 전): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포 전. RPi 표시는 2.2절, 커밋 전): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -1440,6 +1447,7 @@ flowchart LR
 | d121 | 2026-12-05 | v50 | 허브 403 예방(PM 결정, RPi 커밋 전): 시작 점검 WARN과 감사 로그 `hub_allow_self`·`hub_allow_empty`, 허브 거절 기억, `/api/state` `hub_reject`, 상태 탭 "허브 요청"·"허브 마지막 조회" 줄. OPS-07 |
 | d122 | 2026-12-05 | v50 | 허브 403 예방 3ba7025 배포됨(점검 WARN 없음). OPS-07: 시작 WARN이 나오면 허브 IP로 고침, 설정 예시는 자리표시·루프백은 로컬 시험만(51b5e2f) |
 | d123 | 2026-12-05 | v50 | CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0.3.4 예정), IFC-05 `last_auto_start`·`last_crash`, 8.3절 원인 조사 |
+| d124 | 2026-12-05 | v50 | 앱 자동 시작 진단 0fcabad(0.3.4 배포 시점 미정). RPi 표시(커밋 전): 상태 탭 "자동 시작"·"마지막 비정상 종료" 줄, 감사 로그 `cam_auto_start`·`cam_crash`, camsim `/sim/auto-start` |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
