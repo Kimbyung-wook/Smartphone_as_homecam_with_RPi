@@ -1,11 +1,11 @@
 # 홈캠 RPi 서버 설정 예시.
-# - 실제 파일은 /etc/homecam/config.toml (권한 0600, 소유자 homecam)
+# - 실제 파일은 /etc/homecam/config.toml (권한 0640, root:homecam)
 # - 비밀값과 IP는 이 예시 파일에 적지 않는다. 실제 파일에만 넣는다.
 
 [server]
 host = "0.0.0.0"
-# 허브 HTTP 포트(/hub/ 만). 다른 서비스가 8080 을 쓰는 RPi 에 같이 올리면 8081(README 5.11)
-port = 8080
+# 허브 HTTP 포트(/hub/ 만). 8080 은 센서 프로젝트 포트라 쓰지 않는다(README 5.11)
+port = 8081
 # RPi가 저장하는 작은 값(화면 회전 등)을 두는 폴더. 비워 두면 systemd 가 만든 /var/lib/homecam 을 쓴다
 # state_dir = "/var/lib/homecam"
 

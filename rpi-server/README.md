@@ -17,7 +17,7 @@
 - 포트 두 개(TBD-06, 6·7장)
   - HTTPS `tls.port`(기본 8443): 스마트폰 웹 화면과 `/api/*`. `/hub/`는 받지 않는다(404)
   - 같은 포트로 평문 HTTP가 오면(주소창에 `주소:8443`만 친 경우) 같은 호스트·경로의 `https://`로 308만 보내고 닫는다. 다른 내용·쿠키는 주지 않고, 요청 머리를 5초 안에 다 보내지 않으면 끊는다
-  - HTTP `server.port`(기본 8080): 허브 드라이버의 `/hub/*`만. 그 밖의 요청은 HTTPS 포트의 같은 경로로 보낸다(308)
+  - HTTP `server.port`(기본 8081): 허브 드라이버의 `/hub/*`만. 그 밖의 요청은 HTTPS 포트의 같은 경로로 보낸다(308)
   - HTTPS를 끄면(`tls.enabled = false`, 이 PC 시험용) HTTP 포트 하나에서 모두 받는다
 - 공기계 앱은 HTTP 서버만 한다. RPi가 클라이언트로 붙는다(SSE 이벤트 스트림, 실시간 fMP4, 녹화 목록·파일, 설정).
 
@@ -299,7 +299,7 @@ sudo HOMECAM_LAN=<집 대역 CIDR> sh ~/rpi-server/deploy/install.sh
   - 버전 기록: 저장소 루트 `VERSION`을 `/opt/homecam/VERSION`으로, 설치한 날을 `/opt/homecam/BUILD_DATE`(YYYY-MM-DD)로. `VERSION`을 빠뜨리면 멈춘다
   - 시스템 사용자 `homecam`, 코드 `/opt/homecam`, 설정 `/etc/homecam/config.toml`(없을 때만 만듦, 권한은 매번 homecam 600)
   - 인증서 폴더 `/etc/homecam/tls`(root:homecam 750), CA 개인키 폴더 `/etc/homecam/ca`(root 700). 서버 개인키 `server.key`가 있으면 homecam 600으로 맞춤
-  - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), 홈캠 전용 journald 네임스페이스(`/etc/systemd/journald@homecam.conf`, 메모리 로그, 다른 서비스 로그는 그대로), ufw(집 대역에서 8443·8080)
+  - systemd 유닛(`MemoryMax=96M`, 집 대역만 통신), 홈캠 전용 journald 네임스페이스(`/etc/systemd/journald@homecam.conf`, 메모리 로그, 다른 서비스 로그는 그대로), ufw(집 대역에서 8443·8081, 설정 파일의 포트를 읽음. 8080은 열지 않음)
 - 이 시점에는 설정이 비어 있어 서비스가 "설정 오류"로 멈춰 있다. 정상이다
 - `install.sh`는 ufw 규칙만 넣고 ufw를 켜지는 않는다(SSH가 끊길 수 있어서). 처음 한 번 사용자가 직접 켠다
   - SSH(22)를 집 대역에 먼저 열고 켠다. 순서를 바꾸면 SSH가 끊긴다
@@ -312,7 +312,7 @@ sudo ufw allow from <집 대역 CIDR> to any port 22 proto tcp comment ssh
 sudo ufw default deny incoming && sudo ufw enable && sudo ufw status
 ```
 
-  - `status`에 22·8443·8080 세 줄이 모두 집 대역으로만 보이면 된다
+  - `status`에 22·8443·8081 세 줄이 모두 집 대역으로만 보이면 된다
 
 ### 5.5 설정 파일 채우기
 - 웹 비밀번호 해시와 토큰 두 개를 만든다(RPi에서)
@@ -457,7 +457,7 @@ sudo systemctl restart homecam
 sudo HOMECAM_LAN=<집 대역 CIDR> HOMECAM_HUB_PORT=8081 sh ~/rpi-server/deploy/install.sh
 ```
 
-- 설정 파일이 이미 있으면 `HOMECAM_HUB_PORT`가 `[server] port`를 바꾸지 않는다. 직접 `port = 8081`로 고친다
+- 설정 파일이 이미 있으면 `HOMECAM_HUB_PORT`가 `[server] port`를 바꾸지 않는다. 직접 `port = 8081`로 고친다. ufw 규칙은 설정 파일의 포트로 만들고, 설정이 8080이면 install.sh가 멈춘다(SECR-10)
 - 확인: 로그에 "허브 HTTP 포트 8081", `sudo ss -ltnp`에 8080은 원래 서비스, 8081·8443은 `python3`
 
 ### 5.12 공기계 앱 업데이트 올리기(OTA)

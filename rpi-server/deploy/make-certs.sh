@@ -4,8 +4,17 @@
 # 사용
 #   sudo sh make-certs.sh init  [설정 파일]   CA(없을 때만)와 서버 인증서를 만든다
 #   sudo sh make-certs.sh renew [설정 파일]   같은 CA로 서버 인증서만 새로 만든다(스마트폰 재설치 없음)
-#   sudo sh make-certs.sh show  [설정 파일]   만료일과 CA 지문(SHA-256)을 보여 준다
+#   sudo sh make-certs.sh show  [설정 파일]   만료일과 CA 지문(SHA-256), 이름 제약 여부를 보여 준다
+#   sudo sh make-certs.sh rotate-ca [설정 파일]
+#                                  CA를 새로 만들고(이름 제약 포함) 서버 인증서도 다시 만든다.
+#                                  스마트폰마다 CA를 다시 설치해야 한다. PM·사용자가 정한 때에만 실행(SECR-04)
 #   설정 파일 기본값: /etc/homecam/config.toml
+#
+# - 새로 만드는 CA에는 이름 제약(nameConstraints)을 넣는다(SECR-04). CA 키가 새도 홈캠 주소 밖의
+#   인증서(은행·메일 사이트 등)는 스마트폰이 믿지 않는다
+#   - 허용 IP: [tls] ca_permitted(CIDR 목록, 예: 집 대역). 없으면 san_ips 각 주소 하나씩(/32)
+#   - 허용 이름: [tls] san_names. 없으면 쓰지 않는 이름 하나만 허용(다른 모든 도메인 차단)
+#   - 이미 있는 CA는 init 이 바꾸지 않는다(교체는 rotate-ca)
 #
 # - 파일 경로와 서버 주소(SAN)는 설정 파일 [tls] 에서 읽는다. 이 스크립트에 IP를 적지 않는다.
 # - CA 개인키는 이 기기에만 둔다(root 600). 저장소, 메시지, 스마트폰으로 옮기지 않는다.
@@ -43,9 +52,18 @@ for v in t.get("san_names", []):
     sans.append("DNS:" + v)
 if not sans:
     sys.exit("설정 [tls] san_ips 에 RPi 고정 IP를 넣으세요")
+nc = []
+cidrs = t.get("ca_permitted") or [s[3:] for s in sans if s.startswith("IP:")]
+for c in cidrs:
+    net = ipaddress.ip_network(str(c).strip(), strict=False)
+    nc.append(f"permitted;IP:{net.network_address}/{net.netmask}")
+names = [s[4:] for s in sans if s.startswith("DNS:")]
+for n in names or ["homecam.invalid"]:
+    nc.append(f"permitted;DNS:{n}")
 for k in need:
     print(t[k])
 print(",".join(sans))
+print("critical," + ",".join(nc))
 PYEOF
 }
 
@@ -55,6 +73,7 @@ KEY=$(echo "$CONF_OUT" | sed -n 2p)
 CA=$(echo "$CONF_OUT" | sed -n 3p)
 CA_KEY=$(echo "$CONF_OUT" | sed -n 4p)
 SAN=$(echo "$CONF_OUT" | sed -n 5p)
+NAME_CONSTRAINTS=$(echo "$CONF_OUT" | sed -n 6p)
 
 set_owner() {  # 파일, 모드, 소유: root(root 만) | group(root:서비스 그룹) | service(서비스 계정)
   chmod "$2" "$1"
@@ -80,9 +99,21 @@ make_ca() {
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -addext "subjectKeyIdentifier=hash" \
+    -addext "nameConstraints=$NAME_CONSTRAINTS" \
     -out "$CA"
   set_owner "$CA" 644 group
   echo "CA를 만들었습니다: $CA (개인키는 $CA_KEY, 이 기기 밖으로 옮기지 마세요)"
+  echo "이름 제약: $NAME_CONSTRAINTS"
+}
+
+rotate_ca() {
+  # 예전 CA를 같은 폴더에 날짜를 붙여 남기고(되돌리기용) 새 CA를 만든다
+  STAMP=$(date +%Y%m%d-%H%M%S)
+  for f in "$CA_KEY" "$CA"; do
+    [ -f "$f" ] && mv "$f" "$f.old-$STAMP"
+  done
+  make_ca
+  echo "예전 CA는 .old-$STAMP 로 남겼습니다. 스마트폰마다 새 CA를 설치한 뒤 지우세요"
 }
 
 make_server() {
@@ -117,6 +148,13 @@ EOF
 show() {
   [ -f "$CA" ] && echo "CA 만료: $(openssl x509 -in "$CA" -noout -enddate | cut -d= -f2)"
   [ -f "$CA" ] && echo "CA 지문 $(openssl x509 -in "$CA" -noout -fingerprint -sha256 | cut -d= -f2)"
+  if [ -f "$CA" ]; then
+    if openssl x509 -in "$CA" -noout -text | grep -q "Name Constraints"; then
+      echo "CA 이름 제약: 있음"
+    else
+      echo "CA 이름 제약: 없음(rotate-ca 로 교체 가능, 스마트폰 재설치 필요)"
+    fi
+  fi
   [ -f "$CERT" ] && echo "서버 인증서 만료: $(openssl x509 -in "$CERT" -noout -enddate | cut -d= -f2)"
   return 0
 }
@@ -125,5 +163,6 @@ case "$CMD" in
   init) make_ca; make_server; show ;;
   renew) make_server; show ;;
   show) show ;;
-  *) echo "사용: sh make-certs.sh init|renew|show [설정 파일]"; exit 1 ;;
+  rotate-ca) rotate_ca; make_server; show ;;
+  *) echo "사용: sh make-certs.sh init|renew|show|rotate-ca [설정 파일]"; exit 1 ;;
 esac

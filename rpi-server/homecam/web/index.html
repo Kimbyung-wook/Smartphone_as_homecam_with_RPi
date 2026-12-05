@@ -124,7 +124,14 @@
       </div>
       <ul class="audit" id="audit-list"></ul>
       <p class="note" id="audit-note">누가 언제 어디서 접속해 무엇을 봤고 바꿨는지 RPi에 남긴 기록입니다(보안 사고 대비). 비밀번호·쿠키는 남기지 않습니다.</p>
+      <p class="note" id="audit-tail"></p>
       <div class="form-actions"><span class="note" id="audit-verify-note"></span><button type="button" id="audit-verify">위변조 확인</button></div>
+      <div class="form-actions"><span class="note">기록 파일 전체를 이 스마트폰에 받아 따로 보관합니다</span><button type="button" id="audit-download">기록 내려받기</button></div>
+    </div>
+    <div class="card" id="session-card">
+      <h2>로그인한 기기</h2>
+      <p class="note">스마트폰을 잃어버렸으면 이 스마트폰만 남기고 다른 기기의 로그인을 모두 끊습니다.</p>
+      <div class="form-actions"><span class="note" id="logout-others-note"></span><button type="button" id="logout-others">다른 기기 모두 로그아웃</button></div>
     </div>
     <div class="form-actions"><span class="note" id="app-version"></span><button type="button" id="logout">로그아웃</button></div>
   </section>

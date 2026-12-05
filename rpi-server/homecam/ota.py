@@ -151,6 +151,14 @@ class Ota:
             if (newer and info.get("update_state") == "requested" and info.get("update_version") == offer["version"]
                     and self._audit and self._audit.once(("ota_approved", offer["sha256"]), 86400)):
                 self._audit.write("ota_approved", version=offer["version"])   # 공기계에서 설치를 승인함
+            if self._audit:
+                # 설치 결과: 실패(공기계가 알린 오류 코드)와 새 버전으로 바뀐 것
+                if info.get("update_state") == "failed" and self._audit.once(
+                        ("ota_failed", offer["sha256"], str(info.get("update_error"))), 86400):
+                    self._audit.write("ota_failed", version=offer["version"], error=info.get("update_error"))
+                if (cam_code >= 0 and cam_code == offer["version_code"] and self._offered == offer["sha256"]
+                        and self._audit.once(("ota_installed", offer["sha256"]), 86400 * 30)):
+                    self._audit.write("ota_installed", version=offer["version"])
             if need_offer:
                 self._busy = True
             if want_apk:

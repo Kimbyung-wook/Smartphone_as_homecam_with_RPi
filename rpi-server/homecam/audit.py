@@ -5,7 +5,10 @@
 - 토큰·비밀번호·쿠키 값은 받지도 쓰지도 않는다. 세션은 쿠키에서 만든 짧은 별명(sid)만 남긴다
 - 위변조 확인: 줄마다 앞 줄 해시를 넣은 해시 체인(h = sha256(앞 h + 이 줄 내용)). 중간 줄을 고치거나
   지우면 verify() 가 그 자리를 찾는다. 파일을 통째로 지우거나 끝을 잘라 내는 것은 막지 못한다
-- 보관: keep_days 지난 파일과, 합계가 max_bytes 를 넘으면 오래된 파일부터 지운다(오늘 파일은 남김)
+  쓰는 쪽(서비스)이 체인을 다시 만들 수 있으므로, 날마다 마지막 해시를 일반 로그(journald)에 남기고
+  웹 상태 탭에 보여 준다(따로 적어 두면 나중에 대조할 수 있음)
+- 보관: keep_days 지난 파일과, 합계가 max_bytes 를 넘으면 오래된 파일부터 지운다(오늘 파일은 남김, 경고 로그)
+- 파일 0600, 폴더 0700
 - 자주 생기는 일(허브 5초 조회, 같은 녹화의 구간 요청 등)은 부르는 쪽이 once() 로 줄인다
 - state_dir 이 없으면(이 PC 시험) 메모리에만 둔다
 """
@@ -16,6 +19,7 @@ import collections
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -36,6 +40,8 @@ def _clean(v):
         return v
     if isinstance(v, (list, tuple)):
         return [_clean(x) for x in list(v)[:50]]
+    if isinstance(v, dict):
+        return {CTRL.sub(" ", str(k))[:60]: _clean(x) for k, x in list(v.items())[:50]}
     return _clean(str(v))
 
 
@@ -54,6 +60,7 @@ class AuditLog:
         self.lock = threading.Lock()
         self.recent_items: collections.deque = collections.deque(maxlen=recent_max)
         self.prev = GENESIS
+        self.prev_before = GENESIS     # 이번 줄 바로 앞의 해시(하루 마감 기록용)
         self.seq = 0
         self._once: dict[tuple, float] = {}
         self._day = None
@@ -91,6 +98,7 @@ class AuditLog:
             last = self.recent_items[-1]
             self.prev = str(last.get("h") or GENESIS)
             self.seq = int(last.get("seq") or 0)
+            log.info("감사 로그 이어 쓰기: 마지막 번호 %s, 해시 %s", self.seq, self.prev)
 
     def _open_for(self, day: str):
         if self._day == day and self._fh:
@@ -101,8 +109,11 @@ class AuditLog:
             except OSError:
                 pass
             self._fh = None
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._fh = open(self.dir / f"audit-{day}.jsonl", "a", encoding="utf-8")   # 덧붙이기만
+            # 하루가 끝남: 그날 마지막 해시를 일반 로그에 남긴다(나중에 체인과 대조)
+            log.info("감사 로그 %s 마감: 마지막 번호 %s, 해시 %s", self._day, self.seq - 1, self.prev_before)
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd = os.open(self.dir / f"audit-{day}.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        self._fh = os.fdopen(fd, "a", encoding="utf-8")   # 덧붙이기만
         self._day = day
         self._prune(day)
         return self._fh
@@ -116,6 +127,8 @@ class AuditLog:
                 self._unlink(p)
         files = self._files()
         total = sum(p.stat().st_size for p in files if p.exists())
+        if total > self.max_bytes:
+            log.warning("감사 로그가 용량 상한(%d MB)을 넘어 오래된 날부터 지웁니다", self.max_bytes // (1024 * 1024))
         for p in files:
             if total <= self.max_bytes or FILE_RE.match(p.name).group(1) == today:
                 break
@@ -135,13 +148,14 @@ class AuditLog:
     # ---------- 쓰기 ----------
     def write(self, ev: str, ip: str | None = None, **fields) -> dict:
         now = self.clock()
-        body = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "ev": ev}
+        body = {"t": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "ms": int(now * 1000), "ev": ev}
         if ip:
             body["ip"] = _clean(ip)
         for k, v in fields.items():
             if v is not None:
                 body[k] = _clean(v)
         with self.lock:
+            self.prev_before = self.prev
             self.seq += 1
             body["seq"] = self.seq
             body["h"] = _line_hash(self.prev, body)
@@ -178,6 +192,21 @@ class AuditLog:
         with self.lock:
             items = list(self.recent_items)[-max(1, min(limit, len(self.recent_items) or 1)):]
         return [{k: v for k, v in it.items() if k != "h"} for it in reversed(items)]
+
+    def tail(self) -> dict:
+        """체인의 끝(번호와 해시). 웹 상태 탭에 보여 주어 따로 적어 둘 수 있게 한다."""
+        with self.lock:
+            return {"seq": self.seq, "h": self.prev}
+
+    def files(self) -> list[Path]:
+        """내려받기용 파일 목록(오래된 날부터)."""
+        with self.lock:
+            if self._fh:
+                try:
+                    self._fh.flush()
+                except OSError:
+                    pass
+        return self._files()
 
     def verify(self) -> dict:
         """파일 체인을 처음부터 확인한다. 보관 기간으로 지운 앞부분은 첫 줄의 prev 를 그대로 믿는다."""

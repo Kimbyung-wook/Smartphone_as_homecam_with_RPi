@@ -38,7 +38,8 @@ log = logging.getLogger(__name__)
 
 WEB_DIR = Path(__file__).parent / "web"
 COOKIE = "homecam_session"
-MEDIA_ID = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
+# 공기계 녹화 ID 형식(IFC). 경로 문자(., /)는 받지 않는다(SECR-15)
+MEDIA_ID = re.compile(r"^(lq|hq)_\d{1,16}_\d{1,16}(_(m|s|ms)_\d{1,16})?$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
                  ".webmanifest": "application/manifest+json"}
@@ -56,6 +57,14 @@ DIAG_WINDOW_S = 600              # 10분에 DIAG_MAX_PER_WINDOW 번까지만 로
 DIAG_MAX_PER_WINDOW = 20
 DRAIN_LIMIT = 256 * 1024          # 한도를 넘은 본문도 이만큼까지는 읽어 버리고 413을 답한다
 REQUEST_PATH = re.compile(r"^/[!-~]{0,2047}$")   # 공백·제어 문자 없는 경로
+# 로그인 전 자원 고갈 막기(SECR-05)
+IO_TIMEOUT_S = 10          # 소켓 읽기·쓰기 한 번의 시간 한도(유휴 keep-alive 도 이만큼 뒤 닫음)
+STREAM_TIMEOUT_S = 30      # 실시간 영상·녹화를 흘려보낼 때 쓰기 한도
+HEAD_DEADLINE_S = 15       # 연결이 요청 머리(줄+헤더)를 다 보내야 하는 시간(유휴 포함)
+BODY_DEADLINE_S = 15       # 본문을 다 보내야 하는 시간
+MAX_CONNECTIONS = 48       # 서버(포트)마다 동시 연결 상한
+MAX_CONNECTIONS_PER_IP = 16
+SECRET_KEY = re.compile(r"token|pass|secret|key$", re.I)   # 설정 변경 기록에서 값을 남기지 않을 키
 
 
 def tls_context(cfg: Config) -> ssl.SSLContext:
@@ -98,8 +107,10 @@ class App:
     def __init__(self, cfg: Config, state: State | None = None):
         self.cfg = cfg
         self.state = state or State(cfg.hold_s, cfg.camera_timeout_s, cfg.call_allow_s)
-        self.sessions = Sessions(cfg.password_hash or "unset", cfg.session_days)
+        self.sessions = Sessions(cfg.password_hash or "unset", cfg.session_days,
+                                 state_dir=Path(cfg.state_dir) if cfg.state_dir else None)
         self.limiter = LoginLimiter()
+        self.login_lock = threading.Lock()   # 차단 확인 → 비밀번호 확인 → 실패 기록을 한 번에 하나씩
         self.cam = CameraClient(self.state, cfg.camera_token, cfg.camera_base_url, cfg.camera_request_timeout_s)
         self.state.on_call_change(self.cam.push_call_enabled)
         self.events = CameraEvents(self.cam, self.state)
@@ -118,6 +129,7 @@ class App:
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
+        self.config_path: str | None = None   # __main__ 이 넣는다(설정 파일 해시 기록용)
         self.static = {}
         for p in WEB_DIR.iterdir():
             if p.is_file() and p.suffix in CONTENT_TYPES:
@@ -125,7 +137,9 @@ class App:
 
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
-        self.audit.write("server_start", version=self.version.get("version"))
+        cfg_hash, cfg_changed = self._config_hash()
+        self.audit.write("server_start", version=self.version.get("version"), cfg=cfg_hash,
+                         cfg_changed=cfg_changed, ntp=ntp_synced())
         self.ota.reload(force=True)
         if self.cfg.camera_base_url:
             self.events.start()
@@ -135,14 +149,76 @@ class App:
         # 허용 시간이 끝나면 꺼짐을 공기계에 알린다(늦어도 0.5초)
         while True:
             time.sleep(0.5)
+            was = self.state.call_enabled
             self.state.tick()
+            if was and not self.state.call_enabled:
+                self.audit.write("call_allow_off", src="timeout")   # 허용 시간이 지나 꺼짐
+
+    def stop(self):
+        self.audit.write("server_stop", version=self.version.get("version"))
+        self.audit.close()
+
+    def _config_hash(self) -> tuple[str | None, bool | None]:
+        """설정 파일 내용의 해시 앞부분(값은 남기지 않음)과, 지난번 시작 때와 달라졌는지."""
+        if not self.config_path:
+            return None, None
+        try:
+            h = hashlib.sha256(Path(self.config_path).read_bytes()).hexdigest()[:16]
+        except OSError:
+            return None, None
+        if not self.cfg.state_dir:
+            return h, None
+        mark = Path(self.cfg.state_dir) / "config.sha256"
+        try:
+            old = mark.read_text(encoding="ascii").strip()
+        except OSError:
+            old = None
+        if old != h:
+            try:
+                mark.write_text(h, encoding="ascii")
+            except OSError:
+                pass
+        return h, (None if old is None else old != h)
+
+
+def ntp_synced() -> bool | None:
+    """시계가 NTP 로 맞춰졌는지(systemd-timesyncd 표시 파일). 알 수 없으면 None."""
+    d = Path("/run/systemd/timesync")
+    if not d.is_dir():
+        return None
+    return (d / "synchronized").exists()
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "homecam"
     sys_version = ""
+    timeout = IO_TIMEOUT_S   # StreamRequestHandler.setup 이 소켓에 건다(TLS 포함, SECR-05)
     app: App  # 서버를 만들 때 넣는다
+
+    def handle_one_request(self):
+        # 요청 머리를 HEAD_DEADLINE_S 안에 다 보내지 않으면 서버가 끊는다(한 바이트씩 보내는 연결 막기)
+        self.server.deadline_set(self.connection, HEAD_DEADLINE_S)
+        try:
+            super().handle_one_request()
+        finally:
+            self.server.deadline_clear(self.connection)
+
+    def parse_request(self):
+        ok = super().parse_request()
+        self.server.deadline_clear(self.connection)
+        return ok
+
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")   # 모든 응답(SECR-12)
+        super().end_headers()
+
+    def stream_timeout(self):
+        """영상을 오래 흘려보내는 응답: 쓰기 한도를 늘린다."""
+        try:
+            self.connection.settimeout(STREAM_TIMEOUT_S)
+        except OSError:
+            pass
 
     # 허브가 5초마다 부르므로 접근 로그를 남기지 않는다(SD카드 쓰기 줄이기).
     def log_message(self, fmt, *args):
@@ -154,8 +230,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 감사 로그 ----------
     def audit(self, ev: str, **fields):
-        """이 요청의 출발지와 함께 감사 로그에 남긴다. 토큰·비밀번호·쿠키 값은 넘기지 않는다."""
-        self.app.audit.write(ev, self.client_ip, **fields)
+        """이 요청의 출발지·포트 종류와 함께 감사 로그에 남긴다. 토큰·비밀번호·쿠키 값은 넘기지 않는다."""
+        port = "hub" if getattr(self, "path", "").startswith("/hub/") else "web"
+        self.app.audit.write(ev, self.client_ip, port=port, **fields)
 
     def audit_once(self, key: tuple, window_s: float, ev: str, **fields):
         if self.app.audit.once((self.client_ip, *key), window_s):
@@ -214,7 +291,13 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return None
         self._body_read = True
-        return self.rfile.read(n) if n else b""
+        if not n:
+            return b""
+        self.server.deadline_set(self.connection, BODY_DEADLINE_S)
+        try:
+            return self.rfile.read(n)
+        finally:
+            self.server.deadline_clear(self.connection)
 
     def read_json(self, limit: int):
         raw = self.read_body(limit)
@@ -317,8 +400,7 @@ class Handler(BaseHTTPRequestHandler):
             self.audit_once(("hub403",), 600, "hub_denied", path=path, ua=self.ua)
             return self.send_json(403, {"ok": False})
         if path == "/hub/status" and method in ("GET", "HEAD"):
-            # 허브가 5초마다 부른다. 한 시간에 한 번만 남긴다
-            self.audit_once(("hub_seen",), 3600, "hub_seen")
+            # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다
             return self.send_json(200, app.state.hub_status())
         if path == "/hub/call-enable" and method == "POST":
             # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05).
@@ -351,9 +433,10 @@ class Handler(BaseHTTPRequestHandler):
         return m.value if m else None
 
     def same_origin(self) -> bool:
+        """쓰기 요청은 같은 출처에서 온 것만(SECR-12). Origin 이 없으면 Sec-Fetch-Site: same-origin 이어야 한다."""
         origin = self.headers.get("Origin")
         if origin is None:
-            return True  # 브라우저가 아닌 호출(시험 도구). 쿠키는 SameSite=Strict
+            return self.headers.get("Sec-Fetch-Site") == "same-origin"
         return urllib.parse.urlsplit(origin).netloc == self.headers.get("Host")
 
     def api(self, method: str, path: str):
@@ -373,9 +456,19 @@ class Handler(BaseHTTPRequestHandler):
             self.audit("logout", sid=self.sid)
             app.sessions.revoke(self.session_token())
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie("", 0)})
+        if path == "/api/logout-others" and method == "POST":
+            # 다른 기기 모두 로그아웃(잃어버린 스마트폰 등, SECR-07). 이 기기는 새 쿠키로 계속 쓴다
+            self.read_body(1024)
+            app.sessions.rotate()
+            token = app.sessions.create()
+            self.audit("logout_others", sid=session_id(token), ua=self.ua)
+            log.warning("다른 기기 모두 로그아웃")
+            return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
+        if path == "/api/audit/download" and method == "GET":
+            return self.audit_download()
         if path == "/api/audit" and method == "GET":
             out = {"items": app.audit.recent(self._int_q("limit") or 100), "stored": app.audit.dir is not None,
-                   "write_ok": app.audit.write_ok}
+                   "write_ok": app.audit.write_ok, "tail": app.audit.tail()}
             if self.query.get("verify", [""])[0] == "1":
                 out["chain"] = app.audit.verify()
             return self.send_json(200, out)
@@ -413,10 +506,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json(64 * 1024)
                 if body is None:
                     return
+                before = self.config_now()
                 status = self.cam_json("PUT", "/config", body)
-                # 바꾼 항목 이름만 남긴다(공기계 설정에는 비밀값이 없지만 값은 넣지 않는다)
                 self.audit("config_change", sid=self.sid, keys=sorted(k for k in body if k != "version")[:40],
-                           result=status)
+                           changes=config_changes(before, body), result=status)
                 return
         if path == "/api/lenses" and method == "GET":
             # 공기계가 실제로 쓸 수 있는 렌즈 목록(기종마다 다름). 고른 값은 /api/config 의 lens_id·zoom 으로 보낸다
@@ -429,6 +522,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.media(f"/recordings/{mid}.mp4", mid)
         if path.startswith("/api/thumb/") and method == "GET":
             mid = path[len("/api/thumb/"):]
+            if MEDIA_ID.match(mid):
+                # 썸네일은 한꺼번에 많이 온다. 세션마다 30분에 한 번만 남긴다
+                self.audit_once(("thumb", self.sid), 1800, "thumb_view", sid=self.sid, id=mid)
             return self.media(f"/recordings/{mid}/thumb.jpg", mid)
         if path == "/api/live" and method == "GET":
             return self.live_stream()
@@ -452,16 +548,27 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_json(4096)
         if body is None:
             return
-        if app.limiter.blocked(ip):
-            self.audit_once(("login429",), 60, "login_blocked", ua=self.ua)
+        t0 = time.monotonic()
+        # 차단 확인·비밀번호 확인(scrypt)·실패 기록을 한 번에 하나씩 한다(동시 요청이 차단을 건너뛰지 못하게)
+        with app.login_lock:
+            why = app.limiter.blocked(ip)
+            if why is None:
+                pw = body.get("password")
+                ok = isinstance(pw, str) and bool(app.cfg.password_hash) and verify_password(pw, app.cfg.password_hash)
+                if ok:
+                    app.limiter.succeeded(ip)
+                else:
+                    app.limiter.failed(ip)
+        if why is not None:
+            if why == "global":
+                log.warning("로그인 실패가 너무 많아 잠시 모든 로그인을 막습니다(마지막 시도 %s)", ip)
+            self.audit_once(("login429", why), 60, "login_blocked", why=why, ua=self.ua)
             return self.send_json(429, {"ok": False, "error": "잠시 뒤에 다시 시도하세요"})
-        pw = body.get("password")
-        if not isinstance(pw, str) or not app.cfg.password_hash or not verify_password(pw, app.cfg.password_hash):
-            app.limiter.failed(ip)
-            log.warning("로그인 실패")
-            self.audit("login_fail", ua=self.ua)   # 입력한 비밀번호는 남기지 않는다
+        if not ok:
+            log.warning("로그인 실패: %s", ip)
+            # 입력한 비밀번호는 남기지 않는다
+            self.audit("login_fail", ua=self.ua, ms_taken=int((time.monotonic() - t0) * 1000))
             return self.send_json(401, {"ok": False, "error": "비밀번호가 맞지 않습니다"})
-        app.limiter.succeeded(ip)
         token = app.sessions.create()
         self.audit("login_ok", sid=session_id(token), ua=self.ua)
         self.warm_live()
@@ -494,6 +601,47 @@ class Handler(BaseHTTPRequestHandler):
             log.info("웹 진단: %s", text)
         self.send_json(200, {"ok": True})
 
+    def config_now(self) -> dict | None:
+        """설정 변경 기록용: 바꾸기 전 공기계 설정. 못 읽으면 None."""
+        try:
+            status, obj = self.app.cam.json("GET", "/config", None, None)
+        except CameraUnavailable:
+            return None
+        return obj if status == 200 and isinstance(obj, dict) else None
+
+    def audit_download(self):
+        """감사 로그 파일을 이어 붙여 내려준다(사고 때 PC로 보관)."""
+        files = self.app.audit.files()
+        self.audit("audit_download", sid=self.sid, files=len(files))
+        sizes = []
+        for f in files:
+            try:
+                sizes.append(f.stat().st_size)
+            except OSError:
+                sizes.append(None)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Content-Disposition", f'attachment; filename="homecam-audit-{time.strftime("%Y%m%d")}.jsonl"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        self.stream_timeout()
+        for f, size in zip(files, sizes):
+            if size is None:
+                continue
+            try:
+                with open(f, "rb") as fh:
+                    left = size     # 지금 크기까지만(쓰는 중인 오늘 파일)
+                    while left > 0:
+                        chunk = fh.read(min(64 * 1024, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+            except OSError:
+                continue
+
     def cam_json(self, method: str, cam_path: str, body=None, params=None):
         try:
             status, obj = self.app.cam.json(method, cam_path, params, body)
@@ -522,6 +670,9 @@ class Handler(BaseHTTPRequestHandler):
         frm, to = self._int_q("from"), self._int_q("to")
         if frm is None or to is None or not 0 < to - frm <= MAX_TIMELINE_SPAN_MS:
             return self.send_json(400, {"ok": False})
+        # 타임라인은 화면이 자주 다시 묻는다. 세션·기간(시 단위)마다 10분에 한 번만 남긴다
+        self.audit_once(("timeline", self.sid, frm // 3_600_000, to // 3_600_000), 600, "timeline_view",
+                        sid=self.sid, frm=frm, to=to)
         cam = self.app.cam
         try:
             s1, lq = cam.json("GET", "/recordings", {"q": "lq", "from": frm, "to": to})
@@ -572,6 +723,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             if self.command == "HEAD":
                 return
+            self.stream_timeout()
             while True:
                 chunk = resp.read(64 * 1024)
                 if not chunk:
@@ -603,6 +755,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            self.stream_timeout()
             started = time.monotonic()
             self.audit("live_start", sid=self.sid, q=q)
             while True:
@@ -686,6 +839,73 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     tls_ctx: ssl.SSLContext | None = None
+    audit: AuditLog | None = None
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._conn_lock = threading.Lock()
+        self._conns: dict[str, int] = {}
+        self._nconn = 0
+        self._deadlines: dict = {}        # 소켓 → 마감 시각(요청 머리·본문)
+        threading.Thread(target=self._reaper, name="deadline", daemon=True).start()
+
+    # ---------- 동시 연결 상한(SECR-05) ----------
+    def process_request(self, request, client_address):
+        ip = norm_ip(client_address[0])
+        with self._conn_lock:
+            over = self._nconn >= MAX_CONNECTIONS or self._conns.get(ip, 0) >= MAX_CONNECTIONS_PER_IP
+            if not over:
+                self._nconn += 1
+                self._conns[ip] = self._conns.get(ip, 0) + 1
+        if over:
+            log.warning("동시 연결이 너무 많아 끊음: %s", ip)
+            if self.audit and self.audit.once(("conn_limit", ip), 600):
+                self.audit.write("conn_limit", ip, port="web" if self.tls_ctx else "hub")
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._release(ip)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._release(norm_ip(client_address[0]))
+
+    def _release(self, ip: str):
+        with self._conn_lock:
+            self._nconn -= 1
+            n = self._conns.get(ip, 0) - 1
+            if n > 0:
+                self._conns[ip] = n
+            else:
+                self._conns.pop(ip, None)
+
+    # ---------- 요청 머리·본문 마감 시각 ----------
+    def deadline_set(self, sock, secs: float):
+        with self._conn_lock:
+            self._deadlines[sock] = time.monotonic() + secs
+
+    def deadline_clear(self, sock):
+        with self._conn_lock:
+            self._deadlines.pop(sock, None)
+
+    def _reaper(self):
+        while True:
+            time.sleep(1)
+            now = time.monotonic()
+            with self._conn_lock:
+                late = [s for s, t in self._deadlines.items() if t <= now]
+                for s in late:
+                    self._deadlines.pop(s, None)
+            for s in late:
+                try:
+                    socket.socket.shutdown(s, socket.SHUT_RDWR)   # 막힌 읽기를 풀어 스레드를 끝낸다
+                except OSError:
+                    pass
 
     def finish_request(self, request, client_address):
         if self.tls_ctx is None:
@@ -707,7 +927,7 @@ class Server(ThreadingHTTPServer):
             return
         try:
             tls = self.tls_ctx.wrap_socket(request, server_side=True)
-            tls.settimeout(None)
+            # 시간 제한은 처리기(Handler.timeout)가 다시 건다. 없애지 않는다(SECR-05)
         except (OSError, ssl.SSLError):
             self.shutdown_request(request)
             return
@@ -760,6 +980,14 @@ class Server(ThreadingHTTPServer):
             return
         log.debug("HTTPS 포트에 온 평문 요청을 https 로 보냄")
 
+    def handle_error(self, request, client_address):
+        # 끊긴 연결(마감 시각으로 끊음, 상대가 닫음)은 오류 출력 없이 넘긴다
+        import sys
+        if isinstance(sys.exc_info()[1], (OSError, ssl.SSLError)):
+            log.debug("연결 끊김: %s", client_address[0])
+            return
+        super().handle_error(request, client_address)
+
     def shutdown_request(self, request):
         try:
             super().shutdown_request(request)
@@ -770,7 +998,9 @@ class Server(ThreadingHTTPServer):
 def make_server(app: App, host: str | None = None, port: int | None = None) -> Server:
     """HTTP 포트(server.port). HTTPS 를 켜면 허브 /hub/ 만 받고 나머지는 HTTPS 로 보낸다."""
     handler = type("BoundHandler", (Handler,), {"app": app})
-    return Server((host or app.cfg.host, app.cfg.port if port is None else port), handler)
+    srv = Server((host or app.cfg.host, app.cfg.port if port is None else port), handler)
+    srv.audit = app.audit
+    return srv
 
 
 def make_tls_server(app: App, host: str | None = None, port: int | None = None) -> Server:
@@ -778,7 +1008,33 @@ def make_tls_server(app: App, host: str | None = None, port: int | None = None) 
     handler = type("BoundHandler", (Handler,), {"app": app})
     srv = Server((host or app.cfg.host, app.cfg.tls_port if port is None else port), handler)
     srv.tls_ctx = app.tls_ctx
+    srv.audit = app.audit
     return srv
+
+
+def config_changes(before: dict | None, body: dict) -> dict:
+    """설정 변경 기록: 바뀐 키의 전후 값. 비밀값처럼 보이는 키는 값 대신 "***"."""
+    out = {}
+    for k in sorted(body)[:40]:
+        if k == "version":
+            continue
+        old = before.get(k) if isinstance(before, dict) else None
+        new = body[k]
+        if old == new:
+            continue
+        if SECRET_KEY.search(k):
+            out[k] = "***"
+        else:
+            out[k] = [_short(old), _short(new)]
+    return out
+
+
+def _short(v):
+    if isinstance(v, (dict, list)):
+        v = json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(v, str) and len(v) > 60:
+        return v[:60] + "…"
+    return v
 
 
 def _items(obj) -> list[dict]:

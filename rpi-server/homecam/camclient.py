@@ -9,6 +9,7 @@ from __future__ import annotations
 import http.client
 import json
 import logging
+import re
 import threading
 import time
 import urllib.parse
@@ -194,6 +195,28 @@ class CameraEvents:
             except Exception:
                 log.exception("공기계 상태 처리 실패")
 
+    def _access(self, obj: dict):
+        """공기계 쪽 접속 기록(공기계 API 에 RPi 가 아닌 곳이 붙었거나 거절한 요청)을 감사 로그에 합친다.
+        형식이 틀린 값은 버린다. 같은 출발지·경로·결과는 1분에 한 번만 남긴다."""
+        audit = self._audit
+        if audit is None:
+            return
+        ip, method, path, status = obj.get("ip"), obj.get("method"), obj.get("path"), obj.get("status")
+        if not (isinstance(ip, str) and 0 < len(ip) <= 45 and re.fullmatch(r"[0-9A-Fa-f:.]+", ip)):
+            return
+        if not (isinstance(method, str) and re.fullmatch(r"[A-Z]{1,8}", method)):
+            return
+        if not (isinstance(path, str) and path.startswith("/") and len(path) <= 200):
+            return
+        if type(status) is not int or not 100 <= status <= 599:
+            return
+        path = path.split("?", 1)[0]          # 쿼리(토큰이 들어올 수 있음)는 버린다
+        reason = obj.get("reason") if isinstance(obj.get("reason"), str) else None
+        ts = obj.get("ts_ms") if type(obj.get("ts_ms")) is int else None
+        if audit.once(("cam_access", ip, method, path, status), 60):
+            audit.write("cam_access", ip, port="cam", method=method, path=path, status=status,
+                        reason=reason[:40] if reason else None, cam_ms=ts)
+
     def handle(self, event: str, raw: str):
         """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""
         self.state.camera.seen()
@@ -219,3 +242,5 @@ class CameraEvents:
         elif event == "status":
             self.state.camera.update(obj)
             self._status_changed()
+        elif event == "access":
+            self._access(obj)

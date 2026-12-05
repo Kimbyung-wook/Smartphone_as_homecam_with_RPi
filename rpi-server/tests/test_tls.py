@@ -71,7 +71,10 @@ class TlsTest(unittest.TestCase):
 
     def https(self, method, path, body=None, headers=None):
         c = http.client.HTTPSConnection("127.0.0.1", self.tls_port, context=self.ctx, timeout=5)
-        c.request(method, path, body=body, headers=headers or {})
+        headers = dict(headers or {})
+        if method in ("POST", "PUT", "DELETE") and "Origin" not in headers:
+            headers["Origin"] = f"https://127.0.0.1:{self.tls_port}"   # 브라우저처럼 같은 출처
+        c.request(method, path, body=body, headers=headers)
         r = c.getresponse()
         data = r.read()
         c.close()

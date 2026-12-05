@@ -55,7 +55,10 @@ class ServerTest(unittest.TestCase):
     def req(self, method, path, body=None, headers=None, timeout=10):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         data = json.dumps(body).encode() if isinstance(body, dict) else body
-        c.request(method, path, body=data, headers=headers or {})
+        headers = dict(headers or {})
+        if method in ("POST", "PUT", "DELETE") and path.startswith("/api/") and "Origin" not in headers:
+            headers["Origin"] = f"http://127.0.0.1:{self.port}"   # 브라우저처럼 같은 출처(SECR-12)
+        c.request(method, path, body=data, headers=headers)
         r = c.getresponse()
         raw = r.read()
         c.close()
@@ -122,6 +125,21 @@ class ServerTest(unittest.TestCase):
             self.fake.call_active = False
 
     # ---- IFC: SSE 감지 ----
+    def test_camera_access_merged_into_audit(self):
+        """공기계 쪽 접속 기록(event: access)을 감사 로그에 합친다. 형식이 틀리면 버리고, 쿼리는 지운다."""
+        ev = self.app.events
+        self.app.audit._once.clear()
+        ev.handle("access", json.dumps({"ts_ms": 1, "ip": "192.0.2.77", "method": "GET",
+                                        "path": "/recordings?token=zzz", "status": 401, "reason": "token"}))
+        ev.handle("access", json.dumps({"ip": "not an ip", "method": "GET", "path": "/x", "status": 200}))
+        ev.handle("access", json.dumps({"ip": "192.0.2.78", "method": "GET", "path": "/x", "status": "200"}))
+        items = [x for x in self.app.audit.recent(50) if x["ev"] == "cam_access"]
+        self.assertEqual(len(items), 1)
+        it = items[0]
+        self.assertEqual((it["ip"], it["port"], it["path"], it["status"], it["reason"]),
+                         ("192.0.2.77", "cam", "/recordings", 401, "token"))
+        self.assertNotIn("zzz", json.dumps(it))
+
     def test_detect_via_sse_counts_events_not_messages(self):
         before = self.hub()["sound_seq"]
         self.fake.detect("sound")   # 같은 event_id 로 1초 간격 3번
@@ -210,12 +228,104 @@ class ServerTest(unittest.TestCase):
             self.assertIn(ev, evs)
         self.assertTrue({"session_bad", "no_session"} & set(evs))
         cfg = next(x for x in j["items"] if x["ev"] == "config_change")
-        self.assertEqual((cfg["keys"], cfg["result"], cfg["ip"]), (["pre_buffer_s"], 200, "127.0.0.1"))
+        self.assertEqual((cfg["keys"], cfg["result"], cfg["ip"], cfg["port"]), (["pre_buffer_s"], 200, "127.0.0.1", "web"))
+        self.assertEqual(cfg["changes"], {"pre_buffer_s": [6, 5]})            # 바뀐 키의 전후 값
+        self.assertEqual(next(x for x in j["items"] if x["ev"] == "hub_denied")["port"], "hub")
+        self.assertIsInstance(j["items"][0]["ms"], int)
+        self.assertEqual(j["tail"]["seq"], max(x["seq"] for x in j["items"]))
+        # 내려받기: 파일이 없는 시험(메모리 모드)에서도 200, 비어 있음
+        s, body, r = self.req("GET", "/api/audit/download", headers=ck)
+        self.assertEqual((s, r.getheader("Content-Type").split(";")[0]), (200, "application/x-ndjson"))
         raw = json.dumps(j)
         cookie = ck["Cookie"].split("=", 1)[1]
         for secret in ("wrong-pw-xyz", "pw-for-test", cookie, cookie.split(".")[1], HUB_TOKEN, CAM_TOKEN):
             self.assertNotIn(secret, raw)
         self.assertTrue(j["chain"]["ok"])
+
+    def raw_req(self, method, path, headers):
+        """도우미(req)가 Origin 을 붙이지 않게 직접 보낸다."""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request(method, path, body=b"{}", headers={"Content-Type": "application/json", **headers})
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r
+
+    def test_write_needs_same_origin(self):
+        """SECR-12: Origin 없는 쓰기 요청은 거절. Sec-Fetch-Site: same-origin 이면 받는다. 모든 응답에 nosniff."""
+        ck = self.login()
+        r = self.raw_req("POST", "/api/call/hangup", ck)
+        self.assertEqual(r.status, 403)
+        self.assertEqual(r.getheader("X-Content-Type-Options"), "nosniff")
+        r = self.raw_req("POST", "/api/call/hangup", {**ck, "Sec-Fetch-Site": "same-origin"})
+        self.assertNotEqual(r.status, 403)
+        r = self.raw_req("POST", "/api/call/hangup", {**ck, "Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(r.status, 403)
+        self.assertEqual(self.req("GET", "/hub/status")[2].getheader("X-Content-Type-Options"), "nosniff")
+
+    def test_logout_others(self):
+        """SECR-07: 다른 기기 모두 로그아웃. 누른 기기는 새 쿠키로 계속 쓴다."""
+        a, b = self.login(), self.login()
+        s, _, r = self.req("POST", "/api/logout-others", {}, {**a, "Content-Type": "application/json"})
+        self.assertEqual(s, 200)
+        c = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual(self.req("GET", "/api/state", headers=b)[0], 401)
+        self.assertEqual(self.req("GET", "/api/state", headers=a)[0], 401)
+        self.assertEqual(self.req("GET", "/api/state", headers=c)[0], 200)
+
+    def test_slow_head_is_cut(self):
+        """SECR-05: 요청 머리를 한 바이트씩 오래 보내는 연결은 마감 시각에 끊긴다."""
+        import socket
+        from homecam import server as srvmod
+        old = srvmod.HEAD_DEADLINE_S
+        srvmod.HEAD_DEADLINE_S = 1
+        try:
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            s.sendall(b"GET /hub/status HTTP/1.1\r\n")
+            t0 = time.time()
+            closed = False
+            while time.time() - t0 < 6:
+                try:
+                    s.sendall(b"X")
+                    s.settimeout(0.3)
+                    if s.recv(1024) == b"":
+                        closed = True
+                        break
+                except socket.timeout:
+                    continue
+                except OSError:
+                    closed = True
+                    break
+            s.close()
+            self.assertTrue(closed)
+            self.assertLess(time.time() - t0, 4)
+        finally:
+            srvmod.HEAD_DEADLINE_S = old
+
+    def test_connection_cap_per_ip(self):
+        """SECR-05: 한 곳에서 동시 연결이 상한을 넘으면 새 연결은 바로 닫는다. 다 닫으면 다시 받는다."""
+        import socket
+        from homecam import server as srvmod
+        old = srvmod.MAX_CONNECTIONS_PER_IP
+        srvmod.MAX_CONNECTIONS_PER_IP = 2
+        held = []
+        try:
+            for _ in range(2):
+                held.append(socket.create_connection(("127.0.0.1", self.port), timeout=5))
+            time.sleep(0.3)
+            extra = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+            extra.sendall(b"GET /hub/status HTTP/1.1\r\nHost: x\r\n\r\n")
+            try:
+                got = extra.recv(1024)
+            except OSError:
+                got = b""
+            extra.close()
+            self.assertEqual(got, b"")
+        finally:
+            for h in held:
+                h.close()
+            srvmod.MAX_CONNECTIONS_PER_IP = old
+        self.assertTrue(wait_for(lambda: self.req("GET", "/hub/status")[0] == 200))
 
     def test_lens_select(self):
         # 렌즈 목록은 공기계 것을 그대로, 선택은 설정(lens_id·zoom), 상태에 지금 렌즈와 lens_missing
@@ -333,7 +443,9 @@ class ServerTest(unittest.TestCase):
     def test_media_id_checked(self):
         ck = self.login()
         self.assertEqual(self.req("GET", "/api/media/..%2Fetc", headers=ck)[0], 400)
-        self.assertEqual(self.req("GET", "/api/media/nope-1", headers=ck)[0], 404)
+        for bad in ("nope-1", "..", "lq_1_2..", "lq_1_2.mp4", "hq_1_2_x_3"):   # 공기계 ID 형식만(SECR-15)
+            self.assertEqual(self.req("GET", f"/api/media/{bad}", headers=ck)[0], 400, bad)
+            self.assertEqual(self.req("GET", f"/api/thumb/{bad}", headers=ck)[0], 400, bad)
 
     @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
     def test_media_range(self):

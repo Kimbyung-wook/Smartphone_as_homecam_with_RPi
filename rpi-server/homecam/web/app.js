@@ -1034,15 +1034,19 @@ const AUDIT_TEXT = {
   hub_call_enable: "허브: 영상통화 허용", cam_connected: "공기계 연결", cam_disconnected: "공기계 끊김",
   cam_auth_rejected: "공기계가 RPi 토큰 거절", ota_published: "앱 업데이트 게시", ota_offered: "공기계에 앱 업데이트 알림",
   ota_approved: "공기계에서 앱 업데이트 승인", ota_apk_sent: "공기계에 앱 파일 보냄",
+  ota_failed: "앱 업데이트 실패", ota_installed: "앱 업데이트 설치됨", server_stop: "RPi 서버 종료",
+  thumb_view: "녹화 썸네일 보기", timeline_view: "녹화 타임라인 보기", logout_others: "다른 기기 모두 로그아웃",
+  conn_limit: "동시 연결이 너무 많아 끊음", call_allow_off: "영상통화 허용 꺼짐", audit_download: "접속 기록 내려받기",
+  cam_access: "공기계에 직접 접속",
 };
 const AUDIT_DENY = new Set(["login_fail", "login_blocked", "no_session", "session_expired", "session_bad",
-  "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected"]);
+  "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected", "conn_limit", "ota_failed"]);
 const AUDIT_GROUP = {
   login: (e) => /^(login_|logout|session_|no_session)/.test(e),
-  view: (e) => /^(live_|rec_view|call_|ca_download)/.test(e),
-  change: (e) => /^(config_change|view_change|ota_|hub_call_enable)/.test(e),
+  view: (e) => /^(live_|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
+  change: (e) => /^(config_change|view_change|ota_|hub_call_enable|call_allow_off|logout_others)/.test(e),
   deny: (e) => AUDIT_DENY.has(e),
-  device: (e) => /^(cam_|hub_|server_start|ota_)/.test(e),
+  device: (e) => /^(cam_|hub_|server_|ota_|conn_limit)/.test(e),
 };
 function uaShort(ua) {
   if (!ua) return "";
@@ -1056,7 +1060,18 @@ function auditDetail(it) {
   const out = [];
   if (it.q) out.push(it.q === "hq" ? "고화질" : "저화질");
   if (typeof it.secs === "number") out.push(it.secs >= 60 ? `${Math.floor(it.secs / 60)}분 ${it.secs % 60}초` : `${it.secs}초`);
-  if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.join(", ") || "-"}`);
+  if (it.changes && typeof it.changes === "object" && Object.keys(it.changes).length) {
+    out.push(Object.entries(it.changes).map(([k, v]) => Array.isArray(v) ? `${k} ${v[0] ?? "-"}→${v[1] ?? "-"}` : `${k} 바뀜`).join(", "));
+  } else if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.join(", ") || "-"}`);
+  if (typeof it.frm === "number" && typeof it.to === "number")
+    out.push(`${fmtDay(it.frm)} ${fmtTime(it.frm, false)} ~ ${fmtTime(it.to, false)}`);
+  if (it.why === "global") out.push("여러 곳에서 실패가 많아 모두 막음");
+  if (it.src === "timeout") out.push("허용 시간 끝");
+  if (it.method && it.path) out.push(`${it.method} ${it.path}`);
+  if (typeof it.status === "number") out.push(`응답 ${it.status}`);
+  if (it.error) out.push(String(it.error));
+  if (it.ntp === false) out.push("⚠ 시계가 맞춰지지 않음");
+  if (it.cfg_changed === true) out.push("설정 파일 바뀜");
   if (it.rotation !== undefined) out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
   if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
   if (it.id) out.push(it.id);
@@ -1064,6 +1079,7 @@ function auditDetail(it) {
   if (it.result !== undefined && it.result !== 200) out.push(`결과 ${it.result}`);
   if (it.reason) out.push(it.reason);
   if (it.path && AUDIT_DENY.has(it.ev)) out.push(it.path);
+  if (it.port === "hub") out.push("허브 포트");
   return out.join(" · ");
 }
 let auditItems = [];
@@ -1089,6 +1105,8 @@ async function refreshAudit() {
     const j = await apiJson("/api/audit?limit=300");
     auditItems = j.items || [];
     renderAudit();
+    // 체인의 끝: 따로 적어 두면 나중에 기록이 통째로 다시 만들어졌는지 대조할 수 있다
+    $("audit-tail").textContent = j.tail && j.tail.seq ? `마지막 기록 ${j.tail.seq}번 · 해시 ${String(j.tail.h).slice(0, 16)}` : "";
     if (!j.stored) $("audit-verify-note").textContent = "저장 폴더가 없어 메모리에만 있습니다(다시 켜면 사라짐)";
     else if (!j.write_ok) $("audit-verify-note").textContent = "⚠ 기록 파일을 쓰지 못하고 있습니다(SD 카드 확인)";
   } catch (_) {}
@@ -1103,6 +1121,15 @@ $("audit-verify").addEventListener("click", async () => {
   } catch (e) { n.textContent = `확인하지 못했습니다: ${e.message}`; }
 });
 setInterval(() => { if ($("tab-status").classList.contains("on")) refreshStatus(); }, 10000);
+$("audit-download").addEventListener("click", () => { location.href = "/api/audit/download"; });
+$("logout-others").addEventListener("click", async () => {
+  const n = $("logout-others-note");
+  if (!confirm("이 스마트폰만 남기고 다른 기기의 로그인을 모두 끊을까요? 다른 기기는 비밀번호를 다시 넣어야 합니다.")) return;
+  try {
+    const r = await api("/api/logout-others", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    n.textContent = r.ok ? "다른 기기를 모두 로그아웃했습니다" : `하지 못했습니다(${r.status})`;
+  } catch (e) { n.textContent = `하지 못했습니다: ${e.message}`; }
+});
 $("logout").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
   location.replace("/login");

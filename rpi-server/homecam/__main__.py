@@ -65,6 +65,7 @@ def main(argv=None) -> int:
 
     from .server import App, make_server, make_tls_server
     app = App(cfg)
+    app.config_path = args.config
     logging.info("홈캠 서버 %s", version.label(app.version))
     srv = make_server(app)
     tls_srv = make_tls_server(app) if cfg.tls_enabled else None
@@ -90,6 +91,7 @@ def main(argv=None) -> int:
         srv.server_close()
         if tls_srv:
             tls_srv.server_close()
+    app.stop()
     logging.info("홈캠 서버 종료")
     return 0
 
