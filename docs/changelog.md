@@ -7,6 +7,11 @@
 
 ## 2026-12-05
 
+### 보안 점검 반영 (requirements v44, design d96)
+- [보안 점검] SECR-01~16 결과를 design 6.2절에 요약. 6.1절에 위협 모델과 남은 위험(THR-01~05)을 새로 씀
+- [사용자] 감사 로그를 요구사항 SEC-09로 넣음. 설계 SRV-11(RPi 담당 구현 중)
+- 사용자 결정이 필요한 SECR-01·04·06은 TBD-18~20으로 둠
+
 ### 자세 감지 진단 값 (design d95, 앱 담당)
 - [앱] IFC-05 상태에 `orientation_state`(ok, flat, waiting, no_sensor)를 넣음(PM 결정). 0.3.2 실기에서 자세 값이 null로 나온 원인을 가리기 위함. 실기 확인 전
 
