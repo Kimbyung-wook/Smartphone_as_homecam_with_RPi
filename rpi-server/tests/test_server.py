@@ -178,9 +178,11 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"]["effective"] == 270))
             s, j, _ = self.req("PUT", "/api/view", {"rotation": 180}, js)
             self.assertEqual(j["effective"], 180)                 # 수동이면 자세와 상관없이 고른 값
-            self.req("PUT", "/api/view", {"rotation": "auto"}, js)
-            orient(None)  # 자세를 모르면 0°
-            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"] == {"rotation": "auto", "effective": 0, "upright": None}))
+            orient(None)  # 공기계를 눕힘: 자세를 모름
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"]["upright"] is None))
+            s, j, _ = self.req("PUT", "/api/view", {"rotation": "auto"}, js)
+            # 자동인데 자세를 모르면 직전에 돌렸던 각도(수동 180°)를 유지한다
+            self.assertEqual(j, {"rotation": "auto", "effective": 180, "upright": None, "held": True})
         finally:
             orient(0)
             self.req("PUT", "/api/view", {"rotation": "auto"}, js)

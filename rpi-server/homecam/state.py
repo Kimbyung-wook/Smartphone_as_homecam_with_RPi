@@ -90,6 +90,8 @@ CAMERA_INFO_KEYS = (
     "hq_width", "hq_height", "lq_width", "lq_height", "fps",
     # 영상을 시계 방향으로 몇 도 돌리면 똑바로 보이는지(가속도 센서로 잰 공기계 자세, 화면 회전 자동에 씀)
     "upright_rotation",
+    # 자세 진단(앱 다음 판): ok/flat/waiting/no_sensor, 자세 값의 출처 sensor/saved
+    "orientation_state", "orientation_source",
 )
 
 

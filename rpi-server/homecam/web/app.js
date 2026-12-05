@@ -945,6 +945,22 @@ function otaText(o, c) {
   if (c.update_state === "failed") stage = `${OTA_STAGE.failed}(${c.update_error || "-"}). 공기계에서 다시 승인하세요`;
   return `${head} · ${stage}`;
 }
+// 공기계 자세(IFC-05 orientation_state·orientation_source). 0.3.2 처럼 필드가 없으면 줄을 감춘다
+const ORIENT_STATE = {
+  ok: "세워져 있음",
+  flat: "누워 있어 방향을 알 수 없음",
+  waiting: "자세 확인 중",
+  no_sensor: "가속도 센서를 쓸 수 없음",
+};
+function orientText(c, view) {
+  if (c.orientation_state == null) return null;
+  let t = ORIENT_STATE[c.orientation_state] || c.orientation_state;
+  if (typeof c.upright_rotation === "number") t += ` · ${c.upright_rotation}° 돌리면 똑바로`;
+  if (c.orientation_source === "saved") t += " · 저장된 방향 사용 중";
+  if (view && view.rotation === "auto" && c.upright_rotation == null && c.orientation_state !== "ok")
+    t += view.held ? ` (화면은 직전 ${view.effective}° 유지, 맞지 않으면 수동 회전을 쓰세요)` : " (수동 회전을 쓰세요)";
+  return t;
+}
 function renderStatus(s, sys) {
   if (s) {
     const c = s.camera || {};
@@ -960,6 +976,7 @@ function renderStatus(s, sys) {
       ["고화질 사용량", fmtBytes(c.hq_used_bytes)],
       ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
       ["렌즈", lensStatusText(c)],
+      ["공기계 자세", orientText(c, s.view)],
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
@@ -1464,7 +1481,8 @@ const viewRot = {
     if (document.activeElement !== sel) sel.value = String(v.rotation);
     const auto = v.rotation === "auto";
     $("rotation-auto").textContent = !auto ? ""
-      : v.upright == null ? "공기계가 자세를 알려 주지 않아 0°로 보입니다(공기계 앱 업데이트가 필요할 수 있음)"
+      : v.upright == null && v.held ? `자동: 공기계 자세를 몰라 직전 ${v.effective}° 유지`
+      : v.upright == null ? "자동: 공기계가 자세를 알려 준 적이 없어 0°로 보입니다(공기계를 한 번 세우거나 각도를 직접 고르세요)"
       : `자동: 지금 ${v.effective}° 돌려 보는 중`;
     const rot = v.effective;
     if (![0, 90, 180, 270].includes(rot) || (this.applied && rot === this.rot)) return;
