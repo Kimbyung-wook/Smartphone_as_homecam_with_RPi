@@ -31,6 +31,8 @@ class ConfigTest {
         assertEquals(64.0, c.totalQuotaGb, 0.0) // REC-08 기본 64GB
         assertEquals(7, c.lqRetentionDays) // REC-08 저화질 기본 7일
         assertEquals(26_000_000_000L, c.hqQuotaBytes)
+        assertEquals(720, c.lqWidth) // 저화질 기본 720x480(PM 결정)
+        assertEquals(480, c.lqHeight)
     }
 
     @Test fun roundTripAndPartialMerge() {

@@ -112,7 +112,7 @@ class CameraPipeline(
         val hqS = pickSize(sizes, listOf(Size(cfg.hqWidth, cfg.hqHeight), Size(1920, 1080), Size(1280, 720)))
         val lqS = pickSize(
             sizes,
-            listOf(Size(cfg.lqWidth, cfg.lqHeight), Size(848, 480), Size(854, 480), Size(720, 480), Size(640, 360), Size(640, 480)),
+            listOf(Size(cfg.lqWidth, cfg.lqHeight), Size(720, 480), Size(848, 480), Size(854, 480), Size(640, 360), Size(640, 480)),
         )
         hqSize = hqS
         lqSize = lqS

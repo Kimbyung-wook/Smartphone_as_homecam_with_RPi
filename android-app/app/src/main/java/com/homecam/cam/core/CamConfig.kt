@@ -13,7 +13,7 @@ data class CamConfig(
     val hqWidth: Int = 1920,
     val hqHeight: Int = 1080,
     val hqBitrate: Int = 4_000_000,
-    val lqWidth: Int = 848,
+    val lqWidth: Int = 720,
     val lqHeight: Int = 480,
     val lqBitrate: Int = 500_000,
     val fps: Int = 30,
