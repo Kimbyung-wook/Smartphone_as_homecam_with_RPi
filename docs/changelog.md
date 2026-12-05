@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### 허브 403 예방 (design d121)
+- [RPi] `[hub] allow` 시작 점검, 허브 거절 기억과 상태 탭 표시, `/api/state` `hub_reject`(PM 결정, 커밋 전)
+
 ### 허브 서명 쓰기 실기 확인 (design d120)
 - [PM] SmartThings 스위치로 영상통화 허용 켜기 성공. 서명 조회·쓰기 모두 실제 허브에서 동작, 명령부터 RPi 기록까지 약 80ms. `require_sig`는 꺼짐
 
