@@ -7,6 +7,14 @@
 
 ## 2026-12-05
 
+### 웹 포트 http → https 자동 넘김 (requirements v38, design d63)
+- [사용자][PM] 웹 포트 8443에 http로 접속하면 https로 리디렉션. 주소창에 https를 빼고 치면 ERR_CONNECTION_RESET이 나던 문제. 평문 쪽은 리디렉션만 하고 다른 내용은 주지 않음. 허브 8081 HTTP는 그대로. SEC-08(권장), PRT-13, RT-36. 구현은 RPi 담당
+
+### 공기계 앱 업데이트 앱 쪽 구현 (design d62, 앱 담당)
+- [앱] IFC-12를 RPi → 공기계 방향으로 구현(RPi 담당과 합의, `IFC.md` IFC-12 절). 이벤트 스트림 연결 때와 새 APK가 올라올 때 제안을 받고, 승인하면 SSE `update_request`와 상태로 알림
+- [앱] CAM-10: 받은 파일의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 설치. 매니페스트에 `hasFragileUserData`
+- [앱] OPS-09: 지금 키 유지, 키 경로는 저장소 밖 `local.properties`에서 읽음, 업데이트 묶음은 `gradlew :app:otaPackage`. RT-51 체크리스트는 `android-app/README.md`
+
 ### 웹 테마와 앱 업데이트 통신 방향 (requirements v37, design d61)
 - [사용자][PM] 웹 화면 라이트·다크 테마: 설정 탭 "화면" 카드에서 자동(기본, 07:00~19:00 라이트)·라이트·다크. 기기마다 기억, 로그인 화면 포함, 깜빡임 없음. VIEW-11(권장), WEB-10, RT-35. 구현은 RPi 담당
 - [PM] 앱 업데이트 통신 방향을 RPi → 공기계로 바꿈(공기계가 HTTP 서버인 기존 구조와 맞춤). RPi가 공기계 연결 때마다 제안하고, 사람이 승인하면 APK를 보냄. 실패하면 30초 뒤 다시 보냄. 사용자에게 보이는 동작은 같음

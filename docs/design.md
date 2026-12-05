@@ -1,7 +1,7 @@
-# 공기계 홈캠 설계 (d61)
+# 공기계 홈캠 설계 (d63)
 
 - 작성일: 2026-12-04
-- 기준 문서: `docs/requirements.md` v37
+- 기준 문서: `docs/requirements.md` v38
 - 상태: 초안
   - 요구사항에 정해진 내용과 개발 세션이 알려 온 내용만 적었다.
   - 정해지지 않은 부분은 **미정**으로 두고 9장에 모았다.
@@ -126,7 +126,7 @@ flowchart LR
 | CAM-07 | 영상통화 | 앱 내장 WebRTC, 양방향 대화(스마트폰 목소리가 공기계 스피커로). 통화 음성(Opus)은 WebRTC 라이브러리가 처리. 통화 중에도 녹화·감지 유지. 허용 상태일 때만 새 통화 수신. 진행 중 통화는 허용이 꺼져도 유지 | VIEW-08, VIEW-07 |
 | CAM-08 | 동작 유지 | 재부팅 후 자동 시작, 절전에 꺼지지 않음, 충전 제한·과열 관리 | REL-01, REL-02, HW-01 |
 | CAM-09 | 사생활 모드 | 켜지면 카메라와 마이크를 실제로 놓음. 실시간 제공, 저화질 상시 녹화·이벤트 녹화, 움직임·소리 감지, 영상통화를 멈추고 진행 중 통화는 끊음. 상태 보고(온도, 저장 공간)와 하트비트는 계속. 공기계 화면에 "사생활 모드"를 크게 표시. 구현은 실기기 시험 뒤 | ST-03 |
-| CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 상태를 "requested"로 알리고, RPi가 보낸 APK의 크기와 SHA-256을 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
+| CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
 
 **CAM-03 인코딩 설정** (PM 승인. 최종 수치는 RISK-01 실기 시험 뒤 확정, 설정으로 변경 가능)
 | 항목 | 고화질 | 저화질 |
@@ -198,7 +198,7 @@ flowchart LR
   - SRV-10 앱 업데이트 배포(`homecam/ota.py`)
     - 파일: 상태 폴더 `ota/`의 `app.apk`와 `offer.json`(`version`, `version_code`, `build_date`, `size`, `sha256`). homecam 계정만 읽음
     - `offer.json`과 `app.apk`의 크기·SHA-256이 맞을 때만 씀. 30초마다 바뀌었는지 보므로 재시작이 필요 없음
-    - 공기계 앱 버전(`app_version`을 versionCode로 바꾼 값)이 낮을 때만 제안. 공기계가 다시 연결될 때마다 다시 제안
+    - 공기계 앱 버전(`app_version`을 versionCode로 바꾼 값)이 낮을 때만 제안. 이벤트 스트림이 연결될 때(공기계 앱이 켜질 때·다시 연결될 때)와 새 APK가 올라올 때 제안
     - 공기계 `update_state`가 `requested`이면 APK를 보냄. 실패하면 30초 뒤, 또는 다시 승인하면 다시 보냄
     - versionCode = 주×10000 + 부×100 + 수(앱 `build.gradle.kts`와 같음, 부·수는 99 이하)
     - `/api/state`에 `ota`(`available`, `build_date`, `state`, `error`, `sending`, `last_send`)
@@ -371,7 +371,7 @@ flowchart LR
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
 | IFC-11 | 사생활 모드 전달 | RPi가 사생활 모드 상태를 공기계에 전달(SRV-09 → CAM-09). 경로와 필드 이름은 구현 담당이 `IFC.md`에서 정함. 구현은 실기기 시험 뒤 |
-| IFC-12 | 앱 업데이트 제공 | RPi → 공기계 방향(PM 결정). `PUT /update/offer`(버전 정보 제안, 응답 `state`: `offered`·`up_to_date`), `PUT /update/apk`(헤더 `Content-Length`, `X-Update-Sha256`. 승인 뒤에만 받음). 상태 응답(IFC-05)에 `update_state`(`none`·`offered`·`requested`·`downloading`·`installing`·`failed`), `update_version`, `update_error`. 인증은 다른 공기계 요청과 같음(`X-Cam-Token`, 집 안 HTTP). 원문은 `IFC.md`(앱 담당이 정리 예정) |
+| IFC-12 | 앱 업데이트 제공 | RPi → 공기계 방향(PM 결정). `PUT /update/offer`(버전 정보 제안, 응답 `state`: `offered`·`up_to_date`), `PUT /update/apk`(헤더 `Content-Length`, `X-Update-Sha256`. 승인 뒤에만 받음). 상태 응답(IFC-05)에 `update_state`(`none`·`offered`·`requested`·`downloading`·`installing`·`failed`), `update_version`, `update_error`. 인증은 다른 공기계 요청과 같음(`X-Cam-Token`, 집 안 HTTP). `offer` 본문의 `version_code`는 `version`에서 계산한 값과 같아야 하고, 100MB가 넘으면 거절. 원문은 `IFC.md` IFC-12 절 |
 
 **IFC-02 감지 메시지**
 ```json
@@ -588,24 +588,24 @@ sequenceDiagram
   Note over R: 버전 정보 준비<br/>버전, 빌드 일자, 크기, SHA-256 (SRV-10)
   P->>R: 상태 탭 열기
   R-->>P: "공기계 앱 새 버전 있음" (WEB-05)
-  Note over R: 공기계가 연결될 때마다,<br/>공기계 앱이 낮은 버전이면
+  Note over R: 이벤트 스트림 연결 때·새 APK를 올렸을 때,<br/>공기계 앱이 낮은 버전이면
   R->>C: 새 버전 제안 (IFC-12)
   Note over C: 알림과 확인 창 (CAM-10)
   U->>C: "업데이트할까요?" 승인
-  C-->>R: 상태 보고 update_state = requested (IFC-05)
+  C-->>R: SSE update_request, 상태 update_state = requested
   R->>C: APK 보내기 (IFC-12)
-  Note over C: 크기·SHA-256 확인. 다르면 설치하지 않음
+  Note over C: 크기·SHA-256, 패키지 이름·버전·서명 키 확인.<br/>다르면 설치하지 않음
   C->>U: Android 시스템 설치 확인 창
   U->>C: 설치 승인
   Note over C: 설치 뒤 앱 다시 시작, 녹화 다시 시작<br/>(잠깐 멈춤 허용)
   C-->>R: 상태 보고에 새 앱 버전 (IFC-05)
 ```
 
-- 사람이 거절하거나 확인 창을 닫으면 설치하지 않는다. 공기계가 RPi에 다시 연결될 때 RPi가 다시 제안한다. APK 보내기가 실패하면 RPi가 30초 뒤 다시 보낸다.
+- 사람이 거절하거나 확인 창을 닫으면 설치하지 않는다. 공기계 이벤트 스트림이 다시 연결되거나 새 APK가 올라올 때 RPi가 다시 제안한다. APK 보내기가 실패하면 RPi가 30초 뒤 다시 보낸다.
 
 **CAM-10 데이터 보존** (사용자 결정)
 - 같은 키로 서명한 업데이트는 녹화·설정·비밀값을 그대로 둔다(Android 기본 동작)
-- 앱을 지울 때 "데이터 유지?"를 묻게 한다(매니페스트 `hasFragileUserData`). 녹화 폴더까지 남는지는 RT-51에서 확인
+- 앱을 지울 때 "데이터 유지?"를 묻게 한다(매니페스트 `hasFragileUserData`, 구현됨). 녹화 폴더까지 남는지는 RT-51에서 확인
 - 녹화를 공용 폴더로 옮기지 않는다(사생활)
 - RPi에서 공기계 설정을 복원하는 기능은 범위에 넣지 않는다(필요하면 나중에)
 
@@ -654,6 +654,7 @@ sequenceDiagram
 | PRT-10 | 비밀값 관리 | 토큰, 비밀번호, IP, 기기 ID는 문서와 저장소에 적지 않음. 보관 위치와 교체 방법은 아래 | SEC-05 |
 | PRT-11 | 웹 HTTPS | RPi 웹은 자체 CA로 만든 인증서로 HTTPS. 가족 스마트폰마다 CA 인증서를 한 번 설치. CA 개인키는 RPi에만(root 600, 서비스에서 안 보임). 서버 TLS 개인키는 서비스 계정 600(인증서 만들기·갱신과 설치 스크립트가 맞춤). 인증서 644, 인증서 폴더 750. CA 10년, 서버 인증서 800일. 만들기·갱신은 `deploy/make-certs.sh`(init/renew/show), 설정 `[tls]`. 스마트폰 CA 설치와 갱신 순서는 `rpi-server/README.md` 6·7장 | SEC-07, VIEW-08 |
 | PRT-12 | HTTP 유지 구간 | 허브 경로(`/hub/*`)는 HTTP. 드라이버가 자체 CA 인증서를 검증하며 HTTPS로 부르기 어려움. 포트를 나눔: 웹 HTTPS는 `[tls] port`(기본 8443)로 웹 화면과 `/api/*`를 받고 `/hub/*`는 404. 허브 HTTP는 `[server] port`로 `/hub/*`만 받고 그 밖은 308로 8443의 같은 경로에 보냄. 같은 RPi의 8080은 센서 대시보드가 쓰므로 허브 HTTP는 8081로 설정(설정 기본값은 8080 그대로 두고, 공동 사용일 때만 설치 옵션 `HOMECAM_HUB_PORT=8081`로 바꿈. PM 결정). ufw는 집 대역에서 8081과 8443을 엶. 보안은 PRT-03(허브 IP 허용), PRT-05(`X-Hub-Token`). 공기계 ↔ RPi 통신도 HTTP(집 안 구간, `X-Cam-Token`, IP 제한). 집 밖 접속을 검토할 때 다시 봄 | SEC-07, SEC-04, SEC-05, IFC-09 |
+| PRT-13 | 웹 포트 http 넘김 | 웹 HTTPS 포트(`[tls] port`, 기본 8443)에 평문 HTTP로 접속하면 같은 호스트·경로의 `https://` 주소로 리디렉션. 평문 쪽은 리디렉션 응답만 주고 웹 화면·`/api/*`·쿠키 등 다른 내용은 주지 않음. 주소창에 https를 빼고 치면 연결이 끊기던(ERR_CONNECTION_RESET) 문제를 없앰. 허브 HTTP 포트(PRT-12)는 그대로. 구현 방식(같은 포트에서 첫 바이트로 TLS 여부 구분 등)과 상태 코드는 RPi 담당이 정함 | SEC-08 |
 
 **PRT-10 비밀값 보관** (지금 구현을 규칙으로 함)
 - 보관 위치
@@ -676,7 +677,7 @@ sequenceDiagram
 | OPS-06 | 사생활 모드 | SmartThings 루틴이 모드에 따라 기기의 사생활 모드 스위치를 켜고 끔(사용자 결정). 켜면 전부 멈춤(CAM-09), 기준과 재시작 뒤 유지는 RPi(SRV-09), 스위치는 DRV-10, 흐름은 FLOW-07. 구현은 실기기 시험 뒤 | ST-03(옵션) |
 | OPS-07 | RPi 배포 | 절차 원문은 `rpi-server/README.md` 5장. 아래 순서 | REL-01, SEC-04 |
 | OPS-08 | 버전 표기 | 단일 기준은 저장소 루트 `VERSION` 파일, 태그는 `v<버전>`. 각 구성요소가 버전과 빌드 일자를 표시: 공기계 앱(앱 화면, `/status` 응답), RPi 서버(시작 로그, 웹 화면, 상태 API), Edge 드라이버(시작 로그). 표시 방식 세부는 각 담당이 구현 뒤 보고 | CFG-05 |
-| OPS-09 | 앱 업데이트 배포 절차 | PM이 새 APK를 RPi에 올린다: 이 PC에서 `scp`로 복사하고, RPi에서 `sudo sh /opt/homecam/publish-apk.sh <APK> <버전> [빌드 일자]`. 제안을 멈출 때는 `--remove`. 스크립트는 `install.sh`가 복사함(원문 `rpi-server/README.md` 5.12). 서명 키는 새로 만들지 않고 지금 공기계 앱을 서명한 키를 계속 쓴다(사용자 결정). 키가 바뀌면 앱을 지우고 다시 깔아야 해서 녹화·설정·비밀값이 지워지기 때문이다. 키 파일은 저장소 밖에 백업하고, 키가 없으면 빌드가 실패하게 한다. 경로와 비밀번호는 문서에 쓰지 않는다(PRT-10). 서명 방식 세부는 앱 담당이 정한다 | CFG-06, SEC-05 |
+| OPS-09 | 앱 업데이트 배포 절차 | PM이 새 APK를 RPi에 올린다: 이 PC에서 `scp`로 복사하고, RPi에서 `sudo sh /opt/homecam/publish-apk.sh <APK> <버전> [빌드 일자]`. 제안을 멈출 때는 `--remove`. 스크립트는 `install.sh`가 복사함(원문 `rpi-server/README.md` 5.12). 서명 키는 새로 만들지 않고 지금 공기계 앱을 서명한 키를 계속 쓴다(사용자 결정). 키가 바뀌면 앱을 지우고 다시 깔아야 해서 녹화·설정·비밀값이 지워지기 때문이다. 키 파일은 저장소 밖에 백업하고, 빌드는 저장소 밖 설정(`local.properties`)에서 키 경로를 읽으며 키가 없으면 실패한다. 업데이트 묶음은 `gradlew :app:otaPackage`로 만든다. 경로와 비밀번호는 문서에 쓰지 않는다(PRT-10). | CFG-06, SEC-05 |
 
 **OPS-08 구현 상황**
 - 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
@@ -766,6 +767,7 @@ flowchart LR
 | RT-33 | 크게 보기 | 스마트폰(Android Chrome)과 PC 브라우저에서 실시간·저화질 재생·고화질 이벤트 재생마다 시네마 뷰 켜고 끄기, 전체 보기 버튼과 두 번 누르기로 들어가고 나오기, 스마트폰 전체 보기 때 가로로 채움, Esc·뒤로 가기로 나와도 화면이 맞음(VIEW-09, WEB-08) |
 | RT-34 | 화면 회전 | 공기계를 거꾸로·옆으로 두고 0°·90°·180°·270°마다 실시간·저화질 재생·고화질 이벤트 재생·시네마 뷰·전체 보기에서 영상이 바로 섬. 90°·270°에서 영상 틀이 세로 비율. 한 스마트폰에서 바꾸면 다른 스마트폰·PC에도 같게 보임. 녹화 파일은 돌지 않음(VIEW-10, WEB-09) |
 | RT-35 | 테마 | 스마트폰과 PC에서 자동·라이트·다크를 고르고 로그인 화면과 각 탭에 적용됨. 다시 열어도 그 기기의 선택이 남고 다른 기기에는 영향 없음. 자동일 때 07:00·19:00을 지나면 1분 안에 바뀜. 새로고침 때 반대 테마로 깜빡이지 않음(VIEW-11, WEB-10) |
+| RT-36 | 웹 http 넘김 | 스마트폰과 PC에서 `https://`를 빼고 웹 포트 주소를 치면 HTTPS 로그인 화면으로 넘어감. 경로가 있어도 같은 경로로 넘어감. 평문 응답에 웹 화면·API 내용이 없음. 허브 HTTP 포트의 허브 경로는 그대로 동작(SEC-08, PRT-13) |
 | RT-40 | 양방향 통화 | 영상·음성 양방향, 공기계 스피커로 들림, 통화 중 녹화 계속, 허용이 꺼진 뒤 새 통화는 403이고 진행 중 통화는 유지(IFV-04) |
 | RT-41 | 마이크 넘겨받기 | 통화 시작·끝의 무음 1초 이내, 소리·영상 맞음, 통화 중 소리 감지 동작 |
 | RT-42 | 반향 | 스피커 최대 음량에서 스마트폰 쪽 되울림이 없거나 아주 작음 |
@@ -946,6 +948,8 @@ flowchart LR
 | d59 | 2026-12-05 | v36 | 앱 업데이트 세부: OPS-09 서명 키 유지, CAM-10 데이터 보존(`hasFragileUserData`, 공용 폴더 안 씀, RPi 설정 복원 범위 밖), RT-51 데이터 유지 확인 |
 | d60 | 2026-12-05 | v36 | WEB-01 버퍼 목표를 바뀌는 값으로(0.4~1.5초), SRV-03 시청자 대기열 바이트 기준, WEB-08·WEB-09 구현 세부(버튼·단축키, 대체 전체 보기, 방향 고정, 통화 때 나옴, `/api/view`, 저장 위치, 통화 화면 회전), IFW-03 |
 | d61 | 2026-12-05 | v37 | 앱 업데이트 통신 방향을 RPi → 공기계로(PM 결정): CAM-10, IFC-12, FLOW-08, SRV-10 구현 세부, WEB-05 단계 표시, OPS-09 올리는 절차, RT-51. WEB-10(테마) 추가, RT-35, 대응표 VIEW-11 |
+| d62 | 2026-12-05 | v37 | 앱 업데이트 앱 쪽 구현 반영: CAM-10 패키지·서명 확인과 SSE `update_request`, 새 APK를 올릴 때도 제안(SRV-10, FLOW-08), IFC-12 원문 위치, OPS-09 `local.properties`·`otaPackage` |
+| d63 | 2026-12-05 | v38 | PRT-13(웹 포트 http → https 리디렉션) 추가, RT-36, 대응표 SEC-08 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
@@ -1001,6 +1005,7 @@ flowchart LR
 | SEC-05 | DRV-04, IFH-02, IFH-04, PRT-05, PRT-10 | |
 | SEC-06 | 1.1절, PRT-01 | |
 | SEC-07 | SRV-02, IFW-04, PRT-11, PRT-12 | |
+| SEC-08 | PRT-13, RT-36 | 권장. 허브 HTTP 포트는 그대로 |
 | REL-01 | CAM-08, SRV-08, OPS-01 | |
 | REL-02 | CAM-08, OPS-02 | |
 | REL-03 | SRV-06, DRV-06, FLOW-05 | |
