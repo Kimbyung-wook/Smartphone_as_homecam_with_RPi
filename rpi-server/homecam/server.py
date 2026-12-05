@@ -341,20 +341,22 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state" and method in ("GET", "HEAD"):
             # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
-            return self.send_json(200, {**st, "view": app.view.get(), "ota": app.ota.web_status(st["camera"])})
+            view = app.view.get(st["camera"].get("upright_rotation"))
+            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"])})
         if path == "/api/diag" and method == "POST":
             return self.web_diag()
         if path == "/api/view":
+            upright = app.state.web_status()["camera"].get("upright_rotation")
             if method == "GET":
-                return self.send_json(200, app.view.get())
+                return self.send_json(200, app.view.get(upright))
             if method == "PUT":
                 body = self.read_json(1024)
                 if body is None:
                     return
-                out = app.view.set(body.get("rotation") if isinstance(body, dict) else None)
+                out = app.view.set(body.get("rotation") if isinstance(body, dict) else None, upright)
                 if out is None:
-                    return self.send_json(400, {"ok": False, "error": "회전은 0, 90, 180, 270 중 하나입니다"})
-                log.info("화면 회전 %d°", out["rotation"])
+                    return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나입니다"})
+                log.info("화면 회전 %s", "자동" if out["rotation"] == "auto" else f"{out['rotation']}°")
                 return self.send_json(200, out)
         if path == "/api/system" and method == "GET":
             return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})

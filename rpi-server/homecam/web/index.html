@@ -66,13 +66,14 @@
       <div class="field">
         <label for="rotation">화면 회전</label>
         <select id="rotation">
+          <option value="auto">자동 (공기계 자세)</option>
           <option value="0">0° (그대로)</option>
           <option value="90">90° (오른쪽으로)</option>
           <option value="180">180° (거꾸로)</option>
           <option value="270">270° (왼쪽으로)</option>
         </select>
       </div>
-      <p class="note">공기계를 옆이나 거꾸로 세워 둔 경우에 맞춥니다. 화면 표시만 돌리고 녹화 파일은 그대로입니다. 바로 저장되며 모든 스마트폰에 같이 적용됩니다. <span id="rotation-note"></span></p>
+      <p class="note">자동은 공기계를 눕히거나 거꾸로 달아도 공기계 자세를 보고 똑바로 돌립니다. 맞지 않으면 각도를 직접 고르세요. 화면 표시만 돌리고 녹화 파일은 그대로입니다. 바로 저장되며 모든 스마트폰에 같이 적용됩니다. <span id="rotation-auto"></span> <span id="rotation-note"></span></p>
       <div class="field">
         <label for="theme">테마</label>
         <select id="theme">
@@ -89,6 +90,13 @@
       <button type="button" class="primary" id="settings-save" disabled>저장</button>
     </div>
   </section>
+
+  <dialog id="mismatch-dialog" class="notice">
+    <h2>공기계가 다른 값으로 촬영 중입니다</h2>
+    <ul id="mismatch-list"></ul>
+    <p class="note">공기계가 설정한 값을 쓸 수 없어 대신 쓰는 값입니다. 설정 탭에서 다른 값을 고를 수 있습니다.</p>
+    <div class="form-actions"><button type="button" class="primary" id="mismatch-ok">확인</button></div>
+  </dialog>
 
   <section class="tab" id="tab-status">
     <div class="card"><h2>공기계</h2><dl class="kv" id="st-camera"></dl></div>

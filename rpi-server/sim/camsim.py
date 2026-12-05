@@ -10,6 +10,7 @@
 - POST /sim/update-approve          시뮬레이터 전용: 사람이 공기계에서 "업데이트"를 누른 흉내
 - GET  /lenses                      렌즈 목록. 설정 lens_id·zoom, 상태 lens_id·zoom·lens_missing
 - POST /sim/lens-remove {"id"}      시뮬레이터 전용: 렌즈 하나를 쓸 수 없게 됨(lens_missing 흉내)
+- POST /sim/orientation {"rotation"} 시뮬레이터 전용: 공기계 자세 흉내(status upright_rotation, null 가능)
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - 모든 요청에 X-Cam-Token
 
@@ -84,6 +85,7 @@ def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]
     return x["w"], x["h"]
 
 
+UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
 
@@ -237,6 +239,7 @@ class FakeCamera:
         hw, hh = applied_size(lens, "hq_sizes", cfg["hq_width"], cfg["hq_height"])
         lw, lh = applied_size(lens, "lq_sizes", cfg["lq_width"], cfg["lq_height"])
         return {"hq_width": hw, "hq_height": hh, "lq_width": lw, "lq_height": lh, "fps": cfg["fps"],
+                "upright_rotation": UPRIGHT,
                 "lens_id": want if have and want else default,
                 "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have}
 
@@ -492,6 +495,12 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/call/hangup":
                 cam.call_active = False
                 return self.send_json(200, {"ok": True})
+            if path == "/sim/orientation" and isinstance(body, dict) and body.get("rotation") in (0, 90, 180, 270, None):
+                global UPRIGHT
+                UPRIGHT = body["rotation"]
+                print(f"[sim] 공기계 자세: 똑바로 보려면 {UPRIGHT}° 돌림")
+                cam.publish("status", cam.status())
+                return self.send_json(200, {"rotation": UPRIGHT})
             if path == "/sim/lenses-ready" and isinstance(body, dict) and isinstance(body.get("ready"), bool):
                 global LENSES_READY
                 LENSES_READY = body["ready"]

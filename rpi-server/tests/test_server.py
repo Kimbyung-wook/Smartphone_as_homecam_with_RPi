@@ -153,14 +153,37 @@ class ServerTest(unittest.TestCase):
         ck = self.login()
         js = {**ck, "Content-Type": "application/json"}
         self.assertEqual(self.req("GET", "/api/view")[0], 401)
+        # 기본은 자동: 공기계가 알려 준 자세(camsim 0°)로 돌린다
+        s, j, _ = self.req("GET", "/api/view", headers=ck)
+        self.assertEqual((s, j["rotation"], j["effective"]), (200, "auto", 0))
         s, j, _ = self.req("PUT", "/api/view", {"rotation": 90}, js)
-        self.assertEqual((s, j), (200, {"rotation": 90}))
+        self.assertEqual((s, j["rotation"], j["effective"]), (200, 90, 90))
         s, j, _ = self.req("GET", "/api/state", headers=ck)
-        self.assertEqual(j["view"], {"rotation": 90})
-        for bad in (45, "90", True, None):
+        self.assertEqual((j["view"]["rotation"], j["view"]["effective"]), (90, 90))
+        for bad in (45, "90", "Auto", True, None):
             self.assertEqual(self.req("PUT", "/api/view", {"rotation": bad}, js)[0], 400)
-        s, j, _ = self.req("PUT", "/api/view", {"rotation": 0}, js)
-        self.assertEqual(j, {"rotation": 0})
+        port = int(self.cfg.camera_base_url.rsplit(":", 1)[1])
+
+        def orient(rot):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/sim/orientation", body=json.dumps({"rotation": rot}),
+                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            c.getresponse().read()
+            c.close()
+
+        try:
+            s, j, _ = self.req("PUT", "/api/view", {"rotation": "auto"}, js)
+            self.assertEqual((s, j["rotation"]), (200, "auto"))
+            orient(270)   # 공기계를 돌려 세움 → 자동이면 따라 돈다
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"]["effective"] == 270))
+            s, j, _ = self.req("PUT", "/api/view", {"rotation": 180}, js)
+            self.assertEqual(j["effective"], 180)                 # 수동이면 자세와 상관없이 고른 값
+            self.req("PUT", "/api/view", {"rotation": "auto"}, js)
+            orient(None)  # 자세를 모르면 0°
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"] == {"rotation": "auto", "effective": 0, "upright": None}))
+        finally:
+            orient(0)
+            self.req("PUT", "/api/view", {"rotation": "auto"}, js)
 
     def test_lens_select(self):
         # 렌즈 목록은 공기계 것을 그대로, 선택은 설정(lens_id·zoom), 상태에 지금 렌즈와 lens_missing

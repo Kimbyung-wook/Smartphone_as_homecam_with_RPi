@@ -209,3 +209,15 @@ nav.tabs button.on { color: var(--accent); font-weight: 600; }
 .call-controls button.off { background: rgba(255,255,255,.45); color: #000; }
 .call-controls button[hidden] { display: none; }
 .call-controls button.hangup { background: #d23b3b; }
+
+/* 실제 적용 값 알림 팝업 */
+dialog.notice {
+  max-width: min(92vw, 420px); border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--panel); color: var(--ink); padding: 14px 16px 6px;
+}
+dialog.notice::backdrop { background: rgba(0, 0, 0, .45); }
+dialog.notice h2 { font-size: 16px; margin: 0 0 8px; }
+dialog.notice ul { margin: 0; padding-left: 18px; font-size: 14px; }
+dialog.notice li { margin: 4px 0; }
+dialog.notice .note { color: var(--muted); font-size: 13px; }
+dialog.notice .form-actions { justify-content: flex-end; padding: 6px 0 8px; }

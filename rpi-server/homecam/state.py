@@ -88,6 +88,8 @@ CAMERA_INFO_KEYS = (
     "lens_id", "zoom", "lens_missing",
     # 공기계가 실제로 쓰는 크기·fps(설정과 다를 수 있음)
     "hq_width", "hq_height", "lq_width", "lq_height", "fps",
+    # 영상을 시계 방향으로 몇 도 돌리면 똑바로 보이는지(가속도 센서로 잰 공기계 자세, 화면 회전 자동에 씀)
+    "upright_rotation",
 )
 
 

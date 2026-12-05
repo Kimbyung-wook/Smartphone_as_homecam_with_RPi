@@ -706,7 +706,7 @@ async function pollState() {
   try {
     const s = await apiJson("/api/state");
     lastState = s;
-    if (s.view) viewRot.apply(s.view.rotation);
+    if (s.view) viewRot.apply(s.view);
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
     setDot("dot-motion", s.motion === "active" ? "motion" : "ok");
     setDot("dot-sound", s.sound === "detected" ? "sound" : "ok");
@@ -1197,6 +1197,64 @@ async function lensCard() {
 
 let settingsData = null;
 let onLensChange = () => {};
+
+// ---------------- 실제 적용 값 알림 ----------------
+// 공기계가 설정과 다른 값으로 찍고 있으면(지원하지 않는 크기·fps, 고른 렌즈를 못 엶) 팝업으로 알린다.
+// 문구는 그때 받은 값으로 만든다. 같은 차이는 이 기기에서 한 번만 띄우고, 차이가 없어지면 기록을 지운다
+const MISMATCH_KEY = "homecam.mismatchSeen";
+function camMismatch(cam, cfg) {
+  const out = [];
+  const size = (pre) => [cam[`${pre}_width`], cam[`${pre}_height`]];
+  for (const [pre, name] of [["lq", "저화질 해상도"], ["hq", "고화질 해상도"]]) {
+    const [w, h] = size(pre), [cw, ch] = [cfg[`${pre}_width`], cfg[`${pre}_height`]];
+    if (typeof w === "number" && typeof h === "number" && typeof cw === "number" && (w !== cw || h !== ch))
+      out.push(`${name}: 설정 ${cw}×${ch} → 실제 ${w}×${h}`);
+  }
+  if (typeof cam.fps === "number" && typeof cfg.fps === "number" && cam.fps !== cfg.fps)
+    out.push(`프레임: 설정 ${cfg.fps} fps → 실제 ${cam.fps} fps`);
+  if (cam.lens_missing === true) {
+    const nm = (id) => { const l = (lensList || []).find((x) => x.id === id); return l ? lensName(l) : (id || "기본 렌즈"); };
+    out.push(`렌즈: 고른 렌즈(${nm(cfg.lens_id)})를 열 수 없어 ${nm(cam.lens_id)}로 촬영`);
+  }
+  return out;
+}
+function showMismatch(items) {
+  const sig = JSON.stringify(items);
+  let seen = null;
+  try { seen = localStorage.getItem(MISMATCH_KEY); } catch (_) {}
+  if (!items.length) { try { localStorage.removeItem(MISMATCH_KEY); } catch (_) {} return; }
+  if (sig === seen) return;
+  try { localStorage.setItem(MISMATCH_KEY, sig); } catch (_) {}
+  const ul = $("mismatch-list");
+  ul.replaceChildren(...items.map((t) => { const li = document.createElement("li"); li.textContent = t; return li; }));
+  const dlg = $("mismatch-dialog");
+  if (dlg.showModal) { if (!dlg.open) dlg.showModal(); } else dlg.setAttribute("open", "");
+}
+$("mismatch-ok").addEventListener("click", () => { const d = $("mismatch-dialog"); d.close ? d.close() : d.removeAttribute("open"); });
+async function checkMismatchNow() {
+  if (!settingsData) return;
+  try { showMismatch(camMismatch((await apiJson("/api/state")).camera || {}, settingsData)); } catch (_) {}
+}
+// 저장 뒤: 공기계가 촬영을 다시 시작하는 동안은 예전 값이 보이므로 바로 띄우지 않는다.
+// 3초 뒤부터 2초마다 보고, 차이가 없으면 끝, 같은 차이가 세 번 이어지면 알린다(최대 약 25초)
+let mismatchWatch = 0;
+function watchMismatchAfterSave() {
+  const my = ++mismatchWatch;
+  let last = null, same = 0, tries = 0;
+  const tick = async () => {
+    if (my !== mismatchWatch || !settingsData) return;
+    let items = null;
+    try { items = camMismatch((await apiJson("/api/state")).camera || {}, settingsData); } catch (_) {}
+    if (items) {
+      if (!items.length) return showMismatch(items);
+      const sig = JSON.stringify(items);
+      same = sig === last ? same + 1 : 1; last = sig;
+      if (same >= 3) return showMismatch(items);
+    }
+    if (++tries < 12) setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 3000);
+}
 const SAVE_HINT = "공기계 설정은 저장을 눌러야 적용됩니다. 맨 아래 화면 카드는 고르면 바로 적용됩니다";
 // 공기계 설정과 다른 칸만 모은다(IFC-07: 바뀐 필드와 읽은 때의 version 만 보낸다)
 function settingsChanges() {
@@ -1278,13 +1336,6 @@ async function loadSettings() {
       row.append(span, input); fs.append(row);
       if (typeof b !== "string") {
         if (b.caps) capRows.push({ spec: b, row });
-        // 공기계가 설정과 다른 값으로 찍고 있으면 알린다(지원하지 않아 바꾼 경우)
-        const act = b.paths.map((p) => ctx.actual?.[p]);
-        if (b.caps && act.every((v) => typeof v === "number") && act.some((v, i) => v !== settingsData[b.paths[i]])) {
-          const n = document.createElement("p"); n.className = "note";
-          n.textContent = `지금 값: 실제 ${b.text(act)}, 설정 ${b.text(b.paths.map((p) => settingsData[p]))} (공기계가 설정 값을 지원하지 않아 바꿈)`;
-          fs.append(n);
-        }
       }
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
@@ -1295,6 +1346,7 @@ async function loadSettings() {
     updateSaveBar();
   };
   updateSaveBar();
+  checkMismatchNow();   // 설정 탭을 열 때 차이가 있으면 알림(같은 차이는 한 번만)
 }
 $("settings-reload").addEventListener("click", loadSettings);
 $("settings-save").addEventListener("click", async () => {
@@ -1306,6 +1358,7 @@ $("settings-save").addEventListener("click", async () => {
   try {
     settingsData = await apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out) });
     updateSaveBar(restart ? "저장했습니다. 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)" : "저장했습니다");
+    if (restart) watchMismatchAfterSave();
   } catch (e) {
     updateSaveBar(e.message === "login" ? "" : e.status === 409
       ? "다른 곳에서 먼저 바꿨습니다. 다시 읽기를 누른 뒤 저장하세요"
@@ -1317,16 +1370,24 @@ $("settings-save").addEventListener("click", async () => {
 // 둘 다 보여 주는 방식만 바꾼다. 실시간 연결(화질 바꾸기, 화면 숨김 때 끊기 WEB-01)은 그대로다
 const playerEl = $("player");
 
-// 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 2초마다 /api/state 로 맞춘다
+// 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 2초마다 /api/state 로 맞춘다.
+// 고른 값(choice)은 "auto" 또는 0·90·180·270. 자동이면 RPi가 공기계 자세로 정한 effective 로 돌린다
 const viewRot = {
-  rot: 0, side: false, applied: false,
-  apply(rot) {
+  rot: 0, side: false, applied: false, choice: "auto",
+  apply(v) {
+    if (!v) return;
+    const sel = $("rotation");
+    this.choice = v.rotation;
+    if (document.activeElement !== sel) sel.value = String(v.rotation);
+    const auto = v.rotation === "auto";
+    $("rotation-auto").textContent = !auto ? ""
+      : v.upright == null ? "공기계가 자세를 알려 주지 않아 0°로 보입니다(공기계 앱 업데이트가 필요할 수 있음)"
+      : `자동: 지금 ${v.effective}° 돌려 보는 중`;
+    const rot = v.effective;
     if (![0, 90, 180, 270].includes(rot) || (this.applied && rot === this.rot)) return;
     this.applied = true; this.rot = rot; this.side = rot === 90 || rot === 270;
     document.documentElement.style.setProperty("--rot", `${rot}deg`);
     for (const el of document.querySelectorAll(".rotatable")) el.classList.toggle("rot-side", this.side);
-    const sel = $("rotation");
-    if (document.activeElement !== sel) sel.value = String(rot);
     if (bigView.isFull()) bigView.lockOrientation();
   },
 };
@@ -1336,13 +1397,13 @@ $("rotation").addEventListener("change", async (e) => {
   try {
     const j = await apiJson("/api/view", {
       method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rotation: Number(e.target.value) }),
+      body: JSON.stringify({ rotation: e.target.value === "auto" ? "auto" : Number(e.target.value) }),
     });
-    viewRot.apply(j.rotation);
+    viewRot.apply(j);
     note.textContent = "저장했습니다";
   } catch (err) {
     if (err.message !== "login") note.textContent = `저장하지 못했습니다: ${err.message}`;
-    e.target.value = String(viewRot.rot);
+    e.target.value = String(viewRot.choice);
   }
 });
 
