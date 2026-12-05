@@ -69,6 +69,12 @@ class CameraPipeline(
         private set
     var audio: AudioCapture? = null
         private set
+    /** 카메라 센서 방향(SENSOR_ORIENTATION, 0·90·180·270)과 전면 여부. 자동 회전 계산에 쓴다 */
+    @Volatile var sensorOrientation = 0
+        private set
+    @Volatile var isFront = false
+        private set
+
     /** 이 파이프라인이 쓰는 fps */
     val fps: Int get() = cfg.fps
     var hqSize: Size? = null
@@ -107,6 +113,8 @@ class CameraPipeline(
             mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         }
         val chars = mgr.getCameraCharacteristics(camId).also { this.chars = it }
+        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+        isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         val sizes = map.getOutputSizes(MediaCodec::class.java).toList()
         val hqS = pickSize(sizes, listOf(Size(cfg.hqWidth, cfg.hqHeight), Size(1920, 1080), Size(1280, 720)))

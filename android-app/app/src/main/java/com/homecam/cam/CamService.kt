@@ -9,6 +9,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.Image
 import android.media.MediaMetadataRetriever
 import android.net.wifi.WifiManager
@@ -46,6 +50,7 @@ import com.homecam.cam.http.LiveSource
 import com.homecam.cam.media.CameraPipeline
 import com.homecam.cam.media.LensProbe
 import com.homecam.cam.core.LensInfo
+import com.homecam.cam.core.OrientationFilter
 import com.homecam.cam.core.Lenses
 import com.homecam.cam.media.LiveHub
 import com.homecam.cam.media.MuxerSegment
@@ -68,6 +73,8 @@ class CamService : Service(), CamBackend {
         private const val TAG = "Homecam"
         private const val CHANNEL_ID = "homecam"
         private const val TICK_MS = 1_000L
+        private const val ORIENTATION_PERIOD_US = 200_000
+        private const val ORIENTATION_BATCH_US = 2_000_000
 
         /** 화면에 보여줄 현재 상태(MainActivity가 1초마다 읽는다). */
         @Volatile var statusText: String = "대기"
@@ -99,6 +106,20 @@ class CamService : Service(), CamBackend {
     @Volatile private var lensChoice: Lenses.Choice? = null
     /** 이번 실행에서 계속 실패해 막은 렌즈 */
     private val blockedLenses = HashSet<String>()
+    /** 공기계 자세(자동 회전). 가속도 센서를 느리게(5Hz, 2초 묶어 받기) 읽는다 */
+    private val orientation = OrientationFilter()
+    @Volatile private var deviceOrientation: Int? = null
+    private var lastRotation: Int? = null
+    private val orientationListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            if (orientation.update(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())) {
+                deviceOrientation = orientation.orientation
+                Log.i(TAG, "device orientation ${orientation.orientation}")
+                pushStatusIfRotationChanged()
+            }
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
     @Volatile private var lqHub: LiveHub? = null
     @Volatile private var hqHub: LiveHub? = null
     @Volatile private var wallOffsetUs = 0L
@@ -192,6 +213,31 @@ class CamService : Service(), CamBackend {
             startPipeline()
             workHandler.postDelayed(::tick, TICK_MS)
         }
+        startOrientation()
+    }
+
+    private fun startOrientation() {
+        val sm = getSystemService(SensorManager::class.java)
+        val acc = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (acc == null) {
+            Log.w(TAG, "no accelerometer, rotation stays unknown")
+            return
+        }
+        sm.registerListener(orientationListener, acc, ORIENTATION_PERIOD_US, ORIENTATION_BATCH_US, workHandler)
+    }
+
+    /** 자동 회전에 쓰는 값. 지금 렌즈의 센서 방향과 전면 여부를 반영한다 */
+    private fun rotation(): Int? {
+        val p = pipeline ?: return null
+        return OrientationFilter.rotation(p.sensorOrientation, p.isFront, deviceOrientation)
+    }
+
+    private fun pushStatusIfRotationChanged() {
+        val r = rotation()
+        if (r != lastRotation) {
+            lastRotation = r
+            pushStatus()
+        }
     }
 
     private fun startServer() {
@@ -240,6 +286,8 @@ class CamService : Service(), CamBackend {
             p.start()
             pipeline = p
             if (changed) pushStatus()
+            // 렌즈(전면·후면, 센서 방향)가 바뀌면 회전 값도 바뀐다
+            workHandler.post { pushStatusIfRotationChanged() }
             wallOffsetUs = System.currentTimeMillis() * 1_000 - p.clockUs()
             p.lq?.onFormat = { tryCreateHubs() }
             p.hq?.onFormat = { tryCreateHubs() }
@@ -452,6 +500,8 @@ class CamService : Service(), CamBackend {
             put("lq_width", pp?.lqSize?.width ?: JSONObject.NULL)
             put("lq_height", pp?.lqSize?.height ?: JSONObject.NULL)
             put("fps", pp?.fps ?: JSONObject.NULL)
+            put("device_orientation", deviceOrientation ?: JSONObject.NULL)
+            put("rotation", rotation() ?: JSONObject.NULL)
             val lc = lensChoice
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)
@@ -553,6 +603,7 @@ class CamService : Service(), CamBackend {
         }
         running = false
         Log.i(TAG, "stop: $reason")
+        try { getSystemService(SensorManager::class.java)?.unregisterListener(orientationListener) } catch (_: Exception) {}
         UpdateManager.state.onChange = null
         if (::workHandler.isInitialized) {
             workHandler.removeCallbacksAndMessages(null)

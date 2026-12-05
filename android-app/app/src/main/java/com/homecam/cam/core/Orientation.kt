@@ -1,0 +1,74 @@
+package com.homecam.cam.core
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.roundToInt
+
+/**
+ * 가속도 센서 값으로 공기계 자세(세로 정방향 0, 시계 방향으로 돌린 각도 90·180·270)를 안정적으로 정한다(자동 회전).
+ * - 저역 통과 필터로 흔들림을 줄인다
+ * - 경계(45°)를 [HYSTERESIS_DEG]만큼 넘어야 다른 자세 후보가 된다
+ * - 후보가 [stableMs] 동안 이어져야 자세를 바꾼다
+ * - 누워 있으면(중력이 화면 쪽으로 쏠림) 마지막 자세를 유지한다
+ */
+class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: Float = 0.3f) {
+    private var gx = 0f
+    private var gy = 0f
+    private var gz = 0f
+    private var primed = false
+    private var candidate: Int? = null
+    private var candidateSinceMs = 0L
+
+    /** 지금 확정된 자세. 아직 모르면 null */
+    var orientation: Int? = null
+        private set
+
+    /** 센서 값(m/s², 기기 좌표)을 넣는다. 자세가 바뀌면 true */
+    fun update(x: Float, y: Float, z: Float, nowMs: Long): Boolean {
+        if (!primed) {
+            gx = x; gy = y; gz = z; primed = true
+        } else {
+            gx += alpha * (x - gx); gy += alpha * (y - gy); gz += alpha * (z - gz)
+        }
+        val raw = rawDegrees(gx, gy, gz) ?: run { candidate = null; return false }
+        val next = quantize(raw, orientation)
+        if (next == orientation) { candidate = null; return false }
+        if (next != candidate) { candidate = next; candidateSinceMs = nowMs; return false }
+        if (nowMs - candidateSinceMs < stableMs) return false
+        orientation = next
+        candidate = null
+        return true
+    }
+
+    companion object {
+        const val HYSTERESIS_DEG = 15
+
+        /**
+         * Android OrientationEventListener와 같은 식. 기기가 시계 방향으로 돈 각도(0~359).
+         * 누워 있으면(수평 성분이 수직 성분의 절반보다 작음) null.
+         */
+        fun rawDegrees(x: Float, y: Float, z: Float): Int? {
+            val ax = -x; val ay = -y; val az = -z
+            if ((ax * ax + ay * ay) * 4 < az * az) return null
+            val angle = Math.toDegrees(atan2(-ay.toDouble(), ax.toDouble())).roundToInt()
+            return ((90 - angle) % 360 + 360) % 360
+        }
+
+        /** 가장 가까운 90° 배수. 지금 자세가 있으면 그 자세 쪽 경계를 [HYSTERESIS_DEG]만큼 넓힌다. */
+        fun quantize(deg: Int, current: Int?): Int {
+            if (current != null && angleDiff(deg, current) <= 45 + HYSTERESIS_DEG) return current
+            return ((deg + 45) / 90 % 4) * 90
+        }
+
+        private fun angleDiff(a: Int, b: Int): Int { val d = abs(a - b) % 360; return if (d > 180) 360 - d else d }
+
+        /**
+         * 영상을 똑바로 보려면 화면에서 시계 방향으로 돌릴 각도(JPEG_ORIENTATION과 같은 식).
+         * 후면: (센서 방향 + 자세), 전면: (센서 방향 - 자세). 자세를 모르면 null.
+         */
+        fun rotation(sensorOrientation: Int, front: Boolean, device: Int?): Int? {
+            if (device == null) return null
+            return if (front) ((sensorOrientation - device) % 360 + 360) % 360 else (sensorOrientation + device) % 360
+        }
+    }
+}

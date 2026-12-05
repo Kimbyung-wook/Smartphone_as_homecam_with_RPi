@@ -148,12 +148,19 @@ flowchart LR
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
  "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
+ "device_orientation": 0, "rotation": 90,
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
+- `rotation`: 지금 렌즈 영상을 똑바로 보려면 화면에서 시계 방향으로 돌릴 각도(0, 90, 180, 270). 공기계 자세, 카메라 센서 방향, 전면·후면을 공기계가 계산한 값이다. 웹 화면 회전 "자동"은 이 값을 실시간과 녹화 재생에 그대로 쓴다
+- `device_orientation`: 공기계 자세. 세로 정방향 0, 시계 방향으로 돌린 각도(90, 180, 270). 참고용
+  - 가속도 센서를 5Hz로 읽어 흔들림을 걸러 낸다. 새 자세가 2초 이어져야 바뀐다. 바닥에 누우면 마지막 값을 유지한다
+  - 앱이 켜진 뒤 아직 세워진 적이 없으면 둘 다 null(웹은 0으로 본다)
+  - `rotation`이 바뀌면(자세나 렌즈가 바뀜) SSE `status`를 바로 보낸다
+- 녹화 파일과 실시간 fMP4에는 회전 정보를 넣지 않는다. 넣으면 브라우저가 스스로 돌려 웹의 수동 회전과 겹치기 때문이다. 녹화한 뒤 자세가 바뀌면 지난 녹화도 지금 `rotation`으로 돌아간다
 - `lens_id`, `zoom`: 지금 실제로 쓰는 렌즈와 줌(CAM-11). 렌즈 시험이 끝나기 전에는 null
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
@@ -364,6 +371,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-05에 `rotation`, `device_orientation` 추가(PM 요청, 웹 화면 회전 "자동"). 녹화·실시간 파일에는 회전 정보를 넣지 않음 |
 | 2026-12-05 | IFC-07 저화질 기본 크기를 848×480에서 720×480으로 바꿈(PM 결정. 실제 공기계가 848×480을 지원하지 않음). 저장된 값은 그대로 |
 | 2026-12-05 | IFC-07 `GET /lenses`에 렌즈별 `hq_sizes`·`lq_sizes`(크기와 fps) 추가, IFC-05에 실제 `hq_width`·`hq_height`·`lq_width`·`lq_height`·`fps` 추가(PM 요청, 웹 설정 콤보박스). 렌즈 시험은 앱 업데이트마다 하지 않음 |
 | 2026-12-05 | IFC-07 렌즈 선택 추가: `GET /lenses`, 설정 `lens_id`·`zoom`, IFC-05 `lens_id`·`zoom`·`lens_missing`. RPi 담당과 합의(PM 요청, CAM-11) |
