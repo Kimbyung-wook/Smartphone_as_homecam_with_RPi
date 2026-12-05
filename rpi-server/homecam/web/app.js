@@ -254,6 +254,7 @@ const player = {
     const gaps = [];   // 최근 10초 동안 데이터가 온 간격(초)
     let lastAt = 0;
     let started = false;
+    let offsetSet = false;
     const pump = () => {
       if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
       const b = ranges();
@@ -277,6 +278,18 @@ const player = {
         if (video.currentTime - b.start(0) > 30) { sb.remove(b.start(0), video.currentTime - 10); return; }
       }
       if (!pending.length) return;
+      if (offsetSet === false) {
+        // 첫 append 전: 트랙별 첫 조각 시각을 알 때까지 모았다가 그만큼 당겨 0초 근처에 놓는다(fmp4StartTime 설명)
+        const head = pending.length === 1 ? pending[0] : concat(pending);
+        pending.splice(0, pending.length, head);
+        const t = fmp4StartTime(head);
+        if (t === undefined && head.byteLength < 4 * 1024 * 1024) return;   // 더 받는다
+        offsetSet = true;
+        if (typeof t === "number" && t > 0) {
+          try { sb.timestampOffset = -t; } catch (e) { diag.add("offset-fail", { name: e.name }); }
+        }
+        diag.info.tsStart = typeof t === "number" ? +t.toFixed(3) : String(t);
+      }
       const chunk = pending.length === 1 ? pending.shift() : concat(pending.splice(0));
       if (diag.info.firstAppend == null) {   // 진단: 첫 append 크기와 앞 박스(ftyp 로 시작해야 함)
         const h = new DataView(chunk.buffer, chunk.byteOffset, Math.min(chunk.byteLength, 8));
@@ -299,7 +312,9 @@ const player = {
       // 처음에는 받은 끝보다 버퍼 목표만큼 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
       const target = liveTarget(gaps);
       if (b.length && this.timing.T.frame == null) { mark("frame"); diag.add("frame"); }
-      if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(target, 0.5)) {
+      // 받은 구간이 생기면 바로 시작 위치로 옮기고 재생한다(첫 프레임이나 버퍼 쌓임을 기다리지 않는다.
+      // 버퍼는 재생하면서 목표까지 자란다: 받은 끝 − 목표 가 구간 시작보다 앞이면 구간 시작에서 시작)
+      if (!started && b.length) {
         started = true;
         video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - target);
         diag.add("start");
@@ -365,6 +380,59 @@ const player = {
     this.playFile(`/api/media/${encodeURIComponent(ev.hq_id)}`, 0);
   },
 };
+
+// 공기계 fMP4 앞부분(init + 첫 조각들)에서 트랙별 첫 조각 시작 시각(초) 중 가장 이른 값을 찾는다.
+// 공기계 타임스탬프는 앱을 켠 뒤 시간(수백~수천 초)이라, 그대로 넣으면 재생 위치 0초가 받은 구간 밖이다.
+// 일부 Android Chrome 은 그 상태에서 첫 프레임을 내지 않아 시작 위치를 옮길 계기가 없다.
+// 그래서 SourceBuffer.timestampOffset 으로 첫 조각을 0초 근처에 놓는다(영상·소리 같은 값만큼 옮기므로 싱크는 그대로).
+// 반환: 초(찾음), undefined(데이터가 더 필요), null(찾을 수 없음)
+function fmp4StartTime(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const type = (o) => String.fromCharCode(u8[o + 4], u8[o + 5], u8[o + 6], u8[o + 7]);
+  const kids = (s, e, cb) => {   // 박스 [s,e) 안의 자식 박스
+    for (let o = s; o + 8 <= e;) {
+      const size = dv.getUint32(o);
+      if (size < 8 || o + size > e) return;
+      cb(type(o), o + 8, o + size);
+      o += size;
+    }
+  };
+  const scale = {}, first = {};
+  let moov = false, moofs = 0;
+  for (let o = 0; o + 8 <= u8.byteLength;) {
+    const size = dv.getUint32(o), t = type(o);
+    if (size < 8) return null;
+    if (o + size > u8.byteLength) break;   // 아직 다 오지 않은 박스
+    if (t === "moov") {
+      moov = true;
+      kids(o + 8, o + size, (tt, s, e) => {
+        if (tt !== "trak") return;
+        let id = null, ts = null;
+        kids(s, e, (t2, s2, e2) => {
+          if (t2 === "tkhd") id = dv.getUint32(s2 + (u8[s2] === 1 ? 20 : 12));
+          if (t2 === "mdia") kids(s2, e2, (t3, s3) => { if (t3 === "mdhd") ts = dv.getUint32(s3 + (u8[s3] === 1 ? 20 : 12)); });
+        });
+        if (id != null && ts) scale[id] = ts;
+      });
+    } else if (t === "moof" && moov) {
+      moofs++;
+      kids(o + 8, o + size, (tt, s, e) => {
+        if (tt !== "traf") return;
+        let id = null, base = null;
+        kids(s, e, (t2, s2) => {
+          if (t2 === "tfhd") id = dv.getUint32(s2 + 4);
+          if (t2 === "tfdt") base = u8[s2] === 1 ? Number(dv.getBigUint64(s2 + 4)) : dv.getUint32(s2 + 4);
+        });
+        if (id != null && base != null && scale[id] && first[id] == null) first[id] = base / scale[id];
+      });
+    }
+    o += size;
+  }
+  const ids = Object.keys(scale), got = Object.values(first);
+  if (moov && ids.length && got.length === ids.length) return Math.min(...got);   // 모든 트랙의 첫 조각을 봄
+  if (moofs >= 8) return got.length ? Math.min(...got) : null;                     // 한 트랙만 오는 스트림
+  return undefined;
+}
 
 function concat(parts) {
   const n = parts.reduce((a, p) => a + p.byteLength, 0), out = new Uint8Array(n);
