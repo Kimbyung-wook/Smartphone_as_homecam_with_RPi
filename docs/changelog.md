@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### 자세 감지 진단 값 (design d95, 앱 담당)
+- [앱] IFC-05 상태에 `orientation_state`(ok, flat, waiting, no_sensor)를 넣음(PM 결정). 0.3.2 실기에서 자세 값이 null로 나온 원인을 가리기 위함. 실기 확인 전
+
 ### 드라이버 0.3.2 (design d94, Edge 담당)
 - [Edge] 드라이버 버전 표기 0.3.2(루트 VERSION과 맞춤). `rpiAddress` 설명과 `edge-driver/README.md`의 포트를 8081로 고침. 스텁 59개, RPi 서버 0.3.2 상대 연동 시험 18개 통과. 인터페이스 변경 없음. 허브 설치는 CLI 로그인 대기
 
