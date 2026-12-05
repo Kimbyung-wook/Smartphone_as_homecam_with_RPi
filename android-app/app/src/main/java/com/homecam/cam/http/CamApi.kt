@@ -2,6 +2,8 @@ package com.homecam.cam.http
 
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.ConfigException
+import com.homecam.cam.core.LensInfo
+import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Quality
 import com.homecam.cam.core.Recording
 import com.homecam.cam.core.UpdateOffer
@@ -23,6 +25,8 @@ interface CamBackend {
     fun config(): CamConfig
     /** 검증이 끝난 새 설정을 적용하고 저장한다. */
     fun applyConfig(c: CamConfig)
+    /** 쓸 수 있는 렌즈 목록(IFC-07). 첫 시작 때 렌즈를 시험하는 동안은 null. */
+    fun lenses(): List<LensInfo>?
     fun callEnabled(): Boolean
     fun setCallEnabled(enabled: Boolean)
     fun recordings(q: Quality, fromMs: Long, toMs: Long): List<Recording>
@@ -93,6 +97,10 @@ class CamApi(
                 "PUT" -> putConfig(JSONObject(req.bodyText()))
                 else -> Response.error(405, "method_not_allowed")
             }
+            p == "/lenses" -> only(req, "GET") {
+                val l = backend.lenses() ?: return Response.error(503, "lenses_not_ready")
+                Response.json(200, Lenses.toJson(l).toString())
+            }
             p == "/call-enable" -> when (req.method) {
                 "GET" -> Response.json(200, """{"enabled":${backend.callEnabled()}}""")
                 "PUT" -> {
@@ -137,7 +145,21 @@ class CamApi(
             if (v.toInt() != cur.version) return Response.error(409, "config_version_conflict")
             patch.remove("version")
         }
-        val next = CamConfig.merge(cur, patch).copy(version = cur.version + 1)
+        var next = CamConfig.merge(cur, patch).copy(version = cur.version + 1)
+        if (patch.has("lens_id") || patch.has("zoom")) {
+            val list = backend.lenses() ?: return Response.error(503, "lenses_not_ready")
+            if (next.lensId.isNotEmpty() && list.none { it.id == next.lensId }) {
+                // 저장된 렌즈가 사라진 상태에서 줌만 보낸 경우는 기본 렌즈 기준으로 검사한다
+                if (patch.has("lens_id")) return Response.error(400, "lens_unknown")
+            }
+            val lens = Lenses.resolve(list, next.lensId, next.zoom)!!.lens
+            next = if (patch.has("zoom")) {
+                if (next.zoom < lens.zoomMin || next.zoom > lens.zoomMax) return Response.error(400, "out_of_range:zoom")
+                next
+            } else if (next.lensId != cur.lensId) {
+                next.copy(zoom = lens.clampZoom(1.0))
+            } else next
+        }
         backend.applyConfig(next)
         Response.json(200, next.toJson().toString())
     }

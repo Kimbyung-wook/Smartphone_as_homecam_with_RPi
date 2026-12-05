@@ -44,6 +44,9 @@ import com.homecam.cam.http.CamBackend
 import com.homecam.cam.http.HttpServer
 import com.homecam.cam.http.LiveSource
 import com.homecam.cam.media.CameraPipeline
+import com.homecam.cam.media.LensProbe
+import com.homecam.cam.core.LensInfo
+import com.homecam.cam.core.Lenses
 import com.homecam.cam.media.LiveHub
 import com.homecam.cam.media.MuxerSegment
 import org.json.JSONObject
@@ -90,6 +93,12 @@ class CamService : Service(), CamBackend {
     private lateinit var workHandler: Handler
     private var server: HttpServer? = null
     @Volatile private var pipeline: CameraPipeline? = null
+    /** 쓸 수 있는 렌즈(CAM-11). 시험이 끝나기 전에는 null */
+    @Volatile private var lensList: List<LensInfo>? = null
+    /** 지금 파이프라인이 쓰는 렌즈와 줌, 설정한 렌즈를 못 써서 기본 렌즈로 바꿨는지 */
+    @Volatile private var lensChoice: Lenses.Choice? = null
+    /** 이번 실행에서 계속 실패해 막은 렌즈 */
+    private val blockedLenses = HashSet<String>()
     @Volatile private var lqHub: LiveHub? = null
     @Volatile private var hqHub: LiveHub? = null
     @Volatile private var wallOffsetUs = 0L
@@ -176,6 +185,10 @@ class CamService : Service(), CamBackend {
             index.scan()
             runRetention()
             startServer()
+            lensList = try { LensProbe(this).loadOrProbe(cfg) } catch (e: Exception) {
+                Log.e(TAG, "lens probe failed", e)
+                null
+            }
             startPipeline()
             workHandler.postDelayed(::tick, TICK_MS)
         }
@@ -208,6 +221,8 @@ class CamService : Service(), CamBackend {
     private fun startPipeline() {
         val c = cfg
         val withHq = thermal.hqAllowed || !c.thermalGuard
+        val choice = lensList?.let { Lenses.resolve(it, c.lensId, c.zoom, blockedLenses) }
+        if (choice?.missing == true) Log.w(TAG, "lens ${c.lensId} not usable, using ${choice.lens.id}")
         val p = CameraPipeline(
             context = this, cfg = c, withHq = withHq,
             hqSink = { pk -> onHqPacket(pk) },
@@ -216,10 +231,15 @@ class CamService : Service(), CamBackend {
             pcmTap = ::onPcm,
             onFrame = ::onFrame,
             onError = { code -> workHandler.post { onPipelineError(code) } },
+            cameraId = choice?.lens?.cameraId,
+            zoom = choice?.zoom ?: 1.0,
         )
         try {
+            val changed = lensChoice != choice
+            lensChoice = choice
             p.start()
             pipeline = p
+            if (changed) pushStatus()
             wallOffsetUs = System.currentTimeMillis() * 1_000 - p.clockUs()
             p.lq?.onFormat = { tryCreateHubs() }
             p.hq?.onFormat = { tryCreateHubs() }
@@ -256,6 +276,11 @@ class CamService : Service(), CamBackend {
         if (!running) return
         Log.w(TAG, "pipeline error: $code")
         pipelineErrors++
+        // 기본이 아닌 렌즈가 계속 실패하면 이번 실행 동안 막고 기본 렌즈로 찍는다(status lens_missing)
+        val lc = lensChoice
+        if (lc != null && !lc.lens.isDefault && pipelineErrors >= 2 && blockedLenses.add(lc.lens.id)) {
+            Log.w(TAG, "lens ${lc.lens.id} blocked after errors")
+        }
         stopPipeline()
         val delay = minOf(60_000L, 5_000L * pipelineErrors)
         statusText = "카메라 오류($code). ${delay / 1000}초 뒤 다시 시도"
@@ -420,6 +445,10 @@ class CamService : Service(), CamBackend {
             put("lq_fps", lqFps)
             put("hq_fps", hqFps)
             put("camera_running", pipeline != null)
+            val lc = lensChoice
+            put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
+            put("zoom", lc?.zoom ?: JSONObject.NULL)
+            put("lens_missing", lc?.missing ?: false)
             update.toStatus(this)
         }
     }
@@ -431,10 +460,22 @@ class CamService : Service(), CamBackend {
         cfg = c
         configStore.save(c)
         if (old.needsPipelineRestart(c) || old.thermalGuard != c.thermalGuard) {
+            if (old.lensId != c.lensId) workHandler.post { blockedLenses.clear() }
             workHandler.post { restartPipeline() }
+        } else if (old.zoom != c.zoom) {
+            // 줌만 바뀌면 파이프라인을 다시 만들지 않는다
+            workHandler.post {
+                val lc = lensChoice ?: return@post
+                val z = if (lc.missing) lc.zoom else lc.lens.clampZoom(c.zoom)
+                pipeline?.setZoom(z)
+                lensChoice = lc.copy(zoom = z)
+                pushStatus()
+            }
         }
         workHandler.post { runRetention() }
     }
+
+    override fun lenses(): List<LensInfo>? = lensList
 
     override fun callEnabled(): Boolean = callEnabled
 

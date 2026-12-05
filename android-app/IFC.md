@@ -70,6 +70,7 @@ flowchart LR
 | IFC-05 | `GET /status` | 상태 |
 | IFC-06 | `GET`/`PUT /call-enable` | 영상통화 허용 |
 | IFC-07 | `GET`/`PUT /config` | 설정 |
+| IFC-07 | `GET /lenses` | 쓸 수 있는 렌즈 목록(CAM-11) |
 | IFV-01 | `POST /call/offer` | WebRTC 통화 시작(SDP 교환) |
 | IFV-01 | `POST /call/hangup` | 통화 종료 |
 | IFC-12 | `PUT /update/offer` | 앱 새 버전 제안 |
@@ -145,11 +146,15 @@ flowchart LR
  "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
  "hq_enabled": true, "call_enabled": false, "call_active": false,
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
+ "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
+- `lens_id`, `zoom`: 지금 실제로 쓰는 렌즈와 줌(CAM-11). 렌즈 시험이 끝나기 전에는 null
+- `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
+- 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
 - 값이 없으면 null
 
 ### IFC-06 영상통화 허용: `GET`/`PUT /call-enable`
@@ -188,8 +193,39 @@ flowchart LR
 | `sound_threshold_dbfs` | -35 | -90~0 | 소리 문턱(TBD-14) |
 | `sound_min_ms` | 500 | 100~10000 | 문턱을 넘어야 하는 시간 |
 | `thermal_guard` | true | — | 과열 시 고화질 인코더 끄기(HW-01) |
+| `lens_id` | `""` | `GET /lenses`의 `id`, 또는 `""` | 렌즈(CAM-11). `""`는 기본 렌즈 |
+| `zoom` | 1.0 | 고른 렌즈의 `zoom_min`~`zoom_max` | 줌 배율 |
 
-- 화질 항목(`hq_*`, `lq_*`, `fps`)과 `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
+- 화질 항목(`hq_*`, `lq_*`, `fps`), `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
+- `zoom`만 바꾸면 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다.
+- 렌즈 필드 검사
+  - 목록에 없는 `lens_id`: 400 `lens_unknown`
+  - 고른 렌즈 범위 밖 `zoom`: 400 `out_of_range:zoom`
+  - `lens_id`만 바꾸고 `zoom`을 보내지 않으면 `zoom`은 1.0을 새 렌즈 범위에 맞춘 값이 된다
+  - 렌즈 시험 중에 `lens_id`나 `zoom`을 보내면 503 `lenses_not_ready`. 다른 필드는 그대로 받는다
+
+#### `GET /lenses`
+- 이 공기계에서 실제로 쓸 수 있는 렌즈만 돌려준다. 순서는 후면, 전면, 그 밖. 같은 방향 안에서는 화각이 넓은 것부터. 웹은 이 순서로 보여 준다.
+```json
+{"lenses": [
+ {"id": "cam-2", "facing": "back", "kind": "ultrawide", "zoom_min": 1.0, "zoom_max": 4.0, "focal_mm": 2.2, "equiv_mm": 13.0, "optical_x": 0.5, "default": false},
+ {"id": "cam-0", "facing": "back", "kind": "wide", "zoom_min": 1.0, "zoom_max": 8.0, "focal_mm": 6.7, "equiv_mm": 24.2, "optical_x": 1.0, "default": true},
+ {"id": "cam-1", "facing": "front", "kind": "wide", "zoom_min": 1.0, "zoom_max": 4.0, "focal_mm": 3.2, "equiv_mm": 17.3, "optical_x": 1.0, "default": false}]}
+```
+| 필드 | 뜻 |
+|---|---|
+| `id` | `cam-<카메라 ID>`. `[a-z0-9._-]` 64자 이하. 같은 기기면 앱을 다시 켜도 같다 |
+| `facing` | `back`, `front`, `external` |
+| `kind` | `ultrawide`(`optical_x` 0.8 미만), `wide`, `tele`(1.5 넘음), `other`(배율을 모름) |
+| `zoom_min`, `zoom_max` | 그 렌즈의 줌 배율 범위. 1보다 작을 수 있다(논리 카메라가 줌으로 초광각으로 바꾸는 기종) |
+| `focal_mm`, `equiv_mm` | 초점거리, 35mm 환산 초점거리. 모르면 생략 |
+| `optical_x` | 같은 방향 기본 렌즈 대비 광학 배율(35mm 환산 초점거리 비). 웹에 "망원 10배"처럼 보일 때 쓴다. 모르면 생략 |
+| `default` | `lens_id` `""`일 때 쓰는 렌즈. 하나만 true. 공개 후면 카메라 중 첫 번째 |
+
+- 렌즈 찾기
+  - 후보: 공개 카메라, 논리 카메라에 속한 물리 카메라, 공개 목록에 없는 카메라 ID(숨겨진 렌즈) 중 특성을 읽을 수 있는 것. 특성이 같은 후보는 하나만 남긴다(공개 카메라 우선)
+  - 후보마다 카메라를 실제로 열어 저화질·고화질 인코더 둘 다 4초 안에 영상이 나오는지 시험한다. 통과한 것만 넣는다
+  - 시험은 기기 빌드와 앱 버전마다 한 번 하고 결과를 공기계에 저장한다. 그동안(첫 시작 때 몇 초에서 수십 초) 카메라 시작이 늦고, `GET /lenses`는 503 `lenses_not_ready`
 - 보관 항목을 바꾸면 바로 정리한다.
 
 ### IFV-01 영상통화 시그널링: `POST /call/offer`, `POST /call/hangup`
@@ -317,6 +353,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-07 렌즈 선택 추가: `GET /lenses`, 설정 `lens_id`·`zoom`, IFC-05 `lens_id`·`zoom`·`lens_missing`. RPi 담당과 합의(PM 요청, CAM-11) |
 
 ## 6. 요구사항과 설계 대응
 | 요구 | 설계 |
@@ -331,6 +368,7 @@ sequenceDiagram
 | REL-03(통화 허용 기준값은 RPi) | IFC-06 |
 | STO-05(녹화 id) | IFC-03 |
 | CAP-05(움직임 민감도), HW-01(과열) | IFC-07 |
+| CAP-07(렌즈 선택) | IFC-07 `GET /lenses`·`lens_id`·`zoom`, IFC-05 `lens_*` |
 | 설정·상태 화면 | IFC-05, IFC-07 |
 | 보안(토큰, 공기계 주소, HTTPS) | IFC-09, IFC-10, IFV-01 제약 |
 | CFG-06(앱 업데이트, 사람 승인) | IFC-12, IFC-05 `update_*` |

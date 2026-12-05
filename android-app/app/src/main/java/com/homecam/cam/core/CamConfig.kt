@@ -17,6 +17,9 @@ data class CamConfig(
     val lqHeight: Int = 480,
     val lqBitrate: Int = 500_000,
     val fps: Int = 30,
+    // 렌즈(CAM-11). lensId ""는 기본 렌즈. 렌즈를 바꾸면 파이프라인을 다시 시작하고, 줌만 바꾸면 다시 시작하지 않는다.
+    val lensId: String = "",
+    val zoom: Double = 1.0,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -43,6 +46,7 @@ data class CamConfig(
         put("hq_width", hqWidth); put("hq_height", hqHeight); put("hq_bitrate", hqBitrate)
         put("lq_width", lqWidth); put("lq_height", lqHeight); put("lq_bitrate", lqBitrate)
         put("fps", fps)
+        put("lens_id", lensId); put("zoom", zoom)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -58,7 +62,7 @@ data class CamConfig(
     fun needsPipelineRestart(other: CamConfig): Boolean =
         hqWidth != other.hqWidth || hqHeight != other.hqHeight || hqBitrate != other.hqBitrate ||
             lqWidth != other.lqWidth || lqHeight != other.lqHeight || lqBitrate != other.lqBitrate ||
-            fps != other.fps
+            fps != other.fps || lensId != other.lensId
 
     val totalQuotaBytes: Long get() = (totalQuotaGb * GB).toLong()
     val lqQuotaBytes: Long get() = (lqQuotaGb * GB).toLong()
@@ -87,6 +91,9 @@ data class CamConfig(
                     "lq_height" -> c.copy(lqHeight = patch.int(key, 240, 1080))
                     "lq_bitrate" -> c.copy(lqBitrate = patch.int(key, 100_000, 4_000_000))
                     "fps" -> c.copy(fps = patch.int(key, 10, 30))
+                    "lens_id" -> c.copy(lensId = patch.lensId(key))
+                    // 고른 렌즈의 범위 검사는 렌즈 목록을 아는 CamApi가 한다
+                    "zoom" -> c.copy(zoom = patch.dbl(key, 0.1, 100.0))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))
@@ -134,6 +141,14 @@ data class CamConfig(
             val d = v.toDouble()
             if (d.isNaN() || d < min || d > max) throw ConfigException("out_of_range:$key")
             return d
+        }
+
+        private fun JSONObject.lensId(key: String): String {
+            val s = opt(key) as? String ?: throw ConfigException("not_string:$key")
+            if (s.length > 64 || !s.all { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == '-' }) {
+                throw ConfigException("lens_unknown")
+            }
+            return s
         }
 
         private fun JSONObject.bool(key: String): Boolean =

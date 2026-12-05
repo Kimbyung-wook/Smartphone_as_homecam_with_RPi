@@ -1,6 +1,8 @@
 package com.homecam.cam
 
 import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.LensInfo
+import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Quality
 import com.homecam.cam.core.Recording
 import com.homecam.cam.core.UpdateStage
@@ -43,6 +45,8 @@ class FakeBackend : CamBackend {
     override fun status() = JSONObject().put("ok", true).put("call_enabled", enabled)
     override fun config() = cfg
     override fun applyConfig(c: CamConfig) { cfg = c }
+    var lensList: List<LensInfo>? = Lenses.build(LensTest.S21_LIKE)
+    override fun lenses() = lensList
     override fun callEnabled() = enabled
     override fun setCallEnabled(enabled: Boolean) { this.enabled = enabled }
     override fun recordings(q: Quality, fromMs: Long, toMs: Long) =
@@ -131,6 +135,30 @@ class ApiTest {
         assertEquals("out_of_range:fps", JSONObject(bad.body).getString("error"))
         assertEquals(400, call("PUT", "/config", "not json").code)
         assertEquals(70, backend.cfg.motionSensitivity)
+    }
+
+    @Test fun lensListAndSelection() {
+        val l = JSONObject(call("GET", "/lenses").body).getJSONArray("lenses")
+        assertEquals("cam-0", l.getJSONObject(1).getString("id"))
+        assertTrue(l.getJSONObject(1).getBoolean("default"))
+        assertEquals("ultrawide", l.getJSONObject(0).getString("kind"))
+        // 목록에 없는 렌즈, 형식이 틀린 렌즈
+        assertEquals("lens_unknown", JSONObject(call("PUT", "/config", """{"lens_id":"cam-9"}""").body).getString("error"))
+        assertEquals(400, call("PUT", "/config", """{"lens_id":"CAM 0"}""").code)
+        // 줌은 고른 렌즈 범위 안에서만
+        assertEquals("out_of_range:zoom", JSONObject(call("PUT", "/config", """{"lens_id":"cam-52","zoom":1.0}""").body).getString("error"))
+        assertEquals(200, call("PUT", "/config", """{"zoom":4.0}""").code)
+        // 렌즈만 바꾸면 줌은 1.0을 새 렌즈 범위에 맞춘 값으로 돌아간다
+        val r = JSONObject(call("PUT", "/config", """{"lens_id":"cam-52"}""").body)
+        assertEquals("cam-52", r.getString("lens_id"))
+        assertEquals(10.0, r.getDouble("zoom"), 0.0)
+        assertEquals(200, call("PUT", "/config", """{"lens_id":"","zoom":2.0}""").code)
+        assertEquals(2.0, backend.cfg.zoom, 0.0)
+        // 렌즈 시험 중
+        backend.lensList = null
+        assertEquals(503, call("GET", "/lenses").code)
+        assertEquals(503, call("PUT", "/config", """{"zoom":1.0}""").code)
+        assertEquals(200, call("PUT", "/config", """{"fps":20}""").code)
     }
 
     @Test fun callEnableAndOffer() {

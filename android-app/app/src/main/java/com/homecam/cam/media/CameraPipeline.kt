@@ -15,6 +15,8 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
@@ -42,7 +44,17 @@ class CameraPipeline(
     private val pcmTap: (ShortArray, Int, Int) -> Unit,
     private val onFrame: (Image) -> Unit,
     private val onError: (String) -> Unit,
+    /** 열 카메라 ID(CAM-11). null이면 공개 후면 카메라 중 첫 번째 */
+    private val cameraId: String? = null,
+    /** 줌 배율. 렌즈가 지원하는 범위로 맞춘다 */
+    zoom: Double = 1.0,
+    /** false면 마이크를 열지 않는다(렌즈 시험용) */
+    private val withAudio: Boolean = true,
 ) {
+    @Volatile private var zoom = zoom
+    private var chars: CameraCharacteristics? = null
+    private var device: CameraDevice? = null
+    private var surfaces: List<android.view.Surface> = emptyList()
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
     private val analysisThread = HandlerThread("analysis").apply { start() }
@@ -89,10 +101,10 @@ class CameraPipeline(
     @SuppressLint("MissingPermission")
     fun start() {
         val mgr = context.getSystemService(CameraManager::class.java)
-        val camId = mgr.cameraIdList.first {
+        val camId = cameraId ?: mgr.cameraIdList.first {
             mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         }
-        val chars = mgr.getCameraCharacteristics(camId)
+        val chars = mgr.getCameraCharacteristics(camId).also { this.chars = it }
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         val sizes = map.getOutputSizes(MediaCodec::class.java).toList()
         val hqS = pickSize(sizes, listOf(Size(cfg.hqWidth, cfg.hqHeight), Size(1920, 1080), Size(1280, 720)))
@@ -109,7 +121,7 @@ class CameraPipeline(
         val hqE = if (withHq) {
             VideoEncoder("hq", hqS.width, hqS.height, cfg.hqBitrate, cfg.fps, hqSink, HQ_PROFILES).also { hq = it }
         } else null
-        audio = AudioCapture(audioSink, clockUs, { clockIsRealtime }, pcmTap)
+        if (withAudio) audio = AudioCapture(audioSink, clockUs, { clockIsRealtime }, pcmTap)
 
         val r = ImageReader.newInstance(ANALYSIS_W, ANALYSIS_H, ImageFormat.YUV_420_888, 3).also { reader = it }
         r.setOnImageAvailableListener({ rd ->
@@ -117,26 +129,19 @@ class CameraPipeline(
             try { onFrame(img) } catch (e: Exception) { Log.w(TAG, "analysis failed", e) } finally { img.close() }
         }, analysisHandler)
 
-        val surfaces = listOfNotNull(hqE?.surface, lqE.surface, r.surface)
+        val surfaces = listOfNotNull(hqE?.surface, lqE.surface, r.surface).also { this.surfaces = it }
         val executor = Executor { handler.post(it) }
         running = true
         mgr.openCamera(camId, object : CameraDevice.StateCallback() {
             override fun onOpened(device: CameraDevice) {
                 camera = device
+                this@CameraPipeline.device = device
                 val outputs = surfaces.map { OutputConfiguration(it) }
                 val sc = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
                     object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
-                            val req = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                                surfaces.forEach { addTarget(it) }
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
-                            }
-                            try {
-                                s.setRepeatingRequest(req.build(), null, handler)
-                            } catch (e: Exception) {
-                                onError("capture_request_failed")
-                            }
+                            if (!repeat()) onError("capture_request_failed")
                         }
 
                         override fun onConfigureFailed(s: CameraCaptureSession) = onError("session_config_failed")
@@ -151,6 +156,47 @@ class CameraPipeline(
             override fun onDisconnected(device: CameraDevice) = onError("camera_disconnected")
             override fun onError(device: CameraDevice, error: Int) = onError("camera_error_$error")
         }, handler)
+    }
+
+    /** 지금 설정(줌 포함)으로 반복 요청을 다시 건다. 카메라 스레드에서 부른다. */
+    private fun repeat(): Boolean {
+        val s = session ?: return false
+        val d = device ?: return false
+        return try {
+            val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                surfaces.forEach { addTarget(it) }
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
+                applyZoom(this)
+            }
+            s.setRepeatingRequest(req.build(), null, handler)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "repeating request failed", e)
+            false
+        }
+    }
+
+    /** 줌만 바꾼다. 파이프라인을 다시 만들지 않아 녹화와 실시간이 끊기지 않는다. */
+    fun setZoom(z: Double) {
+        zoom = z
+        handler.post { if (running) repeat() }
+    }
+
+    /** CONTROL_ZOOM_RATIO(Android 11+)를 우선 쓰고, 없으면 가운데를 잘라 낸다(SCALER_CROP_REGION). */
+    private fun applyZoom(b: CaptureRequest.Builder) {
+        val c = chars ?: return
+        val range = zoomRange(c)
+        val z = zoom.coerceIn(range.first, range.second)
+        if (Build.VERSION.SDK_INT >= 30 && c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) != null) {
+            b.set(CaptureRequest.CONTROL_ZOOM_RATIO, z.toFloat())
+        } else if (z > 1.0) {
+            val a = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+            val w = (a.width() / z).toInt()
+            val h = (a.height() / z).toInt()
+            val l = (a.width() - w) / 2
+            val t = (a.height() - h) / 2
+            b.set(CaptureRequest.SCALER_CROP_REGION, Rect(l, t, l + w, t + h))
+        }
     }
 
     fun stop() {
@@ -172,6 +218,15 @@ class CameraPipeline(
 
     companion object {
         private const val TAG = "HomecamCam"
+
+        /** 렌즈가 지원하는 줌 배율 범위 */
+        fun zoomRange(c: CameraCharacteristics): Pair<Double, Double> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.let { return it.lower.toDouble() to it.upper.toDouble() }
+            }
+            val max = c.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM)?.toDouble() ?: 1.0
+            return 1.0 to maxOf(1.0, max)
+        }
         const val ANALYSIS_W = 640
         const val ANALYSIS_H = 480
         val LQ_PROFILES = listOf(
