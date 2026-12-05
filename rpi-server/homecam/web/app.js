@@ -100,6 +100,10 @@ const player = {
     if (!MS) { this.setMsg("이 브라우저는 실시간 영상(MSE)을 지원하지 않습니다"); return; }
     const gen = this.gen;
     const ctl = new AbortController(); this.abort = ctl;
+    // 첫 화면까지 단계별 시간(초). 콘솔과 window.homecamLiveTiming 에 남긴다(현장 확인용)
+    const t0 = performance.now(), T = { page: +(t0 / 1000).toFixed(2), q: this.liveQ };
+    const mark = (k) => { if (T[k] == null) T[k] = +((performance.now() - t0) / 1000).toFixed(2); };
+    this.timing = { gen, mark, T };
     let r;
     try {
       r = await api(`/api/live?q=${this.liveQ}`, { signal: ctl.signal });
@@ -108,6 +112,7 @@ const player = {
       return;
     }
     if (gen !== this.gen) { ctl.abort(); return; }
+    mark("response");
     if (r.status !== 200) {
       const j = await r.json().catch(() => ({}));
       return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
@@ -157,6 +162,7 @@ const player = {
       const b = video.buffered;
       // 처음에는 받은 끝보다 버퍼 목표만큼 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
       const target = liveTarget(gaps);
+      if (b.length) mark("frame");
       if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(target, 0.5)) {
         started = true;
         video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - target);
@@ -170,6 +176,7 @@ const player = {
         const { value, done } = await reader.read();
         if (done || gen !== this.gen) break;
         pending.push(value);
+        mark("data");
         const now = performance.now() / 1000;
         if (lastAt) gaps.push({ t: now, d: now - lastAt });
         lastAt = now;
@@ -224,7 +231,16 @@ function concat(parts) {
   let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; }
   return out;
 }
-video.addEventListener("playing", () => player.setMsg(""));
+video.addEventListener("playing", () => {
+  player.setMsg("");
+  const tm = player.timing;
+  if (player.mode !== "live" || !tm || tm.gen !== player.gen || tm.T.playing != null) return;
+  tm.mark("playing");
+  const T = tm.T;
+  window.homecamLiveTiming = T;
+  console.info(`실시간 첫 화면: 페이지 열고 ${(T.page + T.playing).toFixed(2)}초, 연결 요청부터 ${T.playing}초 ` +
+    `(응답 ${T.response}, 첫 데이터 ${T.data}, 첫 프레임 ${T.frame}, 재생 ${T.playing})`);
+});
 video.addEventListener("error", () => {
   if (player.mode !== "live") player.setMsg("녹화를 재생할 수 없습니다");
   else if (player.objUrl) player.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
@@ -1009,10 +1025,10 @@ measureTop();
 try { if (localStorage.getItem("homecam.cinema") === "1") bigView.setCinema(true); } catch (_) { /* 기본값 */ }
 
 // ---------------- 시작 ----------------
+player.live();   // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다
 timeline.ensure();
 timeline.draw();
 pollState();
-player.live();
 document.addEventListener("visibilitychange", () => {
   if (call.pc) return;   // 통화 중에는 실시간 영상을 다시 붙이지 않는다
   if (document.hidden && player.mode === "live") player.stopLive();

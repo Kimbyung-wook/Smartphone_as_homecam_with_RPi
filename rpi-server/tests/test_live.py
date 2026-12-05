@@ -56,6 +56,27 @@ class RelayIdleTest(unittest.TestCase):
         self.assertIsNone(r.thread)
         self.assertEqual(Cam.calls, 0)
 
+    def test_warm_connects_then_stops_without_viewers(self):
+        # 웹 화면을 열면 공기계에 미리 붙고, 시청자가 오지 않으면 IDLE_CLOSE_S 뒤 멈춘다
+        class Cam:
+            calls = 0
+            def request(self, *a, **k):
+                Cam.calls += 1
+                raise live.CameraUnavailable("시험")
+        old = live.IDLE_CLOSE_S
+        live.IDLE_CLOSE_S = 0.3
+        try:
+            r = live.LiveRelay(cam=Cam(), quality="lq")
+            r.warm()
+            self.assertIsNotNone(r.thread)
+            deadline = time.monotonic() + 5
+            while r.thread is not None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIsNone(r.thread)
+            self.assertGreaterEqual(Cam.calls, 1)
+        finally:
+            live.IDLE_CLOSE_S = old
+
     def test_byte_limit_and_take(self):
         v = live.Viewer()
         chunk = b"x" * (1024 * 1024)

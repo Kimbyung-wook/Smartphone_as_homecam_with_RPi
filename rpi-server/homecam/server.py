@@ -386,7 +386,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(401, {"ok": False, "error": "비밀번호가 맞지 않습니다"})
         app.limiter.succeeded(ip)
         token = app.sessions.create()
+        self.warm_live()
         self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
+
+    def warm_live(self):
+        """웹 화면이 곧 실시간 영상(기본 저화질)을 요청한다. 공기계 연결을 미리 시작한다(첫 화면 단축)."""
+        relay = self.app.live.get("lq")
+        if relay is not None:
+            relay.warm()
 
     def cam_json(self, method: str, cam_path: str, body=None, params=None):
         try:
@@ -548,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
         if item is None:
             return self.send_json(404, {"ok": False})
         body, ctype = item
+        if name == "index.html" and self.command == "GET" and self.app.sessions.valid(self.session_token()):
+            self.warm_live()
         self.send_bytes(200, body, ctype, {
             "Cache-Control": "no-cache",
             "X-Content-Type-Options": "nosniff",

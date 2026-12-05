@@ -237,6 +237,17 @@ class LiveRelay:
                 self.thread.start()
         return v
 
+    def warm(self):
+        """곧 시청자가 붙을 때(로그인한 웹 화면을 열 때) 공기계에 미리 붙는다.
+        공기계는 다음 키프레임부터 보내므로(약 1초) 페이지를 불러오는 동안 그 시간을 겹쳐 쓴다.
+        시청자가 오지 않으면 IDLE_CLOSE_S 뒤 멈춘다."""
+        with self.lock:
+            self.last_viewer = time.monotonic()
+            if self.thread is None or not self.thread.is_alive():
+                log.debug("실시간(%s) 미리 연결", self.quality)
+                self.thread = threading.Thread(target=self._run, name=f"live-{self.quality}", daemon=True)
+                self.thread.start()
+
     def leave(self, v: Viewer, reason: str = "브라우저가 끊음"):
         v.close(reason)
         with self.lock:

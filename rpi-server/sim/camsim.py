@@ -111,6 +111,7 @@ def clock_filter() -> str | None:
 
 class FakeCamera:
     frag_ms = 100   # 실시간 조각 길이(실제 공기계 앱과 같게)
+    start_delay_ms = 0   # 실시간 연결 뒤 첫 영상까지 기다리는 시간(실제 공기계는 다음 키프레임까지 약 1초)
 
     def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
         self.lock = threading.Lock()
@@ -282,7 +283,9 @@ class FakeCamera:
         size = f"{c[q + '_width']}x{c[q + '_height']}"
         br = str(c[q + "_bitrate"])
         vf = clock_filter()
-        return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
+        # start_delay_ms 를 주면 실제 공기계처럼 처음부터 실시간 속도로만 보낸다(ffmpeg -re 는 기본으로 처음 0.5초를 몰아 보냄)
+        burst = ["-readrate_initial_burst", "0"] if self.start_delay_ms else []
+        return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-re", *burst,
                 "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
                 *(["-vf", vf] if vf else []),
@@ -497,7 +500,6 @@ def make_handler(cam: FakeCamera, token: str):
         def live(self, q: str):
             if not cam.ffmpeg or q not in ("lq", "hq"):
                 return self.send_json(503, {"ok": False, "error": "no_live"})
-            proc = subprocess.Popen(cam.live_cmd(q), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("X-Codecs", "avc1.42C01F,mp4a.40.2" if q == "lq" else "avc1.640028,mp4a.40.2")
@@ -506,6 +508,9 @@ def make_handler(cam: FakeCamera, token: str):
             self.end_headers()
             self.close_connection = True
             print(f"[sim] 실시간({q}) 송출 시작")
+            if cam.start_delay_ms:
+                time.sleep(cam.start_delay_ms / 1000)
+            proc = subprocess.Popen(cam.live_cmd(q), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
             try:
                 while True:
                     chunk = proc.stdout.read1(65536)
@@ -591,6 +596,8 @@ def main():
     ap.add_argument("--auto", type=float, default=0, help="평균 이 초마다 무작위 감지(0이면 끔)")
     ap.add_argument("--cache", default=str(ROOT / ".sim-cache"))
     ap.add_argument("--frag-ms", type=int, default=100, help="실시간 fMP4 조각 길이(ms). 실제 공기계 앱과 같은 0.1초가 기본")
+    ap.add_argument("--start-delay-ms", type=int, default=0,
+                    help="실시간 연결 뒤 첫 영상까지 기다리는 시간(ms). 실제 공기계(다음 키프레임까지 약 1초) 흉내")
     args = ap.parse_args()
 
     cam_cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8")).get("camera", {})
@@ -600,6 +607,7 @@ def main():
     print(f"[sim] ffmpeg: {ffmpeg or '없음(녹화 재생과 실시간 영상 없이 동작)'}")
     cam = FakeCamera(args.hours, Path(args.cache), ffmpeg)
     cam.frag_ms = max(20, args.frag_ms)
+    cam.start_delay_ms = max(0, args.start_delay_ms)
     srv = ThreadingHTTPServer((u.hostname, u.port or 8090), make_handler(cam, token))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
