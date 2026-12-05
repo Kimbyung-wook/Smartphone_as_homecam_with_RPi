@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### VPN 범위 (requirements v46, design d101)
+- [사용자] VPN은 집 밖 접속에만 씀. 집 안 Wi-Fi 접속은 VPN 없이(SEC-01)
+
 ### 보안 점검 후속 결정 (requirements v45, design d100)
 - [사용자] SECR-01 임시 파일 치움(값 교체는 안 함), SECR-04 자체 CA 교체(시점 미정), SECR-06 sudo는 사용자가 조치, SECR-08 허브 응답에 HMAC 서명
 - [사용자] SEC-01에 추후 VPN으로 인가된 사용자만 접속하는 방향을 넣음(보류)
