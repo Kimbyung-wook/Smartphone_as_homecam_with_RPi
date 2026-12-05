@@ -702,7 +702,11 @@ setInterval(renderEventList, 2000);
 // ---------------- 상단 상태 표시 ----------------
 function setDot(id, cls) { $(id).className = "dot" + (cls ? " " + cls : ""); }
 let lastState = null;
+// 1초마다(화면 회전·감지 표시 반응, 평균 0.5초). 앞 요청이 아직 안 끝났거나 화면이 숨겨져 있으면 건너뛴다(RPi 부하)
+let pollBusy = false;
 async function pollState() {
+  if (pollBusy || document.hidden) return;
+  pollBusy = true;
   try {
     const s = await apiJson("/api/state");
     lastState = s;
@@ -718,9 +722,12 @@ async function pollState() {
     if ($("tab-status").classList.contains("on")) renderStatus(s, null);
   } catch (_) {
     setDot("dot-cam", "");
+  } finally {
+    pollBusy = false;
   }
 }
-setInterval(pollState, 2000);
+setInterval(pollState, 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollState(); });   // 돌아오면 바로 맞춘다
 
 // ---------------- 영상통화 (WEB-03, IFV-01) ----------------
 // 스마트폰 브라우저 ↔ 공기계 앱 WebRTC 직접 연결. RPi는 offer/answer 를 한 번 전달만 한다.
@@ -1659,7 +1666,7 @@ $("settings-save").addEventListener("click", async () => {
 // 둘 다 보여 주는 방식만 바꾼다. 실시간 연결(화질 바꾸기, 화면 숨김 때 끊기 WEB-01)은 그대로다
 const playerEl = $("player");
 
-// 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 2초마다 /api/state 로 맞춘다.
+// 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 1초마다 /api/state 로 맞춘다.
 // 고른 값(choice)은 "auto" 또는 0·90·180·270. 자동이면 RPi가 공기계 자세로 정한 effective 로 돌린다
 const viewRot = {
   rot: 0, side: false, applied: false, choice: "auto",

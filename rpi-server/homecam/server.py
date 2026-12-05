@@ -572,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
                 out["chain"] = app.audit.verify()
             return self.send_json(200, out)
         if path == "/api/state" and method in ("GET", "HEAD"):
-            # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
+            # view: 웹 보기 설정(VIEW-10). 1초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
             view = app.view.get(st["camera"].get("upright_rotation"))
             return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]),
