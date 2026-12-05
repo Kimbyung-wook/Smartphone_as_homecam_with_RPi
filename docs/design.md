@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d50)
+# 공기계 홈캠 설계 (d51)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v32
@@ -66,7 +66,7 @@
 flowchart LR
   subgraph HOME["집 안 네트워크 (ipTIME 공유기)"]
     direction LR
-    CAM["공기계<br/>Galaxy S20 Ultra<br/>홈캠 앱(직접 개발)"]
+    CAM["공기계<br/>Galaxy S21 Ultra<br/>홈캠 앱(직접 개발)"]
     RPI["RPi<br/>Raspberry Pi 3B+<br/>홈캠 서버 + 센서 수집기"]
     HUB["허브<br/>Aeotec Smart Home Hub v3<br/>홈캠 Edge 드라이버"]
     PHONE["스마트폰<br/>웹 브라우저"]
@@ -91,7 +91,7 @@ flowchart LR
 ### 1.2 구성품(하드웨어)
 | ID | 구성품 | 제품 이름 | 간단한 설명(역할) |
 |---|---|---|---|
-| ARC-01 | 공기계 | Samsung Galaxy S20 Ultra, Android 13 | 직접 개발한 앱으로 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장(기본 64GB), WebRTC 영상통화 |
+| ARC-01 | 공기계 | Samsung Galaxy S21 Ultra, Android 14 | 직접 개발한 앱으로 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장(기본 64GB), WebRTC 영상통화 |
 | ARC-02 | 집 안 서버(RPi) | Raspberry Pi 3B+(1GB RAM, SD카드 32GB), Raspberry Pi OS Lite(Debian 13 기반), Python 3.13. SmartThings 센서 수집기와 같이 쓰고, 전원 여유가 없어 코어 1개 1200MHz로 제한(센서 프로젝트 설정, RT-31 1차 통과 설정) | 웹 화면과 타임라인, 영상 중계, 이벤트 판정, 허브 중계. 녹화는 저장하지 않음. 전원 5V 2.4A 이상 |
 | ARC-03 | SmartThings 허브 | Aeotec Smart Home Hub v3 | 홈캠 전용 Edge 드라이버로 감지 센서(움직임, 소리)와 영상통화 허용 스위치, 연결 이상 센서를 제공 |
 | ARC-04 | SmartThings 앱·클라우드 | Samsung SmartThings | 알림, 루틴, "영상통화 허용" 스위치 조작 |
@@ -146,7 +146,7 @@ flowchart LR
 - 시험 결과: 아직 없음. 공기계가 준비될 때까지 사용자가 미뤘다.
 
 **1차 구현** (`android-app/`, 자세한 내용은 `android-app/README.md`)
-- 상태: 디버그 APK 빌드 성공, 단위 시험 34개 통과. 실기기 시험과 RPi 연동은 아직 없음
+- 상태: 디버그 APK 빌드 성공, 단위 시험 34개 통과. 실제 공기계에 설치해 RPi와 연결함(8.3절). 실기기 시험(8.1절)은 아직 없음
 - 주요 파일: `CamService.kt`(본체), `media/`(카메라·인코더·MP4·실시간), `core/`(녹화·감지·보관·fMP4), `http/`(IFC 서버), `call/CallManager.kt`(WebRTC)
 - PM 확정
   - CAM-03: 고화질도 항상 인코딩해 메모리 사전 버퍼에 두고, 이벤트 때만 파일로 남긴다. 컨테이너는 MP4. 최종 수치는 RISK-01 실기 시험 뒤 확정
@@ -782,6 +782,12 @@ flowchart LR
   - 첫 통화에서 스마트폰 → 공기계 영상이 30초 뒤 멈춘 적이 한 번 있었고 재현되지 않음
 - 고친 것: 영상통화 시작·끝에 SSE `status`를 바로 보냄(IFC-02 전송 시점, 내용은 IFC-05). 전에는 끊은 뒤 RPi 상태가 최대 10초 늦었음
 
+### 8.3 실제 공기계 연결 기록 (2026-12-05, PM)
+- 공기계 앱 0.3.0을 실제 공기계(Galaxy S21 Ultra, Android 14)에 설치함
+- RPi(센서 수집기와 공동 사용)와 이벤트 스트림(SSE) 연결을 확인함
+- PC 브라우저에서 실시간 영상을 확인함. 지연은 사용자 체감 약 1초
+- 정식 실기기 시험(RT-11~RT-73)은 아직 하지 않음
+
 ## 9. 미정 항목 모음
 | ID | 내용 | 관련 | 정할 때 |
 |---|---|---|---|
@@ -840,6 +846,7 @@ flowchart LR
 | d48 | 2026-12-04 | v30 | 화면이 숨겨지면 실시간 연결을 끊고 다시 보이면 붙음(WEB-01), 타임라인 목록 실패 때 다시 묻는 간격(WEB-02), 시청자 없을 때 중계 멈춤·멈추기 직전 새 시청자는 계속·502/503 원인 로그·진단 설정 `[log] live_debug`(SRV-03), RT-31 시청 화면을 계속 보이게 둠 |
 | d49 | 2026-12-05 | v31 | RT-31 1차 결과와 통과(8.1절), 운영값 코어 1개 1200MHz(ARC-02, 2.2절, RT-31), Nice·CPUWeight 두지 않음(OPS-07) |
 | d50 | 2026-12-05 | v32 | RT-32(코어 1개 1400MHz 추후 시험, 사용자 결정) 추가, RT-31 1차 결과에 후속 절차 |
+| d51 | 2026-12-05 | v32 | 공기계 기종 바로잡음: Galaxy S21 Ultra, Android 14(구성도, ARC-01). 실제 공기계 연결 기록(8.3절), 공기계 앱 상태 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |

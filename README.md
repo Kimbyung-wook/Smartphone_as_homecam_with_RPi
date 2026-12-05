@@ -18,7 +18,7 @@
 ```mermaid
 flowchart LR
   subgraph HOME[집 안 네트워크]
-    CAM["공기계 앱<br/>Galaxy S20 Ultra, Android 13"]
+    CAM["공기계 앱<br/>Galaxy S21 Ultra, Android 14"]
     RPI["RPi 서버<br/>Raspberry Pi 3B+, Raspberry Pi OS Lite<br/>센서 수집기와 같이 씀"]
     PHONE["스마트폰 브라우저<br/>Android, Chrome"]
     HUB["SmartThings 허브<br/>Aeotec Smart Home Hub v3<br/>홈캠 Edge 드라이버"]
