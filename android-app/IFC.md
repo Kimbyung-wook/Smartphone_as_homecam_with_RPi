@@ -156,7 +156,7 @@ flowchart LR
 
 ### IFC-05 상태: `GET /status`
 ```json
-{"ok": true, "app_version": "0.1.0", "build_date": "2026-12-04", "uptime_s": 3600, "battery_temp_c": 36.5, "battery_pct": 80, "plugged": true,
+{"ok": true, "app_version": "0.1.0", "build_date": "2026-12-04", "uptime_s": 3600, "start_reason": "boot", "battery_temp_c": 36.5, "battery_pct": 80, "plugged": true,
  "thermal_status": 1, "storage_free_bytes": 0, "quota_bytes": 64000000000,
  "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
  "hq_enabled": true, "call_enabled": false, "call_active": false,
@@ -167,6 +167,8 @@ flowchart LR
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
+- `start_reason`: 이번에 서비스가 시작된 까닭. 자동 시작이 됐는지 adb 없이 가리는 진단 값(PM 결정)
+  - `boot`: 재부팅 뒤 자동 시작, `update`: 앱 업데이트 뒤 자동 시작, `restart`: 시스템이 서비스를 다시 살림, `manual`: 사람이 공기계 화면에서 "시작"을 누름
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
@@ -396,6 +398,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |
 | 2026-12-05 | 공통 규칙에 접근 제한 추가(SECR-02): Wi-Fi 주소·루프백에만 바인드, 허용 IP(403 `ip_not_allowed`), 토큰 실패 제한(429 `too_many_failures`), SSE `access` 접속 기록 |
 | 2026-12-05 | IFC-05: 마지막 자세를 저장해 다시 시작·업데이트 뒤 누워 있어도 씀(사용자 결정), `orientation_source` 추가 |
 | 2026-12-05 | IFC-05에 `orientation_state` 추가(자세 감지 진단, PM 결정. 실기에서 자세가 null일 때 adb 없이 원인을 가리려고) |

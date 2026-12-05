@@ -12,6 +12,7 @@ import com.homecam.cam.core.Recording
 import com.homecam.cam.core.RecordingIndex
 import com.homecam.cam.core.Retention
 import com.homecam.cam.core.SoundDetector
+import com.homecam.cam.core.StartReason
 import com.homecam.cam.core.ThermalGuard
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -300,5 +301,13 @@ class PtsClockTest {
         assertEquals(500_000 + 10 * d, t)
         // 80ms 넘게 벌어지면 실제 시각으로 맞춘다
         assertEquals(500_000 + 11 * d + 90_000, c.nextAt(n, 500_000 + 11 * d + 90_000))
+    }
+
+    @Test
+    fun startReasonFallsBackToManual() {
+        for (r in listOf("boot", "update", "restart", "manual")) assertEquals(r, StartReason.of(r))
+        assertEquals("manual", StartReason.of(null))
+        assertEquals("manual", StartReason.of("BOOT"))
+        assertEquals("manual", StartReason.of(""))
     }
 }

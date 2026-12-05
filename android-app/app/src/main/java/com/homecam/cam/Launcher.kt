@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.util.Log
+import com.homecam.cam.core.StartReason
 
 /**
  * 재부팅 뒤 자동 시작(CAM-08, REL-01, TBD-13 승인).
@@ -13,7 +14,8 @@ import android.util.Log
  * 백그라운드에서 화면을 띄우려면 "다른 앱 위에 표시" 권한이 필요하다(설치 때 한 번 허용).
  */
 object Launcher {
-    fun launchActivity(context: Context) {
+    /** [reason]: [StartReason] 값. 화면을 거쳐 서비스까지 넘긴다 */
+    fun launchActivity(context: Context, reason: String) {
         if (!Settings.canDrawOverlays(context)) {
             Log.w("Homecam", "overlay permission missing; cannot auto start")
             return
@@ -21,7 +23,8 @@ object Launcher {
         context.startActivity(
             Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(MainActivity.EXTRA_AUTO, true),
+                .putExtra(MainActivity.EXTRA_AUTO, true)
+                .putExtra(CamService.EXTRA_REASON, reason),
         )
     }
 }
@@ -31,6 +34,7 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         if (!Secrets(context).autoStart) return
-        Launcher.launchActivity(context)
+        val reason = if (action == Intent.ACTION_BOOT_COMPLETED) StartReason.BOOT else StartReason.UPDATE
+        Launcher.launchActivity(context, reason)
     }
 }

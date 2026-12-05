@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.homecam.cam.core.StartReason
 import com.homecam.cam.core.UpdateStage
 
 /**
@@ -107,7 +108,7 @@ class MainActivity : Activity() {
             addView(port)
             addView(allowed)
             addView(save)
-            addView(button("시작") { startCam() })
+            addView(button("시작") { startCam(StartReason.MANUAL) })
             addView(button("중지") {
                 startService(Intent(this@MainActivity, CamService::class.java).setAction(CamService.ACTION_STOP))
             })
@@ -138,7 +139,7 @@ class MainActivity : Activity() {
     private fun handleIntent(intent: Intent) {
         // 부팅·업데이트 뒤 자동으로 열린 경우: 서비스를 시작하고 화면은 뒤로 보낸다.
         if (intent.getBooleanExtra(EXTRA_AUTO, false) && hasPermissions()) {
-            startCam()
+            startCam(StartReason.of(intent.getStringExtra(CamService.EXTRA_REASON)))
             moveTaskToBack(true)
         }
         if (intent.getBooleanExtra(UpdateManager.EXTRA_SHOW_UPDATE, false)) showUpdateDialog(force = true)
@@ -208,13 +209,13 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun startCam() {
+    private fun startCam(reason: String) {
         if (!hasPermissions()) {
             requestPermissions(PERMISSIONS, 1)
             return
         }
         if (secrets.token.isEmpty()) toast("토큰이 없으면 RPi가 접속할 수 없습니다")
-        startForegroundService(Intent(this, CamService::class.java).setAction(CamService.ACTION_START))
+        startForegroundService(Intent(this, CamService::class.java).setAction(CamService.ACTION_START).putExtra(CamService.EXTRA_REASON, reason))
     }
 
     private fun button(label: String, onClick: () -> Unit) = Button(this).apply {

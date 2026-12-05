@@ -34,6 +34,7 @@ import com.homecam.cam.call.CallManager
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.DetectThrottle
 import com.homecam.cam.core.EventTracker
+import com.homecam.cam.core.StartReason
 import com.homecam.cam.core.MotionDetector
 import com.homecam.cam.core.Packet
 import com.homecam.cam.core.Quality
@@ -79,6 +80,8 @@ class CamService : Service(), CamBackend {
     companion object {
         const val ACTION_START = "com.homecam.cam.START"
         const val ACTION_STOP = "com.homecam.cam.STOP"
+        /** 시작 까닭([StartReason]) */
+        const val EXTRA_REASON = "start_reason"
         private const val TAG = "Homecam"
         private const val CHANNEL_ID = "homecam"
         private const val TICK_MS = 1_000L
@@ -158,6 +161,7 @@ class CamService : Service(), CamBackend {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var startedAtMs = 0L
+    private var startReason = StartReason.MANUAL
     private var ticks = 0L
     private var frameCount = 0L
     private var yBuf = ByteArray(0)
@@ -178,11 +182,14 @@ class CamService : Service(), CamBackend {
                 shutdown("사용자 중지")
                 return START_NOT_STICKY
             }
-            ACTION_START -> if (!running) startAll()
+            ACTION_START -> if (!running) {
+                startReason = StartReason.of(intent.getStringExtra(EXTRA_REASON))
+                startAll()
+            }
             else -> {
                 // 시스템이 서비스를 다시 살린 경우. 백그라운드에서는 카메라를 열 수 없으므로 화면을 통해 다시 시작한다.
                 if (!running) {
-                    Launcher.launchActivity(this)
+                    Launcher.launchActivity(this, StartReason.RESTART)
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -577,6 +584,7 @@ class CamService : Service(), CamBackend {
             put("app_version", BuildConfig.VERSION_NAME)
             put("build_date", BuildConfig.BUILD_DATE)
             put("uptime_s", (System.currentTimeMillis() - startedAtMs) / 1000)
+            put("start_reason", startReason)
             put("battery_temp_c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
             put("battery_pct", battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1)
             put("plugged", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
