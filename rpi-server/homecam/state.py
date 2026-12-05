@@ -84,6 +84,8 @@ CAMERA_INFO_KEYS = (
     "build_date",
     # 앱 업데이트(OTA) 진행: none/offered/requested/downloading/installing/failed
     "update_state", "update_version", "update_error",
+    # 렌즈: 지금 쓰는 렌즈·줌, 설정한 렌즈를 열 수 없어 기본 렌즈로 대신 찍는 중인지
+    "lens_id", "zoom", "lens_missing",
 )
 
 

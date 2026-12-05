@@ -8,6 +8,8 @@
 - GET  /status, GET/PUT /config, GET/PUT /call-enable, POST /call/offer, POST /call/hangup
 - PUT  /update/offer, PUT /update/apk   앱 업데이트(OTA). 앱(UpdateState)과 같은 규칙
 - POST /sim/update-approve          시뮬레이터 전용: 사람이 공기계에서 "업데이트"를 누른 흉내
+- GET  /lenses                      렌즈 목록. 설정 lens_id·zoom, 상태 lens_id·zoom·lens_missing
+- POST /sim/lens-remove {"id"}      시뮬레이터 전용: 렌즈 하나를 쓸 수 없게 됨(lens_missing 흉내)
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -53,7 +55,14 @@ CONFIG_FIELDS = {
     "motion_enabled": (True, None, None), "motion_sensitivity": (50, 0, 100), "motion_zones": ("1" * 48, None, None),
     "sound_enabled": (True, None, None), "sound_threshold_dbfs": (-35, -90, 0), "sound_min_ms": (500, 100, 10000),
     "thermal_guard": (True, None, None),
+    "lens_id": ("", None, None), "zoom": (1.0, 0.5, 10.0),
 }
+# 렌즈 목록(GET /lenses). 실제 공기계는 기종마다 다르다. POST /sim/lens-remove 로 하나를 없앨 수 있다
+SIM_LENSES = [
+    {"id": "back-wide", "facing": "back", "kind": "wide", "zoom_min": 1.0, "zoom_max": 8.0, "focal_mm": 4.3},
+    {"id": "back-ultrawide", "facing": "back", "kind": "ultrawide", "zoom_min": 1.0, "zoom_max": 2.0, "focal_mm": 2.2},
+    {"id": "front", "facing": "front", "kind": "wide", "zoom_min": 1.0, "zoom_max": 4.0},
+]
 
 
 def config_error(body: dict) -> str | None:
@@ -67,6 +76,9 @@ def config_error(body: dict) -> str | None:
         if isinstance(default, bool):
             if not isinstance(v, bool):
                 return f"out_of_range:{k}"
+        elif k == "lens_id":
+            if v != "" and not any(l["id"] == v for l in SIM_LENSES):
+                return "lens_unknown"
         elif isinstance(default, str):
             if not (isinstance(v, str) and re.fullmatch(r"[01]{48}", v)):
                 return f"out_of_range:{k}"
@@ -191,7 +203,14 @@ class FakeCamera:
                 "app_version": self.app_version, "build_date": SIM_BUILD_DATE,
                 "update_state": self.update["state"],
                 "update_version": (self.update["offer"] or {}).get("version"),
-                "update_error": self.update["error"]}
+                "update_error": self.update["error"],
+                **self.lens_status()}
+
+    def lens_status(self) -> dict:
+        want = self.config.get("lens_id", "")
+        have = any(l["id"] == want for l in SIM_LENSES) if want else True
+        return {"lens_id": want if have and want else SIM_LENSES[0]["id"],
+                "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have}
 
     def set_update(self, state: str, error=None):
         self.update["state"], self.update["error"] = state, error
@@ -357,6 +376,8 @@ def make_handler(cam: FakeCamera, token: str):
                 return self.send_json(200, cam.status())
             if path == "/config":
                 return self.send_json(200, cam.config)
+            if path == "/lenses" and SIM_LENSES:
+                return self.send_json(200, {"lenses": SIM_LENSES})
             if path == "/call-enable":
                 return self.send_json(200, {"enabled": cam.call_enabled})
             self.send_json(404, {"ok": False, "error": "not_found"})
@@ -398,9 +419,16 @@ def make_handler(cam: FakeCamera, token: str):
                 err = config_error(body)
                 if err:
                     return self.send_json(400, {"ok": False, "error": err})
+                lens = next((l for l in SIM_LENSES if l["id"] == body.get("lens_id", cam.config.get("lens_id"))), None)
+                z = body.get("zoom", cam.config.get("zoom", 1.0))
+                if lens and not lens["zoom_min"] <= z <= lens["zoom_max"]:
+                    return self.send_json(400, {"ok": False, "error": "out_of_range:zoom"})
                 for k, v in body.items():
                     if k != "version":
                         cam.config[k] = v
+                if "lens_id" in body or "zoom" in body:
+                    print(f"[sim] 렌즈 = {cam.config.get('lens_id') or '기본'}, 줌 {cam.config.get('zoom')}")
+                    cam.publish("status", cam.status())
                 cam.config["version"] += 1
                 print(f"[sim] 설정 저장 (version {cam.config['version']})")
                 return self.send_json(200, cam.config)
@@ -429,6 +457,10 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/call/hangup":
                 cam.call_active = False
                 return self.send_json(200, {"ok": True})
+            if path == "/sim/lens-remove" and isinstance(body, dict):
+                SIM_LENSES[:] = [l for l in SIM_LENSES if l["id"] != body.get("id")]
+                cam.publish("status", cam.status())
+                return self.send_json(200, {"lenses": SIM_LENSES})
             if path == "/sim/update-approve":
                 if not cam.update["offer"]:
                     return self.send_json(409, {"ok": False, "error": "no_offer"})

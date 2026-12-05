@@ -162,6 +162,34 @@ class ServerTest(unittest.TestCase):
         s, j, _ = self.req("PUT", "/api/view", {"rotation": 0}, js)
         self.assertEqual(j, {"rotation": 0})
 
+    def test_lens_select(self):
+        # 렌즈 목록은 공기계 것을 그대로, 선택은 설정(lens_id·zoom), 상태에 지금 렌즈와 lens_missing
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        self.assertEqual(self.req("GET", "/api/lenses")[0], 401)
+        s, j, _ = self.req("GET", "/api/lenses", headers=ck)
+        self.assertEqual(s, 200)
+        self.assertEqual([l["id"] for l in j["lenses"]], [l["id"] for l in camsim.SIM_LENSES])
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "nope"}, js)
+        self.assertEqual((s, j.get("code")), (400, "lens_unknown"))
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "back-ultrawide", "zoom": 3.0}, js)
+        self.assertEqual(s, 400)                                  # 초광각은 2배까지
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "back-ultrawide", "zoom": 1.5}, js)
+        self.assertEqual((s, j["lens_id"], j["zoom"]), (200, "back-ultrawide", 1.5))
+        self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("lens_id") == "back-ultrawide"))
+        saved = list(camsim.SIM_LENSES)
+        try:
+            # 공기계 흉내에서 그 렌즈를 쓸 수 없게 만든다
+            c = http.client.HTTPConnection("127.0.0.1", int(self.cfg.camera_base_url.rsplit(":", 1)[1]), timeout=5)
+            c.request("POST", "/sim/lens-remove", body=json.dumps({"id": "back-ultrawide"}),
+                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            c.getresponse().read()
+            c.close()
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("lens_missing") is True))
+        finally:
+            camsim.SIM_LENSES[:] = saved
+            self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0}, js)
+
     def test_web_diag_logged(self):
         # 첫 화면 진단: 로그인한 화면만, INFO 한 줄(제어 문자 없음), 크기 제한
         self.assertEqual(self.req("POST", "/api/diag", {"x": 1}, {"Content-Type": "application/json"})[0], 401)

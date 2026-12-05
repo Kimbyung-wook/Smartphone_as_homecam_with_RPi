@@ -959,6 +959,7 @@ function renderStatus(s, sys) {
       ["저화질 사용량", fmtBytes(c.lq_used_bytes)],
       ["고화질 사용량", fmtBytes(c.hq_used_bytes)],
       ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
+      ["렌즈", lensStatusText(c)],
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
@@ -1042,6 +1043,67 @@ const SETTINGS = [
     ["min_free_gb", "최소 여유 공간(GB)", "number", [0.5, 100, 0.5]],
   ]],
 ];
+// ---------------- 렌즈 선택 ----------------
+// 목록은 공기계가 알려 준 것만 보여 준다(기종마다 다름). 고른 값은 설정(IFC-07)의 lens_id·zoom 으로 저장한다
+const LENS_KIND = { wide: "광각", ultrawide: "초광각", tele: "망원", other: "기타" };
+const LENS_FACING = { back: "후면", front: "전면", external: "외부" };
+let lensList = null;   // 마지막으로 읽은 목록(상태 탭 이름 표시에도 씀)
+function lensLabel(l) {
+  const name = `${LENS_FACING[l.facing] || l.facing || ""} ${LENS_KIND[l.kind] || l.kind || ""}`.trim() || l.id;
+  return `${name}${l.focal_mm ? ` ${l.focal_mm}mm` : ""} · 줌 ${l.zoom_min}~${l.zoom_max}배`;
+}
+function lensStatusText(c) {
+  if (c.lens_id == null && c.zoom == null) return null;
+  const l = (lensList || []).find((x) => x.id === c.lens_id);
+  const name = l ? `${LENS_FACING[l.facing] || ""} ${LENS_KIND[l.kind] || ""}`.trim() : (c.lens_id || "기본 렌즈");
+  const z = c.zoom != null ? ` · 줌 ${c.zoom}배` : "";
+  return c.lens_missing ? `⚠ 선택한 렌즈를 쓸 수 없어 기본 렌즈로 촬영 중 (${name}${z})` : `${name}${z}`;
+}
+async function lensCard() {
+  const fs = document.createElement("fieldset"), lg = document.createElement("legend");
+  lg.textContent = "카메라 렌즈"; fs.append(lg);
+  const card = document.createElement("div"); card.className = "card"; card.style.margin = "0 16px"; card.append(fs);
+  const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card);
+  const note = document.createElement("p"); note.className = "note";
+  try {
+    lensList = (await apiJson("/api/lenses")).lenses;
+    if (!Array.isArray(lensList)) throw new Error("형식");
+  } catch (e) {
+    lensList = null;
+    note.textContent = "공기계에서 렌즈 목록을 읽지 못했습니다. 공기계 앱을 업데이트해야 할 수 있습니다";
+    fs.append(note);
+    return wrap;
+  }
+  const cur = settingsData.lens_id || "";
+  const sel = document.createElement("select");
+  sel.dataset.path = "lens_id"; sel.dataset.kind = "str";
+  const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.append(o); };
+  add("", "기본 렌즈(공기계 앱이 고름)");
+  for (const l of lensList) add(l.id, lensLabel(l));
+  if (cur && !lensList.some((l) => l.id === cur)) add(cur, `지금은 없는 렌즈 (${cur})`);
+  sel.value = cur;
+  const zoom = document.createElement("input");
+  zoom.type = "number"; zoom.step = "0.1"; zoom.value = settingsData.zoom ?? 1;
+  zoom.dataset.path = "zoom"; zoom.dataset.kind = "num";
+  const range = () => {
+    const l = lensList.find((x) => x.id === sel.value) || lensList[0];
+    if (!l) return;
+    zoom.min = l.zoom_min; zoom.max = l.zoom_max;
+    const z = Number(zoom.value);
+    if (!(z >= l.zoom_min && z <= l.zoom_max)) zoom.value = Math.min(l.zoom_max, Math.max(l.zoom_min, 1));
+  };
+  sel.addEventListener("change", range);
+  range();
+  for (const [label, input] of [["렌즈", sel], ["줌 배율", zoom]]) {
+    const row = document.createElement("label"); row.className = "field";
+    const span = document.createElement("span"); span.textContent = label;
+    row.append(span, input); fs.append(row);
+  }
+  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 바꾸면 공기계가 촬영을 다시 시작해 녹화가 1~2초 끊기고 실시간 영상이 잠깐 끊깁니다";
+  fs.append(note);
+  return wrap;
+}
+
 let settingsData = null;
 async function loadSettings() {
   const form = $("settings-form"), note = $("settings-note");
@@ -1077,6 +1139,7 @@ async function loadSettings() {
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
+  if (settingsData.lens_id !== undefined) form.prepend(await lensCard());   // 렌즈를 지원하는 공기계 앱일 때만
   note.textContent = "화질을 바꾸면 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)";
   $("settings-save").disabled = false;
 }

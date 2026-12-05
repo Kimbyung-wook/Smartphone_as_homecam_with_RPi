@@ -362,6 +362,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body is None:
                     return
                 return self.cam_json("PUT", "/config", body)
+        if path == "/api/lenses" and method == "GET":
+            # 공기계가 실제로 쓸 수 있는 렌즈 목록(기종마다 다름). 고른 값은 /api/config 의 lens_id·zoom 으로 보낸다
+            return self.cam_json("GET", "/lenses")
         if path.startswith("/api/media/") and method in ("GET", "HEAD"):
             mid = path[len("/api/media/"):]
             return self.media(f"/recordings/{mid}.mp4", mid)
