@@ -52,8 +52,12 @@ class CameraClient:
         if body is not None:
             data = json.dumps(body).encode()
             h["Content-Type"] = "application/json"
-        conn = http.client.HTTPConnection(*self._target, timeout=timeout or self.timeout_s)
+        # 연결은 짧게(timeout_s), 연결 뒤 읽기는 timeout(이벤트 스트림은 길게). 공기계가 꺼져 있거나
+        # 다시 시작 중일 때 연결 시도 하나가 오래 걸리지 않게 한다
+        conn = http.client.HTTPConnection(*self._target, timeout=min(self.timeout_s, timeout or self.timeout_s))
         try:
+            conn.connect()
+            conn.sock.settimeout(timeout or self.timeout_s)
             conn.request(method, path, body=data, headers=h)
             resp = conn.getresponse()
         except OSError as e:
@@ -150,6 +154,11 @@ class CameraEvents:
         self.state = state
         self.stop = threading.Event()
         self.connected = False
+        # 다시 붙기까지의 진단(끊긴 시각, 시도 횟수, 마지막 실패 이유). 붙으면 로그·감사 로그에 남긴다
+        self._down_since: float | None = None
+        self._tries = 0
+        self._last_fail: str | None = None
+        self._last_note = 0.0
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
@@ -178,7 +187,17 @@ class CameraEvents:
                 reason = "끝남"
             if self.connected and self._audit:
                 self._audit.write("cam_disconnected", reason=reason)
+            if self.connected or self._down_since is None:
+                self._down_since, self._tries = time.monotonic(), 0
             self.connected = False
+            self._tries += 1
+            self._last_fail = reason
+            now = time.monotonic()
+            if now - self._down_since >= 30 and now - self._last_note >= 60:
+                # 오래 못 붙으면 1분에 한 번 이유를 남긴다(앱 재시작·Wi-Fi·허용 IP 문제 구분)
+                self._last_note = now
+                log.info("공기계에 다시 붙는 중: %d초째, %d번 실패, 마지막 이유: %s",
+                         now - self._down_since, self._tries, reason)
             if time.monotonic() - started > 30:
                 delay = 1.0
             self.stop.wait(delay)
@@ -192,9 +211,16 @@ class CameraEvents:
             if resp.status != 200:
                 raise CameraUnavailable(f"상태 {resp.status}")
             self.connected = True
-            log.info("공기계 이벤트 스트림 연결")
+            down = round(time.monotonic() - self._down_since) if self._down_since is not None else None
+            if down is None:
+                log.info("공기계 이벤트 스트림 연결")
+            else:
+                log.info("공기계 이벤트 스트림 연결(끊긴 지 %d초, %d번 실패, 마지막 이유: %s)",
+                         down, self._tries, self._last_fail)
             if self._audit:
-                self._audit.write("cam_connected")
+                self._audit.write("cam_connected", down_s=down, tries=self._tries if down is not None else None,
+                                  last_fail=self._last_fail if down is not None else None)
+            self._down_since, self._tries, self._last_fail = None, 0, None
             self.state.camera.seen()
             if self.on_connect:
                 self.on_connect()
