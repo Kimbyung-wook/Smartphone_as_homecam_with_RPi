@@ -1009,45 +1009,103 @@ $("logout").addEventListener("click", async () => {
 });
 
 // ---------------- 설정 화면 (CFG-02) ----------------
-// 필드 이름과 범위는 IFC-07(android-app/IFC.md) 표와 같다. 값 검사는 공기계가 한다.
+// 필드 이름·범위·기본값은 IFC-07(android-app/IFC.md) 표와 같다. 값 검사는 공기계가 한다.
+// 숫자는 직접 치지 않고 목록에서 고른다. 지금 값이 목록에 없으면 "지금 값 (…)"으로 맨 위에 두어 그대로 둘 수 있다
+const GB = 1e9;
+const RES_NAMES = { "640x360": "360p", "720x480": "480p", "848x480": "480p", "854x480": "480p", "960x540": "540p",
+  "1280x720": "720p", "1920x1080": "1080p", "2560x1440": "1440p", "3840x2160": "4K" };
+const RES_COMMON = [[640, 360], [848, 480], [1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
+const resText = (w, h) => `${w}×${h}${RES_NAMES[`${w}x${h}`] ? ` (${RES_NAMES[`${w}x${h}`]})` : ""}`;
+const num = (x) => String(+Number(x).toFixed(2));
+const mbps = (v) => `${num(v / 1e6)} Mbps`;
+const secText = (v) => v >= 60 && v % 60 === 0 ? `${v / 60}분` : `${v}초`;
+// 해상도 한 칸 = 가로·세로 두 필드
+const res = (pre, def, max) => ({ paths: [`${pre}_width`, `${pre}_height`], def,
+  options: (ctx) => (ctx.sizes || RES_COMMON).filter(([w, h]) => w <= max[0] && h <= max[1]),
+  text: ([w, h]) => resText(w, h) });
+const one = (path, def, list, text = num, limit = null) => ({ paths: [path], def: [def],
+  options: (ctx) => list.filter((v) => !limit || limit(v, ctx)).map((v) => [v]), text: ([v]) => text(v) });
 const SETTINGS = [
   ["저화질 (항상 녹화)", [
-    ["lq_width", "가로(px)", "number", [320, 1920, 2]],
-    ["lq_height", "세로(px)", "number", [240, 1080, 2]],
-    ["lq_bitrate", "비트레이트(bps)", "number", [100000, 4000000, 50000]],
-    ["lq_segment_s", "파일 길이(초)", "number", [10, 600, 10]],
+    ["해상도", res("lq", [848, 480], [1920, 1080])],
+    ["비트레이트", one("lq_bitrate", 500000, [250000, 500000, 750000, 1000000, 1500000, 2000000], mbps)],
+    ["파일 길이", one("lq_segment_s", 60, [30, 60, 120, 300], secText)],
   ]],
   ["고화질 (이벤트 녹화)", [
-    ["hq_width", "가로(px)", "number", [320, 3840, 2]],
-    ["hq_height", "세로(px)", "number", [240, 2160, 2]],
-    ["hq_bitrate", "비트레이트(bps)", "number", [200000, 20000000, 100000]],
-    ["pre_buffer_s", "감지 전 저장(초)", "number", [0, 15, 1]],
-    ["post_roll_s", "감지 뒤 더 녹화(초)", "number", [2, 120, 1]],
-    ["max_event_s", "파일 최대 길이(초)", "number", [30, 3600, 30]],
+    ["해상도", res("hq", [1920, 1080], [3840, 2160])],
+    ["비트레이트", one("hq_bitrate", 4000000, [2000000, 3000000, 4000000, 6000000, 8000000, 10000000], mbps)],
+    ["감지 전 저장", one("pre_buffer_s", 5, [0, 3, 5, 10, 15], secText)],
+    ["감지 뒤 더 녹화", one("post_roll_s", 10, [5, 10, 20, 30, 60, 120], secText)],
+    ["파일 최대 길이", one("max_event_s", 600, [60, 180, 300, 600, 1200, 1800, 3600], secText)],
   ]],
   ["공통", [
-    ["fps", "프레임(fps)", "number", [10, 30, 1]],
-    ["thermal_guard", "과열 시 고화질 끄기", "checkbox"],
+    ["프레임", one("fps", 30, [10, 15, 20, 24, 25, 30], (v) => `${v} fps`, (v, c) => !c.fps || c.fps.includes(v))],
+    ["thermal_guard", "과열 시 고화질 끄기"],
   ]],
   ["감지", [
-    ["motion_enabled", "움직임 감지", "checkbox"],
-    ["motion_sensitivity", "움직임 민감도", "range", [0, 100, 1]],
-    ["sound_enabled", "소리 감지", "checkbox"],
-    ["sound_threshold_dbfs", "소리 문턱(dBFS)", "number", [-90, 0, 1]],
-    ["sound_min_ms", "문턱을 넘는 시간(ms)", "number", [100, 10000, 100]],
+    ["motion_enabled", "움직임 감지"],
+    ["움직임 민감도", one("motion_sensitivity", 50, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+      (v) => `${v}${v <= 30 ? " (둔감)" : v >= 80 ? " (민감)" : ""}`)],
+    ["sound_enabled", "소리 감지"],
+    ["소리 문턱", one("sound_threshold_dbfs", -35, [-60, -50, -45, -40, -35, -30, -25, -20],
+      (v) => `${v} dBFS${v <= -50 ? " (작은 소리도)" : v >= -25 ? " (큰 소리만)" : ""}`)],
+    ["문턱을 넘는 시간", one("sound_min_ms", 500, [200, 500, 1000, 2000, 5000], (v) => v >= 1000 ? `${v / 1000}초` : `${v}ms`)],
   ]],
   ["보관", [
-    ["total_quota_gb", "전체 녹화 용량(GB)", "number", [1, 1000, 1]],
-    ["lq_quota_gb", "저화질 용량(GB)", "number", [0.5, 1000, 0.5]],
-    ["lq_retention_days", "저화질 보관(일)", "number", [1, 365, 1]],
-    ["min_free_gb", "최소 여유 공간(GB)", "number", [0.5, 100, 0.5]],
+    // 용량은 공기계에 녹화로 쓸 수 있는 공간(남은 공간 + 지금 녹화가 차지한 공간) 안의 단계만
+    ["전체 녹화 용량", one("total_quota_gb", 64, [8, 16, 32, 64, 128, 256, 512], (v) => `${v} GB`, (v, c) => !c.space || v * GB <= c.space)],
+    ["저화질 용량", one("lq_quota_gb", 38, [4, 8, 16, 24, 32, 38, 48, 64, 128, 256], (v) => `${v} GB`, (v, c) => !c.space || v * GB <= c.space)],
+    ["저화질 보관", one("lq_retention_days", 7, [1, 3, 7, 14, 30, 60, 90], (v) => `${v}일`)],
+    ["최소 여유 공간", one("min_free_gb", 2, [0.5, 1, 2, 4, 8], (v) => `${v} GB`)],
   ]],
 ];
+// 목록 칸 하나. 값은 [필드 값들]을 JSON 으로 담고, 저장 때 필드별로 나눈다
+function choiceSelect(spec, ctx) {
+  const cur = spec.paths.map((p) => settingsData[p]);
+  const key = (vals) => JSON.stringify(vals.map(Number));
+  const sel = document.createElement("select");
+  sel.dataset.paths = JSON.stringify(spec.paths); sel.dataset.kind = "multi";
+  const opts = spec.options(ctx);
+  const add = (vals, text, first) => {
+    const o = document.createElement("option"); o.value = key(vals); o.textContent = text;
+    first ? sel.prepend(o) : sel.append(o);
+  };
+  // 기본값이 이 공기계에서 안 되는 값(지원 안 하는 해상도, 공간보다 큰 용량)이면 목록에 넣지 않는다
+  for (const o of opts) add(o, `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
+  if (!opts.some((o) => key(o) === key(cur))) add(cur, `지금 값 (${spec.text(cur)})`, true);
+  sel.value = key(cur);
+  return sel;
+}
+// 공기계가 알려 준 지원 해상도·fps(렌즈별 또는 상태). 없으면 일반 목록을 쓴다
+function capsFrom(obj) {
+  const out = {};
+  if (Array.isArray(obj?.sizes)) {
+    const s = obj.sizes.map((x) => Array.isArray(x) ? x : [x?.width, x?.height])
+      .filter(([w, h]) => Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0);
+    if (s.length) out.sizes = s.sort((x, y) => x[0] * x[1] - y[0] * y[1]);
+  }
+  if (Array.isArray(obj?.fps)) {
+    const f = obj.fps.filter(Number.isInteger);
+    if (f.length) out.fps = f;
+  }
+  return out;
+}
+async function settingsContext() {
+  const ctx = {};
+  try {
+    const c = (await apiJson("/api/state")).camera || {};
+    if (typeof c.storage_free_bytes === "number")
+      ctx.space = c.storage_free_bytes + (c.lq_used_bytes || 0) + (c.hq_used_bytes || 0);
+    Object.assign(ctx, capsFrom(c));
+  } catch (_) {}
+  return ctx;
+}
 // ---------------- 렌즈 선택 ----------------
 // 목록은 공기계가 알려 준 것만 보여 준다(기종마다 다름). 고른 값은 설정(IFC-07)의 lens_id·zoom 으로 저장한다
 const LENS_KIND = { wide: "광각", ultrawide: "초광각", tele: "망원", other: "기타" };
 const LENS_FACING = { back: "후면", front: "전면", external: "외부" };
-let lensList = null;   // 마지막으로 읽은 목록(상태 탭 이름 표시에도 씀)
+let lensList = null;
+const ZOOM_STEPS = [1, 1.5, 2, 3, 4, 6, 8];   // 마지막으로 읽은 목록(상태 탭 이름 표시에도 씀)
 // 이름: "후면 망원 3배"처럼 면·종류·광학 배율(optical_x, 기본 렌즈 대비)
 function lensName(l) {
   const x = typeof l.optical_x === "number" && l.optical_x !== 1 ? ` ${+l.optical_x.toFixed(1)}배` : "";
@@ -1089,19 +1147,27 @@ async function lensCard() {
   for (const l of lensList) add(l.id, lensLabel(l));
   if (cur && !lensList.some((l) => l.id === cur)) add(cur, `지금은 없는 렌즈 (${cur})`);
   sel.value = cur;
-  const zoom = document.createElement("input");
-  zoom.type = "number"; zoom.step = "any"; zoom.value = settingsData.zoom ?? 1;
+  // 줌은 렌즈 범위 안의 단계만. 지금 값이 단계에 없으면 "지금 값"으로 맨 위에 둔다
+  const zoom = document.createElement("select");
   zoom.dataset.path = "zoom"; zoom.dataset.kind = "num";
-  const range = () => {
-    const l = lensList.find((x) => x.id === sel.value) || def || lensList[0];
-    if (!l) return;
-    zoom.min = l.zoom_min; zoom.max = l.zoom_max;
-    const z = Number(zoom.value);
-    if (!(z >= l.zoom_min && z <= l.zoom_max)) zoom.value = Math.min(l.zoom_max, Math.max(l.zoom_min, 1));
+  const lensOf = () => lensList.find((x) => x.id === sel.value) || def || lensList[0];
+  const fill = (z) => {
+    const l = lensOf();
+    const lo = l ? Number(l.zoom_min) : 1, hi = l ? Number(l.zoom_max) : 1;
+    let steps = ZOOM_STEPS.filter((x) => x >= lo && x <= hi);
+    if (!steps.length) steps = [lo];
+    zoom.replaceChildren();
+    const add = (v, text, first) => { const o = document.createElement("option"); o.value = String(v); o.textContent = text; first ? zoom.prepend(o) : zoom.append(o); };
+    for (const v of steps) add(v, `${v}배${v === 1 ? " (기본)" : ""}`);
+    if (!steps.includes(z)) add(z, `지금 값 (${num(z)}배)`, true);
+    zoom.value = String(z);
   };
-  // 렌즈를 바꾸면 줌은 1배로 돌아간다(공기계 앱 규칙과 같게)
-  sel.addEventListener("change", () => { zoom.value = 1; range(); });
-  range();
+  // 렌즈를 바꾸면 줌은 1배(범위 밖이면 가장 가까운 단계)로 돌아간다(공기계 앱 규칙과 같게)
+  sel.addEventListener("change", () => {
+    const l = lensOf(), steps = ZOOM_STEPS.filter((x) => l && x >= l.zoom_min && x <= l.zoom_max);
+    fill(steps.includes(1) ? 1 : steps[0] ?? Number(l?.zoom_min ?? 1));
+  });
+  fill(Number(settingsData.zoom ?? 1));
   for (const [label, input] of [["렌즈", sel], ["줌 배율", zoom]]) {
     const row = document.createElement("label"); row.className = "field";
     const span = document.createElement("span"); span.textContent = label;
@@ -1122,32 +1188,32 @@ async function loadSettings() {
     form.replaceChildren(); note.textContent = e.message === "login" ? "" : `읽지 못했습니다: ${e.message}`; return;
   }
   form.replaceChildren();
+  const lens = settingsData.lens_id !== undefined ? await lensCard() : null;   // 렌즈를 지원하는 공기계 앱일 때만
+  const ctx = await settingsContext();
+  // 지금 렌즈(없으면 기본 렌즈)의 지원 해상도·fps 가 있으면 그것을 쓴다
+  const curLens = (lensList || []).find((l) => l.id === settingsData.lens_id) || (lensList || []).find((l) => l.default);
+  Object.assign(ctx, capsFrom(curLens));
+  if (lens) form.append(lens);
   for (const [title, fields] of SETTINGS) {
     const fs = document.createElement("fieldset"), lg = document.createElement("legend");
     lg.textContent = title; fs.append(lg);
     const card = document.createElement("div"); card.className = "card"; card.style.margin = "0 16px"; card.append(fs);
-    for (const [path, label, type, opt] of fields) {
-      const val = settingsData[path];
-      if (val === undefined) continue;
+    for (const [a, b] of fields) {
+      let label, input;
+      if (typeof b === "string") {   // 켜고 끄기
+        if (settingsData[a] === undefined) continue;
+        label = b; input = document.createElement("input"); input.type = "checkbox";
+        input.checked = !!settingsData[a]; input.dataset.path = a; input.dataset.kind = "bool";
+      } else {
+        if (b.paths.some((p) => settingsData[p] === undefined)) continue;
+        label = a; input = choiceSelect(b, ctx);
+      }
       const row = document.createElement("label"); row.className = "field";
       const span = document.createElement("span"); span.textContent = label;
-      let input;
-      if (type === "select") {
-        input = document.createElement("select");
-        const opts = opt.map(String); if (!opts.includes(String(val))) opts.push(String(val));
-        for (const o of opts) { const op = document.createElement("option"); op.value = o; op.textContent = o; input.append(op); }
-        input.value = String(val);
-      } else {
-        input = document.createElement("input"); input.type = type;
-        if (type === "checkbox") input.checked = !!val;
-        else { input.value = val; if (opt) { input.min = opt[0]; input.max = opt[1]; input.step = opt[2]; } }
-      }
-      input.dataset.path = path; input.dataset.kind = type === "checkbox" ? "bool" : typeof val === "number" ? "num" : "str";
       row.append(span, input); fs.append(row);
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
-  if (settingsData.lens_id !== undefined) form.prepend(await lensCard());   // 렌즈를 지원하는 공기계 앱일 때만
   note.textContent = "화질을 바꾸면 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)";
   $("settings-save").disabled = false;
 }
@@ -1159,6 +1225,10 @@ $("settings-save").addEventListener("click", async () => {
   for (const el of $("settings-form").querySelectorAll("[data-path]")) {
     const v = el.dataset.kind === "bool" ? el.checked : el.dataset.kind === "num" ? Number(el.value) : el.value;
     if (v !== settingsData[el.dataset.path]) out[el.dataset.path] = v;
+  }
+  for (const el of $("settings-form").querySelectorAll("[data-paths]")) {
+    const paths = JSON.parse(el.dataset.paths), vals = JSON.parse(el.value);
+    paths.forEach((p, i) => { if (vals[i] !== settingsData[p]) out[p] = vals[i]; });
   }
   const note = $("settings-note");
   if (Object.keys(out).length === 1) { note.textContent = "바뀐 값이 없습니다"; return; }
