@@ -65,6 +65,24 @@ SIM_LENSES = [
     {"id": "cam-3", "facing": "back", "kind": "tele", "default": False, "optical_x": 3.0, "zoom_min": 1.0, "zoom_max": 3.0},
     {"id": "cam-1", "facing": "front", "kind": "wide", "default": False, "optical_x": 1.0, "zoom_min": 1.0, "zoom_max": 4.0},
 ]
+# 렌즈별 지원 크기(IFC-07 hq_sizes·lq_sizes, 큰 것부터). 실제 공기계는 렌즈 시험으로 정한다
+_HQ = [{"w": 3840, "h": 2160, "fps": [30]}, {"w": 1920, "h": 1080, "fps": [15, 24, 30]}, {"w": 1280, "h": 720, "fps": [15, 24, 30]}]
+_LQ = [{"w": 1280, "h": 720, "fps": [15, 24, 30]}, {"w": 720, "h": 480, "fps": [15, 24, 30]}, {"w": 640, "h": 360, "fps": [15, 24, 30]}]
+for _l in SIM_LENSES:
+    _l["hq_sizes"] = _HQ if _l["id"] == "cam-0" else _HQ[1:]
+    _l["lq_sizes"] = _LQ
+
+
+def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]:
+    """설정 크기를 렌즈가 지원하지 않으면 가까운(넓이가 같거나 작은 것 중 가장 큰) 크기로 바꿔 쓴다(실제 앱 흉내)."""
+    sizes = (lens or {}).get(key) or []
+    if not sizes or any(x["w"] == w and x["h"] == h for x in sizes):
+        return w, h
+    under = [x for x in sizes if x["w"] * x["h"] <= w * h]
+    x = max(under, key=lambda x: x["w"] * x["h"]) if under else min(sizes, key=lambda x: x["w"] * x["h"])
+    return x["w"], x["h"]
+
+
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
 
@@ -213,7 +231,12 @@ class FakeCamera:
         want = self.config.get("lens_id", "")
         have = any(l["id"] == want for l in SIM_LENSES) if want else True
         default = next((l["id"] for l in SIM_LENSES if l.get("default")), SIM_LENSES[0]["id"] if SIM_LENSES else "")
-        return {"lens_id": want if have and want else default,
+        lens = next((l for l in SIM_LENSES if l["id"] == (want if have and want else default)), None)
+        cfg = self.config
+        hw, hh = applied_size(lens, "hq_sizes", cfg["hq_width"], cfg["hq_height"])
+        lw, lh = applied_size(lens, "lq_sizes", cfg["lq_width"], cfg["lq_height"])
+        return {"hq_width": hw, "hq_height": hh, "lq_width": lw, "lq_height": lh, "fps": cfg["fps"],
+                "lens_id": want if have and want else default,
                 "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have}
 
     def set_update(self, state: str, error=None):

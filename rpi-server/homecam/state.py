@@ -86,6 +86,8 @@ CAMERA_INFO_KEYS = (
     "update_state", "update_version", "update_error",
     # 렌즈: 지금 쓰는 렌즈·줌, 설정한 렌즈를 열 수 없어 기본 렌즈로 대신 찍는 중인지
     "lens_id", "zoom", "lens_missing",
+    # 공기계가 실제로 쓰는 크기·fps(설정과 다를 수 있음)
+    "hq_width", "hq_height", "lq_width", "lq_height", "fps",
 )
 
 

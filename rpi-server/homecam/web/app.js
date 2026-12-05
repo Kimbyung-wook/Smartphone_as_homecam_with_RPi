@@ -1020,8 +1020,9 @@ const num = (x) => String(+Number(x).toFixed(2));
 const mbps = (v) => `${num(v / 1e6)} Mbps`;
 const secText = (v) => v >= 60 && v % 60 === 0 ? `${v / 60}분` : `${v}초`;
 // 해상도 한 칸 = 가로·세로 두 필드
-const res = (pre, def, max) => ({ paths: [`${pre}_width`, `${pre}_height`], def,
-  options: (ctx) => (ctx.sizes || RES_COMMON).filter(([w, h]) => w <= max[0] && h <= max[1]),
+// 목록은 지금 렌즈의 hq_sizes·lq_sizes(공기계가 시험한 크기), 없으면 일반 목록
+const res = (pre, def, max) => ({ paths: [`${pre}_width`, `${pre}_height`], def, caps: true,
+  options: (ctx) => (ctx[`${pre}Sizes`]?.map((x) => [x.w, x.h]) || RES_COMMON).filter(([w, h]) => w <= max[0] && h <= max[1]),
   text: ([w, h]) => resText(w, h) });
 const one = (path, def, list, text = num, limit = null) => ({ paths: [path], def: [def],
   options: (ctx) => list.filter((v) => !limit || limit(v, ctx)).map((v) => [v]), text: ([v]) => text(v) });
@@ -1039,7 +1040,8 @@ const SETTINGS = [
     ["파일 최대 길이", one("max_event_s", 600, [60, 180, 300, 600, 1200, 1800, 3600], secText)],
   ]],
   ["공통", [
-    ["프레임", one("fps", 30, [10, 15, 20, 24, 25, 30], (v) => `${v} fps`, (v, c) => !c.fps || c.fps.includes(v))],
+    // fps 는 고른 고화질·저화질 크기 둘 다 되는 값만(공기계가 알려 준 경우)
+    ["프레임", { ...one("fps", 30, [10, 15, 20, 24, 25, 30], (v) => `${v} fps`, (v, c) => !c.fps || c.fps.includes(v)), caps: true }],
     ["thermal_guard", "과열 시 고화질 끄기"],
   ]],
   ["감지", [
@@ -1059,9 +1061,11 @@ const SETTINGS = [
     ["최소 여유 공간", one("min_free_gb", 2, [0.5, 1, 2, 4, 8], (v) => `${v} GB`)],
   ]],
 ];
-// 목록 칸 하나. 값은 [필드 값들]을 JSON 으로 담고, 저장 때 필드별로 나눈다
-function choiceSelect(spec, ctx) {
-  const cur = spec.paths.map((p) => settingsData[p]);
+// 목록 칸 하나. 값은 [필드 값들]을 JSON 으로 담고, 저장 때 필드별로 나눈다.
+// pick: 지금 고른 값(목록을 다시 만들 때). 없으면 공기계 설정 값
+function choiceSelect(spec, ctx, pick) {
+  const saved = spec.paths.map((p) => settingsData[p]);
+  const cur = pick || saved;
   const key = (vals) => JSON.stringify(vals.map(Number));
   const sel = document.createElement("select");
   sel.dataset.paths = JSON.stringify(spec.paths); sel.dataset.kind = "multi";
@@ -1072,21 +1076,25 @@ function choiceSelect(spec, ctx) {
   };
   // 기본값이 이 공기계에서 안 되는 값(지원 안 하는 해상도, 공간보다 큰 용량)이면 목록에 넣지 않는다
   for (const o of opts) add(o, `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
-  if (!opts.some((o) => key(o) === key(cur))) add(cur, `지금 값 (${spec.text(cur)})`, true);
+  if (!opts.some((o) => key(o) === key(cur)))
+    add(cur, `${key(cur) === key(saved) ? "지금 값" : "이 렌즈·해상도에서 안 됨"} (${spec.text(cur)})`, true);
   sel.value = key(cur);
   return sel;
 }
-// 공기계가 알려 준 지원 해상도·fps(렌즈별 또는 상태). 없으면 일반 목록을 쓴다
-function capsFrom(obj) {
-  const out = {};
-  if (Array.isArray(obj?.sizes)) {
-    const s = obj.sizes.map((x) => Array.isArray(x) ? x : [x?.width, x?.height])
-      .filter(([w, h]) => Number.isInteger(w) && Number.isInteger(h) && w > 0 && h > 0);
-    if (s.length) out.sizes = s.sort((x, y) => x[0] * x[1] - y[0] * y[1]);
-  }
-  if (Array.isArray(obj?.fps)) {
-    const f = obj.fps.filter(Number.isInteger);
-    if (f.length) out.fps = f;
+// 렌즈의 지원 크기 목록(IFC-07 GET /lenses 의 hq_sizes·lq_sizes: [{w, h, fps:[…]}])
+function sizeList(x) {
+  if (!Array.isArray(x)) return null;
+  const s = x.filter((e) => Number.isInteger(e?.w) && Number.isInteger(e?.h) && e.w > 0 && e.h > 0)
+    .map((e) => ({ w: e.w, h: e.h, fps: Array.isArray(e.fps) ? e.fps.filter(Number.isInteger) : null }))
+    .sort((a, b) => a.w * a.h - b.w * b.h);
+  return s.length ? s : null;
+}
+// 고른 두 크기의 fps 교집합. 모르면 null(일반 목록)
+function fpsFor(ctx, hq, lq) {
+  let out = null;
+  for (const [list, [w, h]] of [[ctx.hqSizes, hq], [ctx.lqSizes, lq]]) {
+    const f = list?.find((e) => e.w === w && e.h === h)?.fps;
+    if (f && f.length) out = out ? out.filter((v) => f.includes(v)) : f;
   }
   return out;
 }
@@ -1096,7 +1104,8 @@ async function settingsContext() {
     const c = (await apiJson("/api/state")).camera || {};
     if (typeof c.storage_free_bytes === "number")
       ctx.space = c.storage_free_bytes + (c.lq_used_bytes || 0) + (c.hq_used_bytes || 0);
-    Object.assign(ctx, capsFrom(c));
+    // 공기계가 실제로 쓰는 값(IFC-05). 설정과 다르면 칸 아래에 알린다
+    ctx.actual = { hq_width: c.hq_width, hq_height: c.hq_height, lq_width: c.lq_width, lq_height: c.lq_height, fps: c.fps };
   } catch (_) {}
   return ctx;
 }
@@ -1166,6 +1175,7 @@ async function lensCard() {
   sel.addEventListener("change", () => {
     const l = lensOf(), steps = ZOOM_STEPS.filter((x) => l && x >= l.zoom_min && x <= l.zoom_max);
     fill(steps.includes(1) ? 1 : steps[0] ?? Number(l?.zoom_min ?? 1));
+    onLensChange(l);
   });
   fill(Number(settingsData.zoom ?? 1));
   for (const [label, input] of [["렌즈", sel], ["줌 배율", zoom]]) {
@@ -1179,21 +1189,67 @@ async function lensCard() {
 }
 
 let settingsData = null;
+let onLensChange = () => {};
+const SAVE_HINT = "아래 공기계 설정은 저장을 눌러야 공기계에 적용됩니다. 맨 아래 화면 카드는 고르면 바로 적용됩니다";
+// 공기계 설정과 다른 칸만 모은다(IFC-07: 바뀐 필드와 읽은 때의 version 만 보낸다)
+function settingsChanges() {
+  const out = {};
+  const form = $("settings-form");
+  for (const el of form.querySelectorAll("[data-path]")) {
+    const v = el.dataset.kind === "bool" ? el.checked : el.dataset.kind === "num" ? Number(el.value) : el.value;
+    const changed = v !== settingsData[el.dataset.path];
+    if (changed) out[el.dataset.path] = v;
+    el.closest(".field")?.classList.toggle("changed", changed);
+  }
+  for (const el of form.querySelectorAll("[data-paths]")) {
+    const paths = JSON.parse(el.dataset.paths), vals = JSON.parse(el.value);
+    let changed = false;
+    paths.forEach((p, i) => { if (vals[i] !== settingsData[p]) { out[p] = vals[i]; changed = true; } });
+    el.closest(".field")?.classList.toggle("changed", changed);
+  }
+  return out;
+}
+// 저장 버튼: 바꾼 값이 없으면 흐리게, 있으면 개수 표시
+function updateSaveBar(msg) {
+  // 개수는 바꾼 칸 수(해상도는 가로·세로 두 필드지만 한 칸)
+  if (settingsData) settingsChanges();
+  const n = settingsData ? $("settings-form").querySelectorAll(".field.changed").length : 0;
+  const save = $("settings-save");
+  save.disabled = n === 0;
+  save.textContent = n ? `저장 (${n})` : "저장";
+  $("settings-note").textContent = msg ?? (n ? `바꾼 값 ${n}개 · 저장을 눌러야 적용됩니다` : SAVE_HINT);
+}
 async function loadSettings() {
-  const form = $("settings-form"), note = $("settings-note");
-  note.textContent = "공기계에서 읽는 중…"; $("settings-save").disabled = true;
+  const form = $("settings-form");
+  $("settings-save").disabled = true; $("settings-save").textContent = "저장";
+  $("settings-note").textContent = "공기계에서 읽는 중…";
   try {
     settingsData = await apiJson("/api/config");
   } catch (e) {
-    form.replaceChildren(); note.textContent = e.message === "login" ? "" : `읽지 못했습니다: ${e.message}`; return;
+    settingsData = null;
+    form.replaceChildren(); $("settings-note").textContent = e.message === "login" ? "" : `읽지 못했습니다: ${e.message}`; return;
   }
   form.replaceChildren();
   const lens = settingsData.lens_id !== undefined ? await lensCard() : null;   // 렌즈를 지원하는 공기계 앱일 때만
   const ctx = await settingsContext();
-  // 지금 렌즈(없으면 기본 렌즈)의 지원 해상도·fps 가 있으면 그것을 쓴다
-  const curLens = (lensList || []).find((l) => l.id === settingsData.lens_id) || (lensList || []).find((l) => l.default);
-  Object.assign(ctx, capsFrom(curLens));
+  // 지금 렌즈(없으면 기본 렌즈)의 지원 해상도·fps
+  const setLens = (l) => { ctx.hqSizes = sizeList(l?.hq_sizes); ctx.lqSizes = sizeList(l?.lq_sizes); };
+  setLens((lensList || []).find((l) => l.id === settingsData.lens_id) || (lensList || []).find((l) => l.default));
   if (lens) form.append(lens);
+  const capRows = [];   // 렌즈·해상도에 따라 목록이 바뀌는 칸
+  const pickOf = (paths) => {
+    const r = capRows.find((x) => x.spec.paths[0] === paths[0]);
+    return r ? JSON.parse(r.row.querySelector("select").value) : paths.map((p) => settingsData[p]);
+  };
+  const refreshCaps = () => {
+    const hq = pickOf(["hq_width", "hq_height"]), lq = pickOf(["lq_width", "lq_height"]);
+    for (const r of capRows) {
+      if (r.spec.paths[0] === "fps") ctx.fps = fpsFor(ctx, hq, lq);
+      const old = r.row.querySelector("select");
+      const nu = choiceSelect(r.spec, ctx, JSON.parse(old.value));
+      old.replaceWith(nu);
+    }
+  };
   for (const [title, fields] of SETTINGS) {
     const fs = document.createElement("fieldset"), lg = document.createElement("legend");
     lg.textContent = title; fs.append(lg);
@@ -1206,43 +1262,57 @@ async function loadSettings() {
         input.checked = !!settingsData[a]; input.dataset.path = a; input.dataset.kind = "bool";
       } else {
         if (b.paths.some((p) => settingsData[p] === undefined)) continue;
+        if (b.paths[0] === "fps")
+          ctx.fps = fpsFor(ctx, pickOf(["hq_width", "hq_height"]), pickOf(["lq_width", "lq_height"]));
         label = a; input = choiceSelect(b, ctx);
       }
       const row = document.createElement("label"); row.className = "field";
       const span = document.createElement("span"); span.textContent = label;
       row.append(span, input); fs.append(row);
+      if (typeof b !== "string") {
+        if (b.caps) capRows.push({ spec: b, row });
+        // 공기계가 설정과 다른 값으로 찍고 있으면 알린다(지원하지 않아 바꾼 경우)
+        const act = b.paths.map((p) => ctx.actual?.[p]);
+        if (b.caps && act.every((v) => typeof v === "number") && act.some((v, i) => v !== settingsData[b.paths[i]])) {
+          const n = document.createElement("p"); n.className = "note";
+          n.textContent = `공기계는 실제로 ${b.text(act)}로 촬영 중입니다(설정 값을 지원하지 않아 바꿈)`;
+          fs.append(n);
+        }
+      }
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
-  note.textContent = "화질을 바꾸면 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)";
-  $("settings-save").disabled = false;
+  onLensChange = (l) => { setLens(l); refreshCaps(); updateSaveBar(); };
+  form.onchange = (e) => {
+    if (e.target.dataset.paths && /_(width|height)/.test(e.target.dataset.paths)) refreshCaps();
+    updateSaveBar();
+  };
+  updateSaveBar();
 }
 $("settings-reload").addEventListener("click", loadSettings);
 $("settings-save").addEventListener("click", async () => {
   if (!settingsData) return;
-  // 바뀐 필드와 읽은 때의 version 만 보낸다(IFC-07: 다른 사람이 먼저 바꿨으면 409)
-  const out = { version: settingsData.version };
-  for (const el of $("settings-form").querySelectorAll("[data-path]")) {
-    const v = el.dataset.kind === "bool" ? el.checked : el.dataset.kind === "num" ? Number(el.value) : el.value;
-    if (v !== settingsData[el.dataset.path]) out[el.dataset.path] = v;
-  }
-  for (const el of $("settings-form").querySelectorAll("[data-paths]")) {
-    const paths = JSON.parse(el.dataset.paths), vals = JSON.parse(el.value);
-    paths.forEach((p, i) => { if (vals[i] !== settingsData[p]) out[p] = vals[i]; });
-  }
-  const note = $("settings-note");
-  if (Object.keys(out).length === 1) { note.textContent = "바뀐 값이 없습니다"; return; }
-  note.textContent = "저장 중…";
+  const out = { version: settingsData.version, ...settingsChanges() };
+  if (Object.keys(out).length === 1) return updateSaveBar();
+  updateSaveBar("저장 중…"); $("settings-save").disabled = true;
+  const restart = ["lens_id", "hq_width", "hq_height", "lq_width", "lq_height", "fps", "hq_bitrate", "lq_bitrate"].some((k) => k in out);
   try {
     settingsData = await apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out) });
-    note.textContent = "저장했습니다";
+    updateSaveBar(restart ? "저장했습니다. 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)" : "저장했습니다");
   } catch (e) {
-    note.textContent = e.message === "login" ? "" : e.status === 409
-      ? "다른 곳에서 먼저 바꿨습니다. 다시 읽은 뒤 저장하세요"
+    updateSaveBar(e.message === "login" ? "" : e.status === 409
+      ? "다른 곳에서 먼저 바꿨습니다. 다시 읽기를 누른 뒤 저장하세요"
       : e.code === "lenses_not_ready" ? "공기계가 렌즈를 시험하는 중입니다. 잠시 뒤 다시 저장하세요"
-      : `저장하지 못했습니다: ${e.code || e.message}`;
+      : `저장하지 못했습니다: ${e.code || e.message}`);
   }
 });
+// 설정 탭 위 버튼 줄은 머리글 바로 아래에 붙는다(머리글 높이를 CSS 에 알린다)
+{
+  const head = document.querySelector("header.top");
+  const setTop = () => document.documentElement.style.setProperty("--top-h", `${head ? head.offsetHeight : 0}px`);
+  setTop();
+  if (head && window.ResizeObserver) new ResizeObserver(setTop).observe(head);
+}
 
 // ---------------- 크게 보기(VIEW-09) · 화면 회전(VIEW-10) ----------------
 // 둘 다 보여 주는 방식만 바꾼다. 실시간 연결(화질 바꾸기, 화면 숨김 때 끊기 WEB-01)은 그대로다
