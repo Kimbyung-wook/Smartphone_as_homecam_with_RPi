@@ -23,7 +23,7 @@ components:
 preferences:
   - name: rpiAddress
     title: "RPi 주소 (IP:포트)"
-    description: "허브용 HTTP 주소. RPi IP:8080 형식(웹 HTTPS 포트 8443 아님)"
+    description: "허브용 HTTP 주소. RPi IP:8081 형식(웹 HTTPS 포트 8443 아님)"
     required: true
     preferenceType: string
     definition:

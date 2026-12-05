@@ -110,7 +110,7 @@ sequenceDiagram
    - `smartthings edge:drivers:installed --hub <hub-id>`에 `Homecam RPi`가 보이면 성공
 4. **기기 추가·설정**
    - SmartThings 앱 → 기기 추가(+) → 주변 기기 검색 → "홈캠" 기기가 생김
-   - 기기 설정: RPi 주소 = 허브용 HTTP 주소 `<RPi IP>:8080`(웹 HTTPS 포트 8443 아님, 아래 [준비](#준비)의 RPi 포트 참고), 조회 주기 5, 허브 토큰 = RPi 설정 `[hub] token`
+   - 기기 설정: RPi 주소 = 허브용 HTTP 주소 `<RPi IP>:8081`(웹 HTTPS 포트 8443 아님, 아래 [준비](#준비)의 RPi 포트 참고), 조회 주기 5, 허브 토큰 = RPi 설정 `[hub] token`
 5. **logcat 확인**
    - `smartthings edge:drivers:logcat` → 허브와 `Homecam RPi` 선택
    - 아래 [확인 순서](#확인-순서) 1~8을 차례로 한다. 4번(영상통화 허용 켜기)이 RISK-05(Lua POST) 확인이다
@@ -124,7 +124,8 @@ sequenceDiagram
   - 수집기 세션 "[PM] SmartThings 센서 데이터 분석기 개발"과 해결책을 함께 본다.
 - 허브와 RPi의 IP를 공유기 DHCP 예약으로 고정(SEC-04)
 - RPi에서 `/hub/` 경로를 허브 IP에만 열고, 토큰을 정해 둔다(IFH-03, RPi 담당 세션 참고)
-- RPi 포트: 허브 주소의 포트 = RPi 설정 `[server] port`(기본 8080). 드라이버는 이 포트를 http로 부른다
+- RPi 포트: 허브 주소의 포트 = RPi 설정 `[server] port`. 드라이버는 이 포트를 http로 부른다
+  - 이 집 RPi는 8081이다. 8080은 SmartThings 센서 수집기가 쓴다(서버 기본값 8080은 다른 서비스가 없는 RPi용)
   - 이 포트는 `/hub/*`만 받는다. 그 밖 경로는 308로 웹 HTTPS 주소로 보낸다
   - 스마트폰 웹은 HTTPS(RPi 설정 `[tls] port`, 기본 8443)로 받으며, 그 포트에서 `/hub/*`는 404다(PM 확정)
   - RPi 구현대로 HTTP와 HTTPS 포트를 나눈 서버에 붙인 연동 시험 18개 통과(2026-12-04)
@@ -214,7 +215,7 @@ smartthings edge:drivers:logcat
 | `HTTP 403`, `HTTP 404` | RPi 앱 단 허용 목록에 허브 IP 없음, 또는 RPi가 아직 `/hub/` 경로가 없는 버전 |
 | `RPi가 ok=false로 응답` | RPi 서버 내부 상태 이상. RPi 로그 확인 |
 | `응답 형식 오류` | JSON이 아닌 응답. RPi 버전 확인, 또는 주소에 웹 HTTPS 포트를 넣음 |
-| `연결 실패: closed` 등 연결 직후 끊김 | 주소에 웹 HTTPS 포트를 넣음. `[server] port`(기본 8080)로 바꾼다 |
+| `연결 실패: closed` 등 연결 직후 끊김 | 주소에 웹 HTTPS 포트를 넣음. `[server] port`(이 RPi는 8081)로 바꾼다 |
 | `HTTP 404` (`/hub/status`) | 주소에 웹 HTTPS 포트를 넣었을 때도 나올 수 있다. `[server] port`로 바꾼다 |
 | `HTTP 308` | `/hub/` 밖 경로를 부름(드라이버는 그러지 않음). RPi 버전 확인 |
 | `… (토큰 확인)` | 기기 설정의 허브 토큰과 RPi 토큰이 다름 |
