@@ -65,6 +65,33 @@ class OrientationTest {
         assertEquals(0, f.orientation)
     }
 
+    @Test fun savedOrientationUsedUntilSensorConfirms() {
+        val f = OrientationFilter(saved = 90)
+        assertEquals(90, f.orientation)
+        assertEquals("saved", f.source)
+        var t = 0L
+        // 처음부터 누워 있으면 저장 값을 그대로 쓴다
+        repeat(20) { assertFalse(f.update(0f, 0f, g, t)); t += 200 }
+        assertEquals(90, f.orientation)
+        assertEquals("saved", f.source)
+        assertEquals("flat", f.state)
+        // 저장 값과 같은 자세로 세우면 바뀐 것은 없지만 센서로 확인됨
+        repeat(3) { f.update(-g, 0f, 0f, t); t += 200 }
+        assertEquals("sensor", f.source)
+        assertEquals("ok", f.state)
+        // 저장 값과 다르게 세우면 2초 뒤 바뀜
+        val g2 = OrientationFilter(saved = 90)
+        t = 0
+        g2.update(0f, g, 0f, t); t += 200
+        assertEquals("waiting", g2.state)
+        var changed = false
+        repeat(20) { changed = g2.update(0f, g, 0f, t) || changed; t += 200 }
+        assertTrue(changed)
+        assertEquals(0, g2.orientation)
+        assertEquals("sensor", g2.source)
+        assertNull(OrientationFilter().source)
+    }
+
     @Test fun rotationForBackAndFront() {
         // 후면 센서 90(대부분 스마트폰): 세로로 세우면 90, 시계 방향 90° 돌리면 180, 반시계(270)면 0
         assertEquals(90, OrientationFilter.rotation(90, false, 0))

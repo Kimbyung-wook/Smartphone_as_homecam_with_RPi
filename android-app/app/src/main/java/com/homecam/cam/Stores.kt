@@ -27,6 +27,11 @@ class Secrets(context: Context) {
         get() = prefs.getBoolean("auto_start", false)
         set(v) { prefs.edit().putBoolean("auto_start", v).apply() }
 
+    /** 마지막으로 센서로 확인한 공기계 자세(0·90·180·270). 비밀값은 아니지만 같은 앱 전용 저장소에 둔다. 없으면 null */
+    var lastOrientation: Int?
+        get() = prefs.getInt("last_orientation", -1).takeIf { it in listOf(0, 90, 180, 270) }
+        set(v) { prefs.edit().putInt("last_orientation", v ?: -1).apply() }
+
     companion object {
         const val DEFAULT_PORT = 8080
     }

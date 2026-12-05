@@ -10,8 +10,9 @@ import kotlin.math.roundToInt
  * - 경계(45°)를 [HYSTERESIS_DEG]만큼 넘어야 다른 자세 후보가 된다
  * - 후보가 [stableMs] 동안 이어져야 자세를 바꾼다
  * - 누워 있으면(중력이 화면 쪽으로 쏠림) 마지막 자세를 유지한다
+ * - [saved]: 지난번 실행에서 마지막으로 알았던 자세. 이번 실행에서 센서로 확인하기 전까지 이 값을 쓴다(사용자 결정)
  */
-class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: Float = 0.3f) {
+class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: Float = 0.3f, saved: Int? = null) {
     private var gx = 0f
     private var gy = 0f
     private var gz = 0f
@@ -30,13 +31,25 @@ class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: F
     val state: String get() = when {
         samples == 0L -> "waiting"
         flat -> "flat"
-        orientation == null -> "waiting"
+        // 세워져 있지만 새 자세가 2초 이어지기를 기다리는 중(저장 값과 다른 자세 포함)
+        orientation == null || !confirmed -> "waiting"
         else -> "ok"
     }
 
     /** 지금 확정된 자세. 아직 모르면 null */
-    var orientation: Int? = null
+    var orientation: Int? = saved
         private set
+
+    /** 이번 실행에서 센서로 자세를 확인했는지. false면 [orientation]은 저장된 값 */
+    var confirmed = false
+        private set
+
+    /** IFC-05 `orientation_source`: sensor | saved | null */
+    val source: String? get() = when {
+        orientation == null -> null
+        confirmed -> "sensor"
+        else -> "saved"
+    }
 
     /** 센서 값(m/s², 기기 좌표)을 넣는다. 자세가 바뀌면 true */
     fun update(x: Float, y: Float, z: Float, nowMs: Long): Boolean {
@@ -50,10 +63,15 @@ class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: F
         flat = raw == null
         if (raw == null) { candidate = null; return false }
         val next = quantize(raw, orientation)
-        if (next == orientation) { candidate = null; return false }
+        if (next == orientation) {
+            candidate = null
+            confirmed = true
+            return false
+        }
         if (next != candidate) { candidate = next; candidateSinceMs = nowMs; return false }
         if (nowMs - candidateSinceMs < stableMs) return false
         orientation = next
+        confirmed = true
         candidate = null
         return true
     }

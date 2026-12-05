@@ -148,7 +148,7 @@ flowchart LR
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
  "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
- "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok",
+ "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
@@ -158,11 +158,16 @@ flowchart LR
 - `upright_rotation`: 지금 나가는 영상(실시간·녹화 프레임 그대로)을 똑바로 보려면 화면에서 시계 방향으로 돌릴 각도(0, 90, 180, 270). 공기계 자세, 카메라 센서 방향, 전면·후면을 공기계가 계산한 값이다. 웹 화면 회전 "자동"은 이 값을 실시간과 녹화 재생에 그대로 쓴다
 - `device_orientation`: 공기계 자세. 세로 정방향 0, 시계 방향으로 돌린 각도(90, 180, 270). 참고용
   - 가속도 센서를 5Hz로 읽어 흔들림을 걸러 낸다. 새 자세가 2초 이어져야 바뀐다. 바닥에 누우면 마지막 값을 유지한다
-  - 앱이 켜진 뒤 아직 세워진 적이 없으면 둘 다 null(웹은 0으로 본다)
+  - 마지막으로 센서로 확인한 자세를 공기계에 저장한다. 앱이 다시 시작하거나 업데이트된 뒤 누워 있어도 저장한 자세로 `upright_rotation`을 보낸다(사용자 결정). 렌즈를 바꾸면 저장한 자세와 새 렌즈 기준으로 다시 계산한다
+  - 한 번도 세워진 적이 없으면 둘 다 null(웹은 0으로 본다)
 - `orientation_state`: 자세 감지 진단. 값이 null이거나 이상할 때 원인을 가리는 데 쓴다
-  - `ok`: 세워져 있고 자세를 앎
-  - `flat`: 지금 누워 있음(수평에서 약 27° 안쪽. 바닥·천장을 향함). 앞서 알던 자세가 있으면 그 값을 유지한다. 아래를 내려다보게 단 경우는 원리상 계속 `flat`이므로 웹은 수동 회전을 쓴다
-  - `waiting`: 센서 값을 아직 못 받았거나, 새 자세가 2초 이어지기를 기다리는 중
+  - `ok`: 세워져 있고 이번 실행에서 센서로 자세를 확인함
+  - `flat`: 지금 누워 있음(수평에서 약 27° 안쪽. 바닥·천장을 향함). 앞서 알던 자세(저장 값 포함)가 있으면 그 값을 유지한다. 아래를 내려다보게 단 경우는 원리상 계속 `flat`이므로 웹은 수동 회전을 쓴다
+  - `waiting`: 센서 값을 아직 못 받았거나, 새 자세가 2초 이어지기를 기다리는 중(저장 값과 다른 자세로 세워진 경우 포함)
+- `orientation_source`: `device_orientation`이 어디서 왔는지
+  - `sensor`: 이번 실행에서 센서로 확인한 값
+  - `saved`: 지난 실행에서 저장한 값(이번 실행에서는 아직 세워진 적이 없음)
+  - null: 자세를 모름
   - `no_sensor`: 가속도 센서가 없거나 등록하지 못함
   - `upright_rotation`이 바뀌면(자세나 렌즈가 바뀜) SSE `status`를 바로 보낸다
 - 녹화 파일과 실시간 fMP4에는 회전 정보를 넣지 않는다. 넣으면 브라우저가 스스로 돌려 웹의 수동 회전과 겹치기 때문이다. 녹화한 뒤 자세가 바뀌면 지난 녹화도 지금 `upright_rotation`으로 돌아간다
@@ -376,6 +381,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-05: 마지막 자세를 저장해 다시 시작·업데이트 뒤 누워 있어도 씀(사용자 결정), `orientation_source` 추가 |
 | 2026-12-05 | IFC-05에 `orientation_state` 추가(자세 감지 진단, PM 결정. 실기에서 자세가 null일 때 adb 없이 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `upright_rotation`, `device_orientation` 추가(PM 요청, 웹 화면 회전 "자동"). 녹화·실시간 파일에는 회전 정보를 넣지 않음 |
 | 2026-12-05 | IFC-07 저화질 기본 크기를 848×480에서 720×480으로 바꿈(PM 결정. 실제 공기계가 848×480을 지원하지 않음). 저장된 값은 그대로 |

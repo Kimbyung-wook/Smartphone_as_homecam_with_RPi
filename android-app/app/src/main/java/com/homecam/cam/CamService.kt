@@ -107,7 +107,7 @@ class CamService : Service(), CamBackend {
     /** 이번 실행에서 계속 실패해 막은 렌즈 */
     private val blockedLenses = HashSet<String>()
     /** 공기계 자세(자동 회전). 가속도 센서를 느리게(5Hz, 2초 묶어 받기) 읽는다 */
-    private val orientation = OrientationFilter()
+    private lateinit var orientation: OrientationFilter
     @Volatile private var deviceOrientation: Int? = null
     @Volatile private var orientationState = "waiting"
     private var lastRotation: Int? = null
@@ -122,6 +122,8 @@ class CamService : Service(), CamBackend {
             if (changed) {
                 deviceOrientation = orientation.orientation
                 Log.i(TAG, "device orientation ${orientation.orientation}")
+                // 다시 시작하거나 업데이트한 뒤 누워 있어도 이 값을 쓴다(사용자 결정)
+                orientation.orientation?.let { secrets.lastOrientation = it }
                 pushStatusIfRotationChanged()
             }
         }
@@ -224,6 +226,10 @@ class CamService : Service(), CamBackend {
     }
 
     private fun startOrientation() {
+        val saved = secrets.lastOrientation
+        orientation = OrientationFilter(saved = saved)
+        deviceOrientation = saved
+        if (saved != null) Log.i(TAG, "device orientation $saved (saved)")
         val sm = getSystemService(SensorManager::class.java)
         val acc = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (acc == null) {
@@ -513,6 +519,7 @@ class CamService : Service(), CamBackend {
             put("device_orientation", deviceOrientation ?: JSONObject.NULL)
             put("upright_rotation", rotation() ?: JSONObject.NULL)
             put("orientation_state", orientationState)
+            put("orientation_source", if (::orientation.isInitialized) orientation.source ?: JSONObject.NULL else JSONObject.NULL)
             val lc = lensChoice
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)
