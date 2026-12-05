@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
  * - 누워 있으면(중력이 화면 쪽으로 쏠림) 마지막 자세를 유지한다
  * - [saved]: 지난번 실행에서 마지막으로 알았던 자세. 이번 실행에서 센서로 확인하기 전까지 이 값을 쓴다(사용자 결정)
  */
-class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: Float = 0.3f, saved: Int? = null) {
+class OrientationFilter(private val stableMs: Long = 1_000, private val alpha: Float = 0.3f, saved: Int? = null) {
     private var gx = 0f
     private var gy = 0f
     private var gz = 0f
@@ -31,7 +31,7 @@ class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: F
     val state: String get() = when {
         samples == 0L -> "waiting"
         flat -> "flat"
-        // 세워져 있지만 새 자세가 2초 이어지기를 기다리는 중(저장 값과 다른 자세 포함)
+        // 세워져 있지만 새 자세가 [stableMs] 이어지기를 기다리는 중(저장 값과 다른 자세 포함)
         orientation == null || !confirmed -> "waiting"
         else -> "ok"
     }
@@ -78,6 +78,9 @@ class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: F
 
     companion object {
         const val HYSTERESIS_DEG = 15
+
+        /** SensorEvent.timestamp(ns, elapsedRealtimeNanos 기준)를 [update]의 nowMs로 바꾼다 */
+        fun eventMs(timestampNs: Long): Long = timestampNs / 1_000_000
 
         /**
          * Android OrientationEventListener와 같은 식. 기기가 시계 방향으로 돈 각도(0~359).

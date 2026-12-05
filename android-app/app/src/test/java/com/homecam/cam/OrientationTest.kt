@@ -49,6 +49,40 @@ class OrientationTest {
         assertEquals(90, f.orientation)
     }
 
+    @Test fun stableTimeCountsSensorTimestamps() {
+        assertEquals(1_234L, OrientationFilter.eventMs(1_234_567_890L))
+        // 센서는 0.2초마다 재고, 값은 묶음으로 늦게 도착한다. 유지 시간은 잰 시각(이벤트 시각)으로 센다
+        val f = OrientationFilter(stableMs = 2_000, saved = 0)
+        var tNs = 10_000_000_000L
+        repeat(5) { f.update(0f, g, 0f, OrientationFilter.eventMs(tNs)); tNs += 200_000_000L }
+        // 90°로 돌린 뒤 몇 번째 값에서 바뀌는지 센다. 필터 지연(2~3개) + 2초(10개) 안쪽이어야 한다
+        var changedAt = -1
+        for (i in 0 until 30) {
+            if (f.update(-g, 0f, 0f, OrientationFilter.eventMs(tNs)) && changedAt < 0) changedAt = i
+            tNs += 200_000_000L
+        }
+        assertEquals(90, f.orientation)
+        assertTrue("changedAt=$changedAt", changedAt in 10..13)
+    }
+
+    @Test fun defaultStableTimeIsOneSecond() {
+        val f = OrientationFilter(saved = 0)
+        var t = 0L
+        repeat(5) { f.update(0f, g, 0f, t); t += 200 }
+        // 0.6초 만에 되돌리면 바뀌지 않음
+        repeat(3) { assertFalse(f.update(-g, 0f, 0f, t)); t += 200 }
+        repeat(10) { assertFalse(f.update(0f, g, 0f, t)); t += 200 }
+        assertEquals(0, f.orientation)
+        // 계속 두면 필터 지연(2~3개) + 1초(5개) 안쪽에서 바뀜
+        var changedAt = -1
+        for (i in 0 until 20) {
+            if (f.update(-g, 0f, 0f, t) && changedAt < 0) changedAt = i
+            t += 200
+        }
+        assertEquals(90, f.orientation)
+        assertTrue("changedAt=$changedAt", changedAt in 5..8)
+    }
+
     @Test fun unknownUntilFirstStableReading() {
         val f = OrientationFilter()
         assertEquals("waiting", f.state)
@@ -56,7 +90,7 @@ class OrientationTest {
         assertNull(f.orientation)
         assertEquals("flat", f.state)
         var t = 0L
-        repeat(3) { f.update(0f, g, 0f, t); t += 1_000 }
+        repeat(3) { f.update(0f, g, 0f, t); t += 300 }
         assertEquals("waiting", f.state)
         repeat(20) { f.update(0f, g, 0f, t); t += 200 }
         assertEquals("ok", f.state)
@@ -79,7 +113,7 @@ class OrientationTest {
         repeat(3) { f.update(-g, 0f, 0f, t); t += 200 }
         assertEquals("sensor", f.source)
         assertEquals("ok", f.state)
-        // 저장 값과 다르게 세우면 2초 뒤 바뀜
+        // 저장 값과 다르게 세우면 유지 시간 뒤 바뀜
         val g2 = OrientationFilter(saved = 90)
         t = 0
         g2.update(0f, g, 0f, t); t += 200

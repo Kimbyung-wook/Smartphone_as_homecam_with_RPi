@@ -90,7 +90,7 @@ class CamService : Service(), CamBackend {
         private const val CHANNEL_ID = "homecam"
         private const val TICK_MS = 1_000L
         private const val ORIENTATION_PERIOD_US = 200_000
-        private const val ORIENTATION_BATCH_US = 2_000_000
+        private const val ORIENTATION_BATCH_US = 500_000
 
         /** 화면에 보여줄 현재 상태(MainActivity가 1초마다 읽는다). */
         @Volatile var statusText: String = "대기"
@@ -135,14 +135,15 @@ class CamService : Service(), CamBackend {
     @Volatile private var lensChoice: Lenses.Choice? = null
     /** 이번 실행에서 계속 실패해 막은 렌즈 */
     private val blockedLenses = HashSet<String>()
-    /** 공기계 자세(자동 회전). 가속도 센서를 느리게(5Hz, 2초 묶어 받기) 읽는다 */
+    /** 공기계 자세(자동 회전). 가속도 센서를 느리게(5Hz, 0.5초 묶어 받기) 읽는다 */
     private lateinit var orientation: OrientationFilter
     @Volatile private var deviceOrientation: Int? = null
     @Volatile private var orientationState = "waiting"
     private var lastRotation: Int? = null
     private val orientationListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
-            val changed = orientation.update(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())
+// 유지 시간은 센서가 잰 시각으로 센다. 묶음이 도착한 시각으로 세면 확정이 다음 묶음까지 늦어진다
+            val changed = orientation.update(e.values[0], e.values[1], e.values[2], OrientationFilter.eventMs(e.timestamp))
             val st = orientation.state
             if (st != orientationState) {
                 Log.i(TAG, "orientation state $orientationState -> $st")
