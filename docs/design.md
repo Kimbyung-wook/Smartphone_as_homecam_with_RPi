@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d125)
+# 공기계 홈캠 설계 (d126)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -129,7 +129,7 @@ flowchart LR
 | CAM-09 | 사생활 모드 | 켜지면 카메라와 마이크를 실제로 놓음. 실시간 제공, 저화질 상시 녹화·이벤트 녹화, 움직임·소리 감지, 영상통화를 멈추고 진행 중 통화는 끊음. 상태 보고(온도, 저장 공간)와 하트비트는 계속. 공기계 화면에 "사생활 모드"를 크게 표시. 구현은 실기기 시험 뒤 | ST-03 |
 | CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
 | CAM-11 | 렌즈 선택 | 그 공기계에서 쓸 수 있는 렌즈(초광각, 일반, 망원 N배 등)와 디지털 줌 범위를 찾아 RPi에 알림(IFC-07). 숨겨진 렌즈는 실제로 열어 두 화질 동시 인코딩이 되는 것만 목록에 넣음. 고른 렌즈·줌 배율은 공기계 설정으로 저장(재부팅 뒤 유지). 렌즈를 바꾸면 카메라를 다시 시작(녹화 약 3초 이내 끊김 허용, 줌만 바꾸면 안 끊김). 고른 렌즈가 없어지면 기본 렌즈(일반 렌즈)로 돌아가고 상태(IFC-05)에 표시. 세부는 아래 | CAP-07 |
-| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 구현 완료·커밋 전, 넣을 판은 PM 결정). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: 연속 AF에 AF 영역(화각의 10%×10%)을 함께 써서 장면이 바뀌면 그 영역에서 다시 맞춤(한 번 잡고 고정하는 방식은 지나가던 물체에 고정되거나 초점이 밀려도 회복하지 못해 고르지 않음). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
+| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185, WEB-11과 함께 0.3.5로 냄). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: 연속 AF에 AF 영역(화각의 10%×10%)을 함께 써서 장면이 바뀌면 그 영역에서 다시 맞춤(한 번 잡고 고정하는 방식은 지나가던 물체에 고정되거나 초점이 밀려도 회복하지 못해 고르지 않음). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
 
 **CAM-11 렌즈 선택** (사용자 결정, 세부는 PM 결정, 앱 담당 구현. 원문 `android-app/IFC.md` IFC-07·IFC-05)
 - 고정 목록을 두지 않는다. 공기계 기종이 바뀌어도 앱이 찾은 목록을 쓴다
@@ -139,7 +139,7 @@ flowchart LR
   - 후보마다 실제로 열어 저화질·고화질이 4초 안에 나오는지 시험하고, 통과한 것만 목록에 넣는다
   - 시험 결과는 공기계에 저장하고, 기기 빌드나 시험 방식이 바뀔 때만 다시 시험한다(앱 업데이트만으로는 다시 시험하지 않음). 고화질 크기 후보마다 시험하므로 첫 시작 시험은 길다(실제 공기계 20.5초, 아래 실기 결과). 시험 중에는 카메라 시작이 늦고 `GET /lenses`와 렌즈 필드 PUT은 503 `lenses_not_ready`
   - 넣지 않은 것: 물리 카메라를 `setPhysicalCameraId`로 여는 방식. 숨겨진 ID로 직접 열리는 렌즈만 쓴다
-- `GET /lenses` 필드: `id`(`cam-<카메라 ID>`), `facing`, `kind`, `zoom_min`·`zoom_max`, `focal_mm`·`equiv_mm`·`optical_x`(모르면 생략), `default`. 초점 지원(CAM-12, 커밋 전): `focus_modes`, `af_regions`, `manual_focus`
+- `GET /lenses` 필드: `id`(`cam-<카메라 ID>`), `facing`, `kind`, `zoom_min`·`zoom_max`, `focal_mm`·`equiv_mm`·`optical_x`(모르면 생략), `default`. 초점 지원(CAM-12, 74ee185, 0.3.5): `focus_modes`, `af_regions`, `manual_focus`
   - `kind`: `optical_x`(같은 방향 기본 렌즈 대비 35mm 환산 초점거리 비)가 0.8 미만이면 `ultrawide`, 1.5 넘으면 `tele`, 그 사이 `wide`
   - 기본 렌즈: 공개 후면 카메라 중 첫 번째(후면 일반 렌즈, 1배 주 카메라)
   - 지원 크기·fps(CFG-07): 렌즈마다 `hq_sizes`, `lq_sizes` = `[{"w","h","fps":[…]}]`, 큰 것부터
@@ -209,7 +209,7 @@ flowchart LR
   - CAM-08 자동 시작: 부팅 알림을 받으면 화면을 띄우고, 화면이 서비스를 시작한다. "다른 앱 위에 표시" 권한이 필요하다(Android 11부터 백그라운드에서 시작한 서비스는 카메라를 쓸 수 없음). 재부팅 시험은 RISK-01과 함께
   - CAM-08 화면 잠금과 재부팅(사용자 결정): 공기계는 운영 중 PIN을 켠다. 앱은 직접 부팅(잠금 전 실행)을 지원하지 않으므로, 재부팅 뒤 사람이 잠금을 한 번 풀어야 부팅 알림이 오고 앱이 시작된다. 그 전에는 RPi 연결, 실시간 보기, 녹화가 모두 멈춘다(에뮬레이터 확인, 실기 미확인). 운영 절차는 OPS-10
     - 앱 업데이트(CAM-10)로 앱이 바뀐 뒤에도 서비스가 다시 시작한다(에뮬레이터 약 3초). 화면이 앞에 있을 때 자동 시작 요청이 무시되던 문제를 고침
-  - CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0fcabad, 0.3.4 배포 시점 미정)
+  - CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0fcabad, 0.3.4(v0.3.4) RPi 게시, 공기계 승인 중)
     - 배경: 같은 공기계에서 0.3.1·0.3.2(debug)는 업데이트 뒤 약 3초 만에 자동 시작됐고, 처음 release로 올린 0.3.3만 실패함(8.3절). 에뮬레이터에서는 재현 안 됨. 원인은 0.3.4 업데이트 때 진단 기록으로 가린다
     - 자동 시작 때 "홈캠이 꺼져 있습니다. 눌러서 다시 시작하세요" 알림을 함께 띄우고, 서비스가 시작되면 지운다. 화면 띄우기가 막혀도 사람이 알림을 한 번 눌러 켤 수 있다
     - 단계별 기록을 남겨 상태(IFC-05 `last_auto_start`)로 알린다: 시스템 알림 받음 → 화면 띄우기 → 알림 띄움 → 화면이 받음 → 서비스 시작
@@ -620,9 +620,9 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포 전. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 커밋 전): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt` |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 RPi 게시. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 RPi 게시. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt` |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
-| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 커밋 전): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
+| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
@@ -1303,7 +1303,7 @@ flowchart LR
   - release 확인: debuggable 아님, RPi가 보낸 APK와 빌드 결과 해시 같음. debug에서 release로 바꿔도 설정·렌즈 목록·저장 자세 유지(SECR-03)
   - SECR-02: RPi가 허용 IP로 기억되고 RPi를 거친 요청 성공
   - 앱 업데이트 뒤 다시 붙기까지 약 2분(0.3.1 때 약 3초). RPi는 10초 간격으로 재시도했고, 공기계 서비스가 늦게 시작됨. 설치 직후 자동 재시작이 안 되고 사용자가 앱을 열 때 시작된 것으로 추정. 사용자 확인 대기
-    - PM 결정, 구현함(앱 8847c57, 다음 판, 공기계 배포 전): status에 시작 이유 진단 필드 `start_reason`(IFC-05)을 넣어 다음 업데이트부터 원인을 가림
+    - PM 결정, 구현함(앱 8847c57, 0.3.4 RPi 게시): status에 시작 이유 진단 필드 `start_reason`(IFC-05)을 넣어 다음 업데이트부터 원인을 가림
     - 원인 조사(앱 담당): 같은 공기계에서 0.3.1·0.3.2(debug)는 업데이트 뒤 약 3초 만에 자동 시작됨. 처음 release로 올린 0.3.3만 실패. 에뮬레이터에서는 재현 안 됨. 0.3.4 업데이트 때 자동 시작 단계 기록(CAM-08, IFC-05 `last_auto_start`)으로 가린다
   - 전면 렌즈(누운 상태, 저장 자세 0): `upright_rotation` 270(센서 방향 270 − 자세 0). 후면 광각은 90. 전면 영상이 실제로 똑바로 보이는지는 웹 화면으로 사람이 봐야 함(미확인)
   - 자세 90·180·270의 값은 사용자가 공기계를 세워 줘야 잴 수 있음(미측정)
@@ -1449,6 +1449,7 @@ flowchart LR
 | d123 | 2026-12-05 | v50 | CAM-08 자동 시작 진단과 "눌러서 시작" 알림(PM 결정, 앱 0.3.4 예정), IFC-05 `last_auto_start`·`last_crash`, 8.3절 원인 조사 |
 | d124 | 2026-12-05 | v50 | 앱 자동 시작 진단 0fcabad(0.3.4 배포 시점 미정). RPi 표시(커밋 전): 상태 탭 "자동 시작"·"마지막 비정상 종료" 줄, 감사 로그 `cam_auto_start`·`cam_crash`, camsim `/sim/auto-start` |
 | d125 | 2026-12-05 | v50 | CAM-12 필드 이름·좌표 기준·방식 확정(앱 구현, 커밋 전): `focus_mode`·`focus_x`·`focus_y`, `GET /lenses` 초점 지원, IFC-05 초점 상태, 오류, 대응표. RPi 자동 시작 진단 표시 a501139 배포됨 |
+| d126 | 2026-12-05 | v50 | 앱 판 범위(PM): 0.3.4(v0.3.4) = `start_reason`·자동 시작 진단·"눌러서 시작" 알림, RPi 게시·공기계 승인 중. 초점 CAM-12(74ee185)는 WEB-11과 함께 0.3.5 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
