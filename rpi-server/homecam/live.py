@@ -27,6 +27,7 @@ IDLE_CLOSE_S = 10
 VIEWER_MAX_BYTES = 8 * 1024 * 1024
 VIEWER_QUEUE = 2000         # 조각 수 상한(0.1초 조각이면 약 3분, 바이트 한도가 먼저 걸린다)
 WRITE_MAX_BYTES = 1024 * 1024   # 밀린 조각을 한 번에 모아 쓰는 양(쓰기 횟수를 줄인다)
+AV_SKEW_LOG_S = 0.3           # 영상·소리 받은 끝 시각 차이가 이만큼 바뀌면 INFO 로 남긴다
 GOP_LIMIT = 300             # 키프레임이 안 오면 쌓아 두는 조각 수 한도(0.1초 조각이면 30초)
 CONTAINER = {b"moov", b"trak", b"mdia", b"minf", b"stbl", b"moof", b"traf", b"mvex", b"edts", b"dinf"}
 
@@ -68,6 +69,7 @@ class InitInfo:
     def __init__(self, data: bytes):
         self.data = data
         self.video_tracks: set[int] = set()
+        self.tracks: dict[int, dict] = {}   # 트랙 ID → 종류(video/audio), timescale, 편집 목록, 기본 샘플 길이
         codecs = []
         for s, e in find(data, [b"moov", b"trak"]):
             track_id = None
@@ -87,6 +89,28 @@ class InitInfo:
                         codecs.append("mp4a.40.2")
             if handler == b"vide" and track_id is not None:
                 self.video_tracks.add(track_id)
+            # 소리·영상 맞춤 확인용: 트랙 종류, 시간 단위, 편집 목록(elst: 재생 시작을 미는 값)
+            timescale = None
+            for ms, me in find(data, [b"mdia", b"mdhd"], s, e):
+                ver = data[ms]
+                timescale = struct.unpack_from(">I", data, ms + (20 if ver == 1 else 12))[0]
+            edit = None
+            for es, ee in find(data, [b"edts", b"elst"], s, e):
+                ver = data[es]
+                count = struct.unpack_from(">I", data, es + 4)[0]
+                if count:
+                    if ver == 1:
+                        dur, mtime = struct.unpack_from(">Qq", data, es + 8)
+                    else:
+                        dur, mtime = struct.unpack_from(">Ii", data, es + 8)
+                    edit = (count, mtime)
+            if track_id is not None and handler in (b"vide", b"soun") and timescale:
+                self.tracks[track_id] = {"kind": "video" if handler == b"vide" else "audio",
+                                         "timescale": timescale, "edit": edit, "default_dur": 0}
+        for s, e in find(data, [b"moov", b"mvex", b"trex"]):
+            tid, dur = struct.unpack_from(">I4xI", data, s + 4)
+            if tid in self.tracks:
+                self.tracks[tid]["default_dur"] = dur
         if not codecs:
             raise Mp4Error("코덱 정보 없음")
         self.mime = 'video/mp4; codecs="%s"' % ",".join(codecs)
@@ -129,6 +153,49 @@ def fragment_is_key(buf: bytes, video_tracks: set[int]) -> bool:
                 return False
             return not (first & 0x10000)
     return False
+
+
+def fragment_times(buf: bytes, tracks: dict[int, dict]) -> dict[str, tuple[float, float]]:
+    """조각 안 트랙별 (시작, 끝) 디코드 시각(초). tfdt + 샘플 길이 합. 영상·소리가 어긋났는지 보는 데 쓴다."""
+    out: dict[str, tuple[float, float]] = {}
+    for s, e in find(buf, [b"moof", b"traf"]):
+        tid, default_dur, base = None, None, None
+        for ts, te in find(buf, [b"tfhd"], s, e):
+            flags = int.from_bytes(buf[ts + 1:ts + 4], "big")
+            tid = struct.unpack_from(">I", buf, ts + 4)[0]
+            o = ts + 8
+            if flags & 0x1:
+                o += 8
+            if flags & 0x2:
+                o += 4
+            if flags & 0x8:
+                default_dur = struct.unpack_from(">I", buf, o)[0]
+        info = tracks.get(tid)
+        if not info:
+            continue
+        for ds, de in find(buf, [b"tfdt"], s, e):
+            base = struct.unpack_from(">Q" if buf[ds] == 1 else ">I", buf, ds + 4)[0]
+        if base is None:
+            continue
+        if default_dur is None:
+            default_dur = info["default_dur"]
+        total = 0
+        for rs, re in find(buf, [b"trun"], s, e):
+            flags = int.from_bytes(buf[rs + 1:rs + 4], "big")
+            count = struct.unpack_from(">I", buf, rs + 4)[0]
+            o = rs + 8 + (4 if flags & 0x1 else 0) + (4 if flags & 0x4 else 0)
+            per = sum(4 for f in (0x100, 0x200, 0x400, 0x800) if flags & f)
+            if flags & 0x100:
+                for i in range(count):
+                    total += struct.unpack_from(">I", buf, o + i * per)[0]
+            else:
+                total += count * default_dur
+        ts_ = info["timescale"]
+        start = base / ts_
+        prev = out.get(info["kind"])
+        end = start + total / ts_
+        out[info["kind"]] = (min(start, prev[0]), max(end, prev[1])) if prev else (start, end)
+    return out
 
 
 _viewer_ids = itertools.count(1)
@@ -218,6 +285,7 @@ class LiveRelay:
         self.thread: threading.Thread | None = None
         self.last_viewer = time.monotonic()
         self.connected = False
+        self.av: dict = {}   # 영상·소리 트랙 시각(싱크 확인, 공기계 연결마다 새로)
 
     def join(self) -> Viewer:
         v = Viewer()
@@ -346,6 +414,7 @@ class LiveRelay:
             conn.close()
 
     def _set_init(self, info: InitInfo):
+        self.av = {}
         with self.lock:
             self.init = info
             self.gop = []
@@ -354,7 +423,46 @@ class LiveRelay:
                 v.push(info.data)
                 v.ready.set()
 
+    def _track_times(self, frag: bytes):
+        """영상·소리 트랙 시각을 따라간다(싱크 확인). 처음 둘 다 보이면 시작 시각 차이를, 그 뒤로는 차이가 크게 바뀔 때만 INFO 로 남긴다."""
+        if not self.init or not self.init.tracks:
+            return
+        try:
+            times = fragment_times(frag, self.init.tracks)
+        except (Mp4Error, struct.error, IndexError):
+            return
+        av = self.av
+        for kind, (start, end) in times.items():
+            av.setdefault(kind + "_first", start)
+            av[kind + "_end"] = end
+        if "video_end" not in av or "audio_end" not in av:
+            return
+        skew = av["video_end"] - av["audio_end"]   # +: 영상이 소리보다 앞선 시각까지 와 있음
+        av["skew"] = round(skew, 3)
+        if "logged_start" not in av:
+            av["logged_start"] = True
+            edits = {i["kind"]: i["edit"] for i in self.init.tracks.values() if i["edit"]}
+            log.info("실시간 영상(%s) 트랙 시각: 영상 시작 %.3f초, 소리 시작 %.3f초(차이 %+.3f초), 편집 목록 %s",
+                     self.quality, av["video_first"], av["audio_first"],
+                     av["video_first"] - av["audio_first"], edits or "없음")
+            av["logged_skew"] = skew
+        elif abs(skew - av["logged_skew"]) > AV_SKEW_LOG_S:
+            log.info("실시간 영상(%s) 영상·소리 받은 끝 시각 차이 %+.3f초(전 %+.3f초)",
+                     self.quality, skew, av["logged_skew"])
+            av["logged_skew"] = skew
+
+    def av_info(self) -> dict:
+        """진단용: 이번 공기계 연결의 트랙 시작 시각, 받은 끝 시각 차이(초)."""
+        av = dict(self.av)
+        out = {k: round(v, 3) for k, v in av.items() if k.endswith(("_first", "_end"))}
+        if "skew" in av:
+            out["skew"] = av["skew"]
+        if self.init:
+            out["edits"] = {i["kind"]: i["edit"] for i in self.init.tracks.values() if i["edit"]}
+        return out
+
     def _fragment(self, frag: bytes):
+        self._track_times(frag)
         key = fragment_is_key(frag, self.init.video_tracks if self.init else set())
         with self.lock:
             if key:

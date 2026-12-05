@@ -421,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 times.append(now)
             self.app.diag_times = times
         if ok:
+            # 중계가 본 트랙 시각(영상·소리 싱크 확인)을 같이 남긴다
+            body["relay"] = {q: r.av_info() for q, r in self.app.live.items() if r.av}
             text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
             text = re.sub(r"[\x00-\x1f\x7f]", " ", text)[:DIAG_LOG_CHARS]
             log.info("웹 진단: %s", text)
