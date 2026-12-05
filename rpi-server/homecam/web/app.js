@@ -1780,6 +1780,15 @@ playerEl.addEventListener("pointerup", (e) => {
 const focusPick = {
   on: false, cam: {}, markTimer: null,
   supported() { return Array.isArray(this.cam.focus_modes) && this.cam.focus_modes.includes("point"); },
+  // 고화질 실시간을 보는 중이면 고화질 프레임 좌표 ↔ 저화질 프레임 좌표 계수(IFC-07 "초점").
+  // 둘 다 센서(4:3) 가운데를 잘라 내므로 x 는 같고, y 만 (저화질 가로세로비 / 고화질 가로세로비)배.
+  // 두 크기가 모두 4:3 보다 가로로 넓을 때만 맞으므로 그 밖이거나 크기를 모르면 1(변환 없음)
+  hqScale() {
+    if (player.liveQ !== "hq") return 1;
+    const c = this.cam, hq = c.hq_width / c.hq_height, lq = c.lq_width / c.lq_height;
+    if (!(hq >= 4 / 3) || !(lq >= 4 / 3)) return 1;
+    return lq / hq;
+  },
   sync(cam) {
     this.cam = cam;
     const ok = this.supported() && player.mode === "live" && !call.pc;
@@ -1813,14 +1822,17 @@ const focusPick = {
     const a = (-viewRot.rot * Math.PI) / 180;
     const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
     const s = Math.min(W / vw, H / vh);
-    const x = lx / (vw * s) + 0.5, y = ly / (vh * s) + 0.5;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    const x = lx / (vw * s) + 0.5, yv = ly / (vh * s) + 0.5;
+    if (x < 0 || x > 1 || yv < 0 || yv > 1) return null;
+    const y = Math.min(1, Math.max(0, 0.5 + (yv - 0.5) * this.hqScale()));   // 보는 화질 → 저화질 기준
     return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
   },
   // 프레임 좌표 → 화면 점(표시용, toFrame 의 거꾸로)
   toScreen(x, y) {
     const vw = video.videoWidth, vh = video.videoHeight, W = video.offsetWidth, H = video.offsetHeight;
     if (typeof x !== "number" || typeof y !== "number" || !vw || !vh || !W || !H) return null;
+    y = 0.5 + (y - 0.5) / this.hqScale();   // 저화질 기준 → 보는 화질. 고화질에서 잘린 곳이면 표시하지 않는다
+    if (y < 0 || y > 1) return null;
     const s = Math.min(W / vw, H / vh), lx = (x - 0.5) * vw * s, ly = (y - 0.5) * vh * s;
     const a = (viewRot.rot * Math.PI) / 180, r = video.getBoundingClientRect();
     return { cx: r.left + r.width / 2 + lx * Math.cos(a) - ly * Math.sin(a),
