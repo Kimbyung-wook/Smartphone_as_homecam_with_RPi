@@ -1107,7 +1107,7 @@ async function lensCard() {
     const span = document.createElement("span"); span.textContent = label;
     row.append(span, input); fs.append(row);
   }
-  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 1~2초 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
+  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 3초쯤 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
   fs.append(note);
   return wrap;
 }
