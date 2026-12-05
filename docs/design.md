@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d118)
+# 공기계 홈캠 설계 (d119)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -296,7 +296,7 @@ flowchart LR
     - 연결 시도 시간 한도는 `camera.request_timeout_s`(기본 4초). 연결 뒤 이벤트 스트림 읽기 한도 20초는 그대로
     - 다시 붙으면 일반 로그에 끊긴 시간, 실패 횟수, 마지막 실패 이유를 남기고, 감사 로그 공기계 연결 이벤트에 `down_s`, `tries`, `last_fail`을 넣는다
     - 30초 넘게 못 붙으면 1분에 한 번 "다시 붙는 중" 로그를 남긴다
-  - 앱 시작 이유(IFC-05 `start_reason`, PM 결정, RPi fd7e0ec, 배포 전)
+  - 앱 시작 이유(IFC-05 `start_reason`, PM 결정, RPi fd7e0ec, 배포됨)
     - 공기계 상태에서 `start_reason`(boot/update/restart/manual)을 받는다
     - 웹 상태 탭 공기계 칸에 "앱 시작 이유" 줄: 공기계 부팅, 앱 업데이트, 앱 다시 시작, 직접 켬. 필드가 없는 옛 앱이면 줄을 숨긴다
 - 담당 결정
@@ -335,7 +335,7 @@ flowchart LR
   - 조회: 실시간 시청 시작·끝(화질, 초, 바이트, 끝난 이유). 녹화 보기는 같은 세션의 같은 녹화를 30분에 한 번. 썸네일은 세션마다 30분에 한 번. 타임라인 조회는 기간(`frm`, `to`)을 세션·기간마다 10분에 한 번. CA 인증서 내려받기, 감사 로그 내려받기
   - 변경: 공기계 설정 변경(`changes`: 바뀐 키의 전·후 값. 이름에 token·pass·secret·key가 든 키는 `***`), 화면 회전 변경, 통화 시작·끊기, 통화 허용 만료로 꺼짐
   - 허브: 접근 거부(10분에 한 번), 토큰 틀림(1분에 한 번), 허브의 통화 켜기. 정상 조회는 남기지 않는다
-  - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`(822f908). `start_reason`은 연결 직후 상태를 읽은 뒤 기록하고, 옛 앱이거나 못 읽으면 null(fd7e0ec, 배포 전)), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
+  - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`(822f908). `start_reason`은 연결 직후 상태를 읽은 뒤 기록하고, 옛 앱이거나 못 읽으면 null(fd7e0ec, 배포됨)), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
   - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
   - 허브 서명 실패(`hub_sig_bad`, IFH-07)
   - 앱 업데이트: 게시, 승인, 제공, APK 전송(결과), 실패(`error`), 설치됨
@@ -344,7 +344,7 @@ flowchart LR
 - 웹: 상태 탭 "최근 접속 기록" 카드
   - 분류 필터: 전체, 로그인, 시청, 변경, 거부, 기기
   - 거부와 실패는 빨간색으로 보인다
-  - 공기계 연결 항목에 "끊긴 지 N초 · N번 실패(마지막 이유)"와 앱 시작 이유를 보인다(fd7e0ec, 배포 전)
+  - 공기계 연결 항목에 "끊긴 지 N초 · N번 실패(마지막 이유)"와 앱 시작 이유를 보인다(fd7e0ec, 배포됨)
   - "위변조 확인" 버튼: "이상 없음(N줄)"이나 문제 위치를 보인다
   - 체인 끝 표시, 내려받기 날짜 선택(전체 또는 날짜별)과 "기록 내려받기" 버튼. 고른 날의 "마지막 N번 · 해시 앞 16자 · 크기"를 보인다
   - 목적: 파일을 통째로 지우거나 끝을 잘라 내는 것은 해시 체인으로 막지 못한다. 사용자가 사본을 따로 보관하고 날짜별 마지막 해시와 대조한다
@@ -594,7 +594,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포 전) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -645,7 +645,7 @@ flowchart LR
 - 응답: `{"ok": true, "enabled": true, "call_allow_remaining_s": 60}` 형태로 RPi에 반영된 값과 남은 허용 시간
 - Lua 쪽은 `ltn12.source.string`, `Content-Type`, `Content-Length` 헤더 사용(미검증, RISK-05)
 
-**IFH-07 허브 서명** (SECR-08, 사용자 결정, RPi·드라이버 담당 합의. RPi cbbc0aa 배포됨, 드라이버 1025572(0.3.3) 허브 설치됨, SmartThings 앱 기기 설정 전, `require_sig` 꺼짐)
+**IFH-07 허브 서명** (SECR-08, 사용자 결정, RPi·드라이버 담당 합의. RPi cbbc0aa 배포됨, 드라이버 1025572(0.3.3) 허브 설치·기기 설정됨, 실제 허브에서 서명 조회 성공(2026-12-05), `require_sig` 꺼짐)
 - 키: 허브 토큰(`[hub] token`, 드라이버 `hubToken`). 설정 값은 하나 그대로
 - 서명 = HMAC-SHA256(토큰, `"homecam-hub-v1\n<메서드> <경로>\n<nonce>\n<본문 바이트>"`), 소문자 hex
 - 읽기(`GET /hub/status`): 드라이버가 요청 헤더 `X-Hub-Nonce`(드라이버가 만든 32자 hex)를 보내면 RPi가 응답 헤더 `X-Hub-Sig`를 붙인다. 응답 본문에는 다음 쓰기에 쓸 RPi nonce(`nonce`)를 넣는다
@@ -660,9 +660,10 @@ flowchart LR
   - 쓰기에는 마지막 조회의 RPi nonce가 60초 안이면 그것을 쓰고, 아니면 먼저 조회한다
   - 동작 변화: 허브 토큰이 비었거나 RPi와 다르면 이제 조회부터 실패하고 연결 이상이 열린다(전에는 쓰기만 실패)
   - 허브 Lua에 해시 모듈이 없어 순수 Lua SHA-256·HMAC(`edge-driver/src/hmac_sha256.lua`)을 쓴다
-  - 확인 못 함: 허브에서 순수 Lua HMAC에 걸리는 시간, 허브 `socket.http`의 응답 헤더 이름 모양, `src/`의 두 번째 Lua 파일 require
+  - 실제 허브에서 서명 조회가 성공해, 응답 헤더 읽기와 `src/`의 두 번째 Lua 파일 require는 동작함
+  - 확인 못 함: 허브에서 순수 Lua HMAC에 걸리는 시간
 - 재전송 방지: 조회 응답은 드라이버 nonce에 묶이고, 쓰기는 1회용 RPi nonce를 쓴다
-- 넘어가는 순서: RPi 서명 판 배포(완료) → 드라이버 서명 판 허브 설치(완료, logcat 연결됨) → SmartThings 앱에서 기기 추가·설정과 logcat 동작 확인 → RPi `[hub] require_sig = true`
+- 넘어가는 순서: RPi 서명 판 배포(완료) → 드라이버 서명 판 허브 설치(완료, logcat 연결됨) → SmartThings 앱에서 기기 추가·설정과 서명 조회 확인(완료) → RPi `[hub] require_sig = true`
 - 남는 것: 본문은 암호화하지 않으므로 같은 LAN에서 감지 상태를 엿볼 수는 있다
 
 **IFH-06 사생활 모드** (구현은 실기기 시험 뒤)
@@ -972,7 +973,7 @@ flowchart LR
 - 받아들인 위험(설계 결정)
   - 허브 경로 평문 HTTP(PRT-12): 드라이버가 자체 CA를 검증하기 어려움. IP 제한과 쓰기 토큰으로 줄임
     - 남은 위험(PM 요청으로 적음): 상태 조회는 IP 제한만 있어서, 같은 LAN에서 RPi를 위장하면 형식이 맞는 가짜 움직임·소리 감지를 SmartThings로 보낼 수 있다. 그 감지에 걸린 자동화(알림, 조명)가 오작동할 수 있고, 드라이버의 응답 검사로는 막지 못한다
-    - 대책: 허브 응답·쓰기 요청에 HMAC 서명(사용자 결정, IFH-07). RPi 배포됨, 드라이버 허브 설치됨, 기기 설정 전. 기기 설정과 동작 확인 뒤 `require_sig`를 켜면 가짜 감지와 재전송을 막는다. 본문은 암호화하지 않으므로 감지 상태를 엿보는 것은 남는다
+    - 대책: 허브 응답·쓰기 요청에 HMAC 서명(사용자 결정, IFH-07). RPi 배포됨, 드라이버 허브 설치됨, 실제 허브 서명 조회 성공. `require_sig`를 켜면 가짜 감지와 재전송을 막는다. 본문은 암호화하지 않으므로 감지 상태를 엿보는 것은 남는다
   - RPi ↔ 공기계 평문 HTTP: 집 안 LAN 전제. SECR-02 조치(허용 목록, 바인드 제한, 접속 기록)로 줄이고, TLS나 요청 서명은 장기 검토
   - 집 밖 접속 없음(PRT-01): 원격 공격면을 없앰
   - 공기계 재부팅 뒤 잠금 해제 전 정지(사용자 결정): PIN을 켠 채 재부팅하면 사람이 잠금을 한 번 풀 때까지 홈캠이 동작하지 않는다. 직접 부팅 지원은 하지 않는다. OPS-10으로 알아채고 다시 켠다
@@ -992,7 +993,7 @@ flowchart LR
 | SECR-05 | 중간 | 로그인 전 요청으로 RPi 자원 고갈(scrypt 동시 실행, 스레드 상한·유휴 시간 제한 없음) | 구현(18e1a67, 배포): PRT-14 | RPi |
 | SECR-06 | 중간 | RPi에서 비밀번호 없이 sudo가 통과함(점검 시점) | 조치하기로 함(사용자 결정). 원인 확인 중. 센서 프로젝트와 같이 쓰는 전역 설정이라 사용자가 직접 바꾸고, 홈캠 쪽은 바꾸지 않음 | 사용자 |
 | SECR-07 | 낮음 | 세션 서명 키가 비밀번호 해시에서 나옴. 로그아웃 기록이 재시작에 사라짐 | 구현(18e1a67, 배포): PRT-15. 다시 로그인 실기 확인. 기기별 목록은 보류 | RPi |
-| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 HMAC 서명(IFH-07): RPi cbbc0aa 배포됨, 드라이버 1025572 허브 설치됨, 기기 설정 전, `require_sig` 꺼짐 | 드라이버, RPi |
+| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 HMAC 서명(IFH-07): RPi cbbc0aa 배포됨, 드라이버 1025572 허브 설치됨, 실제 허브 서명 조회 성공, `require_sig` 꺼짐 | 드라이버, RPi |
 | SECR-09 | 낮음 | 로그인 실패 로그에 IP 없음, 로그가 재부팅에 사라짐 | 구현(18e1a67, 배포): 일반 로그에 IP, 영구 보관은 SRV-11 | RPi |
 | SECR-10 | 낮음 | 설치 스크립트의 ufw 허브 포트 기본값이 센서 포트 | 조치 완료(18e1a67): 설정 파일 포트를 읽고 8080이면 멈춤. RPi ufw 확인: 홈캠 규칙은 8443·8081만, 8080은 센서 수집기 규칙만 | RPi |
 | SECR-11 | 참고 | RPi 설정 파일 소유자가 서비스 계정 | 구현(18e1a67, 배포): `root:homecam 0640`(PRT-10) | RPi |
@@ -1071,7 +1072,7 @@ flowchart LR
 - 허브 드라이버 `rpiAddress`는 `<RPi 주소>:8081`
 - RPi 설정 `[hub] allow`에는 SmartThings 허브의 IP를 적는다. RPi 자신의 IP가 아니다(PRT-03)
   - 잘못 적으면 허브 조회가 모두 403으로 거부되고 SmartThings에 연결 이상이 열린다(DRV-08)
-  - 2026-12-05 드라이버 설치 뒤 연결 이상이 열린 원인이 이것이었다(PM 확인)
+  - 2026-12-05 드라이버 설치 뒤 연결 이상이 열린 원인이 이것이었다(PM 확인). 허브 IP로 고친 뒤 허브 조회가 회복되고 연결 이상이 닫힘으로 돌아왔다
 - 로그는 홈캠 전용 journald 네임스페이스(STO-13)
 - Nice·CPUWeight는 두지 않는다. RT-31 1차에서 여유가 충분했다(PM 결정)
 
@@ -1412,6 +1413,7 @@ flowchart LR
 | d116 | 2026-12-05 | v49 | 공기계 다시 붙기 822f908(배포 중). RPi `start_reason` 반영: 상태 탭 "앱 시작 이유" 줄, 감사 로그 `cam_connected`, 최근 접속 기록 표시(RPi 커밋 전) |
 | d117 | 2026-12-05 | v49 | 822f908 배포됨, RPi `start_reason` 표시 fd7e0ec(배포 전). PRT-03·OPS-07: `[hub] allow`에는 허브 IP를 적음(RPi IP 아님) |
 | d118 | 2026-12-05 | v50 | CAP-08 초점: CAM-12(앱 적용), WEB-11(웹 선택), 대응표 |
+| d119 | 2026-12-05 | v50 | fd7e0ec 배포됨. IFH-07·6.1·SECR-08: 기기 설정됨, 실제 허브 서명 조회 성공(`require_sig` 꺼짐). OPS-07 허브 허용 주소를 고친 뒤 회복 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
