@@ -75,5 +75,49 @@ class AvTimesTest(unittest.TestCase):
         self.assertEqual(a["edits"], {"audio": (1, 1024)})
 
 
+def vtraf_key(tid, base, key):
+    # 첫 샘플 플래그: 키프레임이면 0x02000000, 아니면 non-sync(0x00010000)
+    tfhd = full(b"tfhd", 0, 0x020000, struct.pack(">I", tid))
+    tfdt = full(b"tfdt", 1, 0, struct.pack(">Q", base))
+    trun = full(b"trun", 0, 0x100 | 0x400, struct.pack(">I", 1) + struct.pack(">II", 3000, 0x02000000 if key else 0x00010000))
+    return box(b"traf", tfhd + tfdt + trun)
+
+
+class GopJoinTest(unittest.TestCase):
+    """실제 공기계처럼 영상·소리가 각각 다른 moof 로 올 때, 늦게 붙은 시청자가 init 한 번 + 영상 키프레임 조각부터 받는지."""
+
+    def test_late_viewer_starts_with_init_then_key(self):
+        init = init_segment()
+        r = live.LiveRelay(cam=None, quality="lq")
+        r.thread = type("T", (), {"is_alive": lambda self: True})()
+        r._set_init(live.InitInfo(init))
+        mdat = box(b"mdat", b"x")
+        frags = []
+        for n in range(6):
+            key = n % 3 == 0
+            frags.append(("v", key, box(b"moof", vtraf_key(1, 90000 + n * 3000, key)) + mdat))
+            frags.append(("a", False, box(b"moof", traf(2, 48000 + n * 1600, count=1)) + mdat))
+        first = r.join()
+        for _, _, f in frags[:8]:          # 영상 키(0) … 영상 키(3) 의 소리 조각까지
+            r._fragment(f)
+        late = r.join()                    # GOP 캐시로 받는 새 시청자
+        for _, _, f in frags[8:]:
+            r._fragment(f)
+
+        def items(v):
+            out = []
+            while not v.q.empty():
+                out.append(v.q.get_nowait())
+            return out
+
+        got = items(late)
+        self.assertEqual(got[0], init)                                   # init 한 번, 맨 앞
+        self.assertEqual(sum(1 for x in got if x == init), 1)
+        self.assertEqual(got[1], frags[6][2])                             # 마지막 영상 키프레임 조각부터
+        self.assertEqual(got[1:], [f for _, _, f in frags[6:]])           # 그 뒤로 빠짐·중복 없이
+        self.assertTrue(all(x[4:8] == b"moof" for x in got[1:]))          # 조각 경계에서 시작
+        self.assertEqual(items(first)[0], init)
+
+
 if __name__ == "__main__":
     unittest.main()

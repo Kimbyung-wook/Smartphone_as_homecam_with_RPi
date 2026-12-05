@@ -278,6 +278,11 @@ const player = {
       }
       if (!pending.length) return;
       const chunk = pending.length === 1 ? pending.shift() : concat(pending.splice(0));
+      if (diag.info.firstAppend == null) {   // 진단: 첫 append 크기와 앞 박스(ftyp 로 시작해야 함)
+        const h = new DataView(chunk.buffer, chunk.byteOffset, Math.min(chunk.byteLength, 8));
+        diag.info.firstAppend = { bytes: chunk.byteLength,
+          box: chunk.byteLength >= 8 ? String.fromCharCode(...chunk.subarray(4, 8)) : "", size: chunk.byteLength >= 4 ? h.getUint32(0) : 0 };
+      }
       try { sb.appendBuffer(chunk); } catch (e) {
         diag.add("append-fail", { name: e.name, msg: String(e.message).slice(0, 120) });
         this.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
