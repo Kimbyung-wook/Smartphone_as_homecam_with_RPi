@@ -578,9 +578,12 @@ class ServerTest(unittest.TestCase):
             cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
             self.assertEqual((cam["focus_x"], cam["focus_y"], cam["focus_modes"]), (0.25, 0.75, ["auto", "point", "far"]))
             self.assertIn(cam["focus_state"], ("focused", "locked"))
+            self.assertEqual((cam["focus_af"], cam["focus_diag"]["af_mode"]), ("once", "auto"))   # 진단(0.3.6)
+            self.assertIsInstance(cam["focus_diag"]["af_trigger_ms"], int)
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual((ch["focus_mode"], ch["focus_x"], ch["focus_y"]), (["auto", "point"], [0.5, 0.25], [0.5, 0.75]))
             for body, code in (({"focus_mode": "macro"}, "bad_focus_mode"), ({"focus_x": 1.5}, "out_of_range:focus_x"),
+                               ({"focus_af": "fast"}, "bad_focus_af"),
                                ({"lens_id": "cam-2", "focus_mode": "point"}, "focus_unsupported")):
                 s, j, _ = self.req("PUT", "/api/config", body, js)
                 self.assertEqual((s, j.get("code")), (400, code))

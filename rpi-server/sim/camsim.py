@@ -67,7 +67,9 @@ CONFIG_FIELDS = {
     "lens_id": ("", None, None), "zoom": (1.0, 0.5, 10.0),
     # 초점(IFC-07, CAP-08): auto/point/far, 지점은 저화질 프레임의 회전 적용 전 기준 0~1
     "focus_mode": ("auto", None, None), "focus_x": (0.5, 0.0, 1.0), "focus_y": (0.5, 0.0, 1.0),
+    "focus_af": ("once", None, None),   # 지점 초점 AF 방식 once/video/picture(진단용)
 }
+FOCUS_AF = ("once", "video", "picture")
 FOCUS_MODES = ("auto", "point", "far")
 # 렌즈 목록(GET /lenses). 실제 공기계는 기종마다 다르다. POST /sim/lens-remove 로 하나를 없앨 수 있다
 SIM_LENSES = [
@@ -137,6 +139,9 @@ def config_error(body: dict) -> str | None:
         elif k == "focus_mode":
             if v not in FOCUS_MODES:
                 return "bad_focus_mode"
+        elif k == "focus_af":
+            if v not in FOCUS_AF:
+                return "bad_focus_af"
         elif isinstance(default, str):
             if not (isinstance(v, str) and re.fullmatch(r"[01]{48}", v)):
                 return f"out_of_range:{k}"
@@ -288,8 +293,16 @@ class FakeCamera:
         mode = mode if mode in modes else "auto"
         x, y = self.config.get("focus_x", 0.5), self.config.get("focus_y", 0.5)
         dpt = 0.0 if mode == "far" else round(0.5 + 2.5 * y, 2) if mode == "point" else 1.2
+        af = self.config.get("focus_af", "once")
+        af_mode = ("off" if mode == "far" else "continuous_picture" if mode == "auto"
+                   else "auto" if af == "once" else f"continuous_{af}")
         return {"focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
-                "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt}
+                "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt,
+                "focus_af": af,
+                "focus_diag": {"af_mode": af_mode, "af_region_requested": None, "af_region_result": None,
+                               "af_fov": [0, 0, 4000, 3000], "crop_region": [0, 0, 4000, 3000],
+                               "zoom_ratio": self.config.get("zoom", 1.0),
+                               "af_trigger_ms": getattr(self, "af_trigger_ms", int(self.started * 1000)) if mode == "point" and af == "once" else None}}
 
     def set_update(self, state: str, error=None):
         self.update["state"], self.update["error"] = state, error
@@ -534,6 +547,7 @@ def make_handler(cam: FakeCamera, token: str):
                     if k != "version":
                         cam.config[k] = v
                 if any(k.startswith("focus_") for k in body):
+                    cam.af_trigger_ms = int(time.time() * 1000)   # 지점을 바꾸면 다시 훑는다(once)
                     print(f"[sim] 초점 = {cam.config['focus_mode']} ({cam.config['focus_x']:.3f}, {cam.config['focus_y']:.3f})")
                     cam.publish("status", cam.status())
                 if "lens_id" in body or "zoom" in body:

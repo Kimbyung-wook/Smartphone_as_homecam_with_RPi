@@ -1010,7 +1010,7 @@ function crashText(c) {
 const FOCUS_MODE = { auto: "자동", point: "지점 지정", far: "먼 곳" };
 const FOCUS_STATE = {
   inactive: "쉬는 중", scanning: "맞추는 중", focused: "맞음", unfocused: "못 맞춤",
-  locked: "고정", not_focused: "고정(맞지 않음)", unknown: "알 수 없음",
+  locked: "맞음", not_focused: "맞지 않음", unknown: "알 수 없음",   // locked: 맞춘 뒤 고정(once·먼 곳)
 };
 function focusText(c) {
   if (c.focus_mode == null) return null;
@@ -1020,6 +1020,11 @@ function focusText(c) {
   if (c.focus_state) t += ` · ${FOCUS_STATE[c.focus_state] || c.focus_state}`;
   if (typeof c.focus_distance_dpt === "number")
     t += ` · ${c.focus_distance_dpt <= 0 ? "무한대" : `약 ${(1 / c.focus_distance_dpt).toFixed(1)}m`}`;
+  // 진단(IFC-05 focus_diag): 카메라가 실제로 쓴 AF 방식, 지점 초점 once 의 마지막 훑기
+  const d = c.focus_diag && typeof c.focus_diag === "object" ? c.focus_diag : null;
+  if (d && d.af_mode) t += ` · AF ${d.af_mode}`;
+  if (c.focus_mode === "point" && d && typeof d.af_trigger_ms === "number")
+    t += ` · 마지막 훑기 ${fmtAgo((Date.now() - d.af_trigger_ms) / 1000)}`;
   return t;
 }
 function renderStatus(s, sys) {

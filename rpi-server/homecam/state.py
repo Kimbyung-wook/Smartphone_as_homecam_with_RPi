@@ -100,6 +100,8 @@ CAMERA_INFO_KEYS = (
     # 초점(CAP-08): 실제로 쓰는 방식 auto/point/far, 지점(저화질 프레임 회전 전 0~1), 지금 렌즈가 지원하는 방식,
     # 초점 상태, 초점 거리(디옵터, 0 = 무한대)
     "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
+    # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
+    "focus_af", "focus_diag",
 )
 
 
