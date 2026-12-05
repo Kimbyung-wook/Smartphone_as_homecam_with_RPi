@@ -50,6 +50,9 @@ class VideoEncoder(
     var onFormat: ((MediaFormat) -> Unit)? = null
 
     private val thread: Thread
+    /** 실제로 쓴 비트레이트 방식(로그용) */
+    var bitrateMode = "default"
+        private set
 
     init {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -60,6 +63,13 @@ class VideoEncoder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             // B프레임을 쓰지 않는다. 브라우저 MSE·WebRTC 재생이 안정적이고 지연이 준다.
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            // 고정 비트레이트(CBR)를 지원하면 쓴다. 기본(VBR)은 Exynos 인코더에서 저화질 0.5Mbps 설정이
+            // 실제 약 1.35Mbps로 나왔다. 녹화 용량 계산(REC-08)이 설정 비트레이트를 기준으로 한다.
+            val enc = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
+            if (enc?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true) {
+                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                bitrateMode = "cbr"
+            }
             val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).profileLevels
             for (want in profiles) {
                 val match = caps.filter { it.profile == want }.maxByOrNull { it.level } ?: continue
@@ -72,17 +82,21 @@ class VideoEncoder(
         surface = codec.createInputSurface()
         codec.start()
         thread = Thread({ drain() }, "enc-$label").apply { start() }
+        Log.i(TAG, "$label encoder ${codec.name} ${width}x$height ${bitrate / 1000}kbps $bitrateMode")
     }
 
     @Volatile private var lastKeyRequestMs = 0L
+    @Volatile private var lastKeyOutMs = 0L
 
     /**
      * 다음 프레임을 키프레임으로 만들게 한다(새 실시간 시청자가 바로 볼 수 있게).
-     * 0.5초 안에 다시 부르면 무시한다. 키프레임 간격(1초)은 그대로이고, 요청한 만큼 키프레임이 하나 더 생긴다.
+     * 0.5초 안에 다시 부르면 무시한다. 정기 키프레임(1초 간격)이 0.2초 안에 나올 때도 요청하지 않는다
+     * (키프레임이 0.1초 간격으로 두 번 나오지 않게).
      */
     fun requestKeyFrame() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastKeyRequestMs < 500) return
+        if (now - lastKeyOutMs in 800..1_100) return
         lastKeyRequestMs = now
         try {
             codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
@@ -111,6 +125,7 @@ class VideoEncoder(
                             buf.position(info.offset)
                             buf.get(data)
                             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                            if (key) lastKeyOutMs = SystemClock.elapsedRealtime()
                             sink.onPacket(Packet(true, info.presentationTimeUs, data, key))
                             frames++
                         }
