@@ -24,6 +24,12 @@ class Request(
     val headers: Map<String, String>,
     val body: ByteArray,
     val remote: InetAddress?,
+    /**
+     * 큰 본문을 메모리에 올리지 않고 읽을 때(업데이트 APK). [HttpServer]의 `streamBodyPaths` 경로에서만 쓰이고,
+     * 그때 [body]는 비어 있다. 길이는 [contentLength]까지로 잘려 있다.
+     */
+    val bodyStream: InputStream? = null,
+    val contentLength: Long = body.size.toLong(),
 ) {
     fun header(name: String): String? = headers[name.lowercase(Locale.US)]
     fun bodyText(): String = body.toString(Charsets.UTF_8)
@@ -56,6 +62,8 @@ class HttpServer(
     private val handler: (Request) -> Response,
     private val maxConnections: Int = 32,
     private val bindAddress: InetAddress? = null,
+    /** 본문을 스트림으로 넘길 경로(업데이트 APK처럼 큰 본문). */
+    private val streamBodyPaths: Set<String> = emptySet(),
 ) {
     private var server: ServerSocket? = null
     private var pool: ExecutorService? = null
@@ -114,6 +122,14 @@ class HttpServer(
                 // 스트림 응답은 오래 열려 있으므로 읽기 시간 제한을 푼다.
                 if (resp is Response.Stream) sock.soTimeout = 0
                 write(out, resp, req)
+                // 스트림 본문을 다 읽지 않고 응답한 경우(거절 등): 남은 본문을 버리며 읽은 뒤 닫는다.
+                // 읽지 않은 채 닫으면 TCP RST가 나가서 상대가 응답을 못 읽을 수 있다.
+                req.bodyStream?.let { body ->
+                    out.flush()
+                    sock.shutdownOutput()
+                    val buf = ByteArray(64 * 1024)
+                    while (body.read(buf) >= 0) { /* 버림 */ }
+                }
             } catch (_: SocketException) {
                 // 상대가 연결을 끊음(시청 종료 등). 정상 상황.
             } catch (_: IOException) {
@@ -147,6 +163,16 @@ class HttpServer(
             val i = h.indexOf(':')
             if (i > 0) headers[h.substring(0, i).trim().lowercase(Locale.US)] = h.substring(i + 1).trim()
         }
+        val target = parts[1]
+        val q = target.indexOf('?')
+        val path = URLDecoder.decode(if (q >= 0) target.substring(0, q) else target, "UTF-8")
+        val query = if (q >= 0) parseQuery(target.substring(q + 1)) else emptyMap()
+        val method = parts[0].uppercase(Locale.US)
+        if (path in streamBodyPaths) {
+            val total = headers["content-length"]?.toLongOrNull() ?: throw BadRequest(411, "length_required")
+            if (total < 0 || total > MAX_STREAM_BODY) throw BadRequest(413, "body_too_large")
+            return Request(method, path, query, headers, ByteArray(0), remote, LimitedInputStream(input, total), total)
+        }
         val len = headers["content-length"]?.toIntOrNull() ?: 0
         if (len < 0 || len > MAX_BODY) throw BadRequest(413, "body_too_large")
         val body = ByteArray(len)
@@ -156,11 +182,7 @@ class HttpServer(
             if (n < 0) throw BadRequest(400, "short_body")
             read += n
         }
-        val target = parts[1]
-        val q = target.indexOf('?')
-        val path = URLDecoder.decode(if (q >= 0) target.substring(0, q) else target, "UTF-8")
-        val query = if (q >= 0) parseQuery(target.substring(q + 1)) else emptyMap()
-        return Request(parts[0].uppercase(Locale.US), path, query, headers, body, remote)
+        return Request(method, path, query, headers, body, remote)
     }
 
     private fun write(out: OutputStream, resp: Response, req: Request?) {
@@ -236,6 +258,7 @@ class HttpServer(
 
     companion object {
         const val MAX_BODY = 1_000_000
+        const val MAX_STREAM_BODY = 100L * 1024 * 1024
         val INVALID_RANGE = -1L to -1L
 
         fun parseQuery(q: String): Map<String, String> = q.split('&').filter { it.isNotEmpty() }.associate {
@@ -294,5 +317,24 @@ class ChunkedOutputStream(private val out: OutputStream) : OutputStream() {
     fun finish() {
         out.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
         out.flush()
+    }
+}
+
+/** [limit] 바이트까지만 읽게 하는 입력. 그 뒤는 끝(-1)으로 본다. */
+class LimitedInputStream(private val input: InputStream, private val limit: Long) : InputStream() {
+    private var left = limit
+
+    override fun read(): Int {
+        if (left <= 0) return -1
+        val c = input.read()
+        if (c >= 0) left--
+        return c
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (left <= 0) return -1
+        val n = input.read(b, off, minOf(len.toLong(), left).toInt())
+        if (n > 0) left -= n
+        return n
     }
 }

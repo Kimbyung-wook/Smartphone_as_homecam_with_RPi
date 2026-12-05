@@ -17,10 +17,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 앱 업데이트(OTA). "출처를 알 수 없는 앱 설치"를 이 앱에 허용해야 한다 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="공기계 홈캠"
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:usesCleartextTraffic="true">
 
         <activity
@@ -46,5 +49,9 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".UpdateManager$InstallReceiver"
+            android:exported="false" />
     </application>
 </manifest>

@@ -9,7 +9,11 @@ import java.util.concurrent.TimeUnit
  * 한 곳에서 만든 데이터를 여러 연결로 나눠 보낸다(실시간 영상 조각, SSE 메시지).
  * 연결마다 큐를 두고, 느린 연결은 큐가 차면 끊는다. 생산자(인코더 스레드)는 막히지 않는다.
  */
-class Broadcast(private val queueSize: Int) {
+class Broadcast(
+    private val queueSize: Int,
+    /** 새 연결이 붙을 때 부른다(실시간: 키프레임 요청). */
+    private val onSubscribe: (() -> Unit)? = null,
+) {
     private class Item(val data: ByteArray, val key: Boolean)
 
     private class Sub(val queue: LinkedBlockingQueue<Item>) {
@@ -52,6 +56,7 @@ class Broadcast(private val queueSize: Int) {
     ) {
         val sub = Sub(LinkedBlockingQueue(queueSize))
         subs.add(sub)
+        onSubscribe?.invoke()
         try {
             if (first != null) {
                 out.write(first)

@@ -7,6 +7,8 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import com.homecam.cam.core.Packet
@@ -70,6 +72,23 @@ class VideoEncoder(
         surface = codec.createInputSurface()
         codec.start()
         thread = Thread({ drain() }, "enc-$label").apply { start() }
+    }
+
+    @Volatile private var lastKeyRequestMs = 0L
+
+    /**
+     * 다음 프레임을 키프레임으로 만들게 한다(새 실시간 시청자가 바로 볼 수 있게).
+     * 0.5초 안에 다시 부르면 무시한다. 키프레임 간격(1초)은 그대로이고, 요청한 만큼 키프레임이 하나 더 생긴다.
+     */
+    fun requestKeyFrame() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastKeyRequestMs < 500) return
+        lastKeyRequestMs = now
+        try {
+            codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "key frame request failed: $label")
+        }
     }
 
     private fun drain() {

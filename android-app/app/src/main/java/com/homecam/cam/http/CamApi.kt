@@ -4,10 +4,13 @@ import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.ConfigException
 import com.homecam.cam.core.Quality
 import com.homecam.cam.core.Recording
+import com.homecam.cam.core.UpdateOffer
+import com.homecam.cam.core.UpdateState
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.OutputStream
 import java.security.MessageDigest
 
@@ -33,6 +36,12 @@ interface CamBackend {
     fun eventsHello(): ByteArray
     fun callOffer(sdp: String): CallResult
     fun callHangup()
+    /** 앱 업데이트 상태(IFC-12). */
+    val update: UpdateState
+    /** 받은 APK를 둘 파일. */
+    fun updateApkFile(): File
+    /** 크기·해시를 확인한 APK의 설치를 시작한다(응답을 보낸 뒤 비동기로). */
+    fun installUpdate(apk: File)
 }
 
 interface LiveSource {
@@ -105,6 +114,11 @@ class CamApi(
                 backend.callHangup()
                 Response.json(200, """{"ok":true}""")
             }
+            p == "/update/offer" -> only(req, "PUT") {
+                val r = backend.update.offer(UpdateOffer.fromJson(JSONObject(req.bodyText())))
+                Response.json(200, JSONObject().put("state", r).toString())
+            }
+            p == "/update/apk" -> only(req, "PUT") { putApk(req) }
             else -> Response.error(404, "not_found")
         }
     }
@@ -172,6 +186,32 @@ class CamApi(
         backend.events.pump(out, first = backend.eventsHello(), idleMs = HEARTBEAT_MS) {
             Broadcast.sse("heartbeat", """{"ts_ms":${System.currentTimeMillis()}}""")
         }
+    }
+
+    /**
+     * 사람이 공기계에서 업데이트를 누른 뒤(`update_state` "requested")에만 받는다.
+     * 크기와 `X-Update-Sha256`이 제안과 같아야 하고, 받은 내용의 SHA-256도 다시 확인한다.
+     */
+    private fun putApk(req: Request): Response {
+        val input = req.bodyStream ?: return Response.error(411, "length_required")
+        val u = backend.update
+        val sha = req.header("x-update-sha256")
+        u.beginReceive(req.contentLength, sha)?.let { (code, err) -> return Response.error(code, err) }
+        val f = backend.updateApkFile()
+        val ok = try {
+            UpdateState.receive(input, f, req.contentLength, sha!!)
+        } catch (e: IOException) {
+            f.delete()
+            u.fail("update_incomplete")
+            return Response.error(400, "update_incomplete")
+        }
+        if (!ok) {
+            u.fail("update_mismatch")
+            return Response.error(400, "update_mismatch")
+        }
+        u.installing()
+        backend.installUpdate(f)
+        return Response.json(200, """{"state":"installing"}""")
     }
 
     private fun callOffer(req: Request): Response {

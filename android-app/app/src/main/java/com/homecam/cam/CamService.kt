@@ -35,6 +35,8 @@ import com.homecam.cam.core.Retention
 import com.homecam.cam.core.SegmentFactory
 import com.homecam.cam.core.SoundDetector
 import com.homecam.cam.core.ThermalGuard
+import com.homecam.cam.core.UpdateStage
+import com.homecam.cam.core.UpdateState
 import com.homecam.cam.http.Broadcast
 import com.homecam.cam.http.CallResult
 import com.homecam.cam.http.CamApi
@@ -166,6 +168,10 @@ class CamService : Service(), CamBackend {
             override fun onEventEnd(endMs: Long) = recorder.endEvent()
         })
 
+        val u = UpdateManager.state
+        if (u.stage != UpdateStage.DOWNLOADING && u.stage != UpdateStage.INSTALLING) UpdateManager.cleanup(this)
+        u.onChange = ::onUpdateChange
+
         workHandler.post {
             index.scan()
             runRetention()
@@ -177,7 +183,7 @@ class CamService : Service(), CamBackend {
 
     private fun startServer() {
         val api = CamApi(this) { secrets.token }
-        server = HttpServer(secrets.port, api::handle).also {
+        server = HttpServer(secrets.port, api::handle, streamBodyPaths = setOf("/update/apk")).also {
             try {
                 it.start()
             } catch (e: Exception) {
@@ -260,8 +266,12 @@ class CamService : Service(), CamBackend {
     private fun tryCreateHubs() {
         val p = pipeline ?: return
         val af = p.audio?.outputFormat ?: return
-        if (lqHub == null) p.lq?.outputFormat?.let { vf -> lqHub = runCatching { LiveHub(vf, af) }.getOrNull() }
-        if (hqHub == null) p.hq?.outputFormat?.let { vf -> hqHub = runCatching { LiveHub(vf, af) }.getOrNull() }
+        if (lqHub == null) p.lq?.outputFormat?.let { vf ->
+            lqHub = runCatching { LiveHub(vf, af) { p.lq?.requestKeyFrame() } }.getOrNull()
+        }
+        if (hqHub == null) p.hq?.outputFormat?.let { vf ->
+            hqHub = runCatching { LiveHub(vf, af) { p.hq?.requestKeyFrame() } }.getOrNull()
+        }
     }
 
     private fun onLqPacket(p: Packet) {
@@ -346,6 +356,8 @@ class CamService : Service(), CamBackend {
             pushStatus()
         }
         if (ticks % 60 == 0L) runRetention()
+        // 업데이트를 미룬 사람에게 다시 묻는다(CAM-10). 알림은 제안이 있을 때만 뜬다.
+        if (ticks % (UpdateManager.REASK_MS / TICK_MS) == 0L) UpdateManager.refreshNotification(this)
         if (ticks % 600 == 0L && pipeline != null) pipelineErrors = 0
         workHandler.postDelayed(::tick, TICK_MS)
     }
@@ -408,6 +420,7 @@ class CamService : Service(), CamBackend {
             put("lq_fps", lqFps)
             put("hq_fps", hqFps)
             put("camera_running", pipeline != null)
+            update.toStatus(this)
         }
     }
 
@@ -462,6 +475,27 @@ class CamService : Service(), CamBackend {
 
     override fun callHangup() = call.hangup()
 
+    // ---- 앱 업데이트(IFC-12) ----
+
+    override val update: UpdateState get() = UpdateManager.state
+
+    override fun updateApkFile(): File = UpdateManager.apkFile(this)
+
+    override fun installUpdate(apk: File) {
+        workHandler.post { UpdateManager.install(this, apk) }
+    }
+
+    /** 업데이트 상태가 바뀌면: 사람이 눌렀으면 RPi에 `update_request`, 상태 SSE, 알림 갱신. */
+    private fun onUpdateChange() {
+        val u = update
+        val o = u.offer
+        if (u.stage == UpdateStage.REQUESTED && o != null) {
+            events.publish(Broadcast.sse("update_request", JSONObject().put("version", o.version).put("sha256", o.sha256).toString()))
+        }
+        pushStatus()
+        UpdateManager.refreshNotification(this)
+    }
+
     // ---- 종료 ----
 
     private fun shutdown(reason: String) {
@@ -471,6 +505,7 @@ class CamService : Service(), CamBackend {
         }
         running = false
         Log.i(TAG, "stop: $reason")
+        UpdateManager.state.onChange = null
         if (::workHandler.isInitialized) {
             workHandler.removeCallbacksAndMessages(null)
             workHandler.post {

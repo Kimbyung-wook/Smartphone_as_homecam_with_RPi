@@ -1,5 +1,7 @@
+import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -14,6 +16,19 @@ require(versionParts[1] < 100 && versionParts[2] < 100) { "VERSION의 부(minor)
 val appVersionCode = versionParts[0] * 10_000 + versionParts[1] * 100 + versionParts[2]
 // 빌드 일자(한국 시각, YYYY-MM-DD)
 val buildDate: String = LocalDate.now(ZoneId.of("Asia/Seoul")).toString()
+
+// 서명 키 고정(앱 업데이트 IFC-12). 키가 바뀌면 공기계에서 앱을 지우고 다시 깔아야 하고, 앱 저장소의 녹화가 지워진다.
+// 키 파일 경로와 비밀번호는 저장소 밖에 둔다: android-app/local.properties(커밋 안 됨) 또는 ~/.gradle/gradle.properties
+//   homecam.signing.storeFile, homecam.signing.storePassword, homecam.signing.keyAlias, homecam.signing.keyPassword
+// 값이 없거나 파일이 없으면 빌드를 멈춘다. 다른 키로 조용히 서명하면 업데이트가 안 되고, 다시 깔면 녹화가 지워지기 때문이다.
+val localProps = Properties().apply {
+    rootDir.resolve("local.properties").takeIf { it.exists() }?.reader(Charsets.UTF_8)?.use { load(it) }
+}
+fun signingProp(name: String): String? =
+    localProps.getProperty("homecam.signing.$name") ?: providers.gradleProperty("homecam.signing.$name").orNull
+val pinnedKeyFile: File = signingProp("storeFile")?.let { file(it) }
+    ?: error("서명 키 설정이 없습니다: local.properties나 ~/.gradle/gradle.properties에 homecam.signing.* 값을 넣으세요(README '서명 키')")
+require(pinnedKeyFile.exists()) { "서명 키 파일이 없습니다: homecam.signing.storeFile 설정을 확인하세요" }
 
 android {
     namespace = "com.homecam.cam"
@@ -31,9 +46,22 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        create("homecam") {
+            storeFile = pinnedKeyFile
+            storePassword = signingProp("storePassword") ?: error("homecam.signing.storePassword가 없습니다")
+            keyAlias = signingProp("keyAlias") ?: error("homecam.signing.keyAlias가 없습니다")
+            keyPassword = signingProp("keyPassword") ?: error("homecam.signing.keyPassword가 없습니다")
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("homecam")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("homecam")
         }
     }
 
@@ -59,4 +87,39 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // 단위 시험은 JVM에서 돌므로 android.jar의 org.json 대신 실제 구현을 쓴다.
     testImplementation("org.json:json:20250517")
+}
+
+// 앱 업데이트 묶음(IFC-12): RPi에 올릴 APK와 버전 정보 JSON을 app/build/ota/에 만든다.
+//   gradlew :app:otaPackage → homecam-<버전>.apk, homecam-<버전>.json
+tasks.register("otaPackage") {
+    group = "homecam"
+    description = "RPi에 올릴 업데이트 APK와 버전 정보(JSON)를 만든다"
+    dependsOn("assembleDebug")
+    val apkFile = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+    val outDir = layout.buildDirectory.dir("ota")
+    val ver = appVersion
+    val code = appVersionCode
+    val date = buildDate
+    inputs.file(apkFile)
+    inputs.property("version", ver)
+    inputs.property("buildDate", date)
+    outputs.dir(outDir)
+    doLast {
+        val dir = outDir.get().asFile.apply { mkdirs() }
+        val apk = apkFile.get().asFile.copyTo(dir.resolve("homecam-$ver.apk"), overwrite = true)
+        val md = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        val sha = md.digest().joinToString("") { "%02x".format(it) }
+        dir.resolve("homecam-$ver.json").writeText(
+            """{"version":"$ver","version_code":$code,"build_date":"$date","size":${apk.length()},"sha256":"$sha"}""" + "\n",
+        )
+        println("OTA: ${apk.name} ${apk.length()} bytes sha256=$sha")
+    }
 }

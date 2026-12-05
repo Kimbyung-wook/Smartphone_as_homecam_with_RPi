@@ -99,8 +99,7 @@ flowchart LR
   - 카메라 오류가 나면 5초, 10초, … 최대 60초 간격으로 다시 시도한다.
 
 ## IFC 서버 (공기계 쪽)
-- RPi 서버 담당과 합의한 안이다(2026-12-04). PM 확정 전이다.
-  - 실시간 방식(fMP4 + MSE)은 PM이 앞서 채택한 mediamtx(RTSP + WebRTC) 안과 다르다. PM 결정에 따라 바뀔 수 있다.
+- RPi 서버 담당과 합의했고 PM이 확정했다(TBD-02). 자세한 규칙은 [IFC.md](IFC.md)가 기준이다.
 - 공기계는 HTTP 서버만 한다. RPi가 항상 요청한다.
 - 모든 요청에 `X-Cam-Token` 헤더가 필요하다. 틀리면 401, 토큰을 아직 안 정했으면 503이다. 쿼리 문자열의 토큰은 받지 않는다.
 - 시각은 모두 Unix epoch 밀리초다. 오류는 `{"ok":false,"error":"<코드>"}`다.
@@ -117,13 +116,15 @@ flowchart LR
 | IFC-07 | `GET`/`PUT /config` | 전체 설정(`version` 포함). `PUT`은 바꿀 필드만 보내도 된다. `version`을 함께 보내면 지금 값과 다를 때 409. 성공하면 `version`이 1 오른다. 틀린 값이면 400과 `out_of_range:<필드>` 같은 코드 |
 | IFV-01 | `POST /call/offer` `{"sdp":"..."}` | `{"sdp":"<answer>"}`. 허용 꺼짐 403, 통화 중 409 |
 | IFV | `POST /call/hangup` | `{"ok":true}` |
+| IFC-12 | `PUT /update/offer` | 앱 새 버전 제안. `{"state":"offered"\|"up_to_date"}` |
+| IFC-12 | `PUT /update/apk` | 사람이 공기계에서 승인한 뒤에만 받는다. 크기·SHA-256 확인 뒤 설치 시작 |
 
 - 감지 메시지: `{"type":"motion","seq":12,"ts_ms":1733300000000,"level":37,"event_id":"ev_1733300000000"}`
   - 같은 이벤트 동안은 같은 `event_id`가 종류별로 1초에 한 번까지 온다. 이벤트가 최대 길이(10분)로 나뉘면 새 `event_id`가 된다.
   - RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(알림 반복 방지, NOTI-02).
   - `seq`는 종류별로 공기계가 매긴다. 앱이 다시 시작하면 1부터라 RPi 판정에는 쓰지 않는다.
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
-- 상태 필드: `app_version`, `build_date`, `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`
+- 상태 필드: `app_version`, `build_date`, `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
 
 - H.264 설정: 두 인코더 모두 B프레임 없음, 키프레임 1초
@@ -147,19 +148,41 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat asse
 ```
 - 결과물: `app/build/outputs/apk/debug/app-debug.apk` (약 15MB)
 
+### 서명 키(OPS-09)
+- 앱 업데이트는 같은 서명 키로 서명한 APK만 설치된다. 키가 바뀌면 공기계에서 앱을 지우고 다시 깔아야 하고, 녹화·설정·토큰이 지워진다.
+- 지금 공기계 앱을 서명한 키(이 PC의 Android 디버그 키)를 그대로 쓴다. 새 키를 만들지 않는다.
+- 키 파일과 비밀번호는 저장소에 두지 않는다. 빌드는 아래 값을 `android-app/local.properties`(커밋 안 됨)나 `~/.gradle/gradle.properties`에서 읽는다.
+  - `homecam.signing.storeFile`(키 파일 경로), `homecam.signing.storePassword`, `homecam.signing.keyAlias`, `homecam.signing.keyPassword`
+  - 값이 없거나 키 파일이 없으면 빌드가 멈춘다. 다른 키로 조용히 서명하지 않게 하려는 것이다(PM 결정).
+  - 새 PC에서 빌드할 때는 보관해 둔 키 파일을 저장소 밖에 두고 위 값을 먼저 적는다.
+- 이 PC에는 키 파일을 사용자 폴더 아래 홈캠 전용 폴더에 복사해 두고 `local.properties`에 적었다. 다른 PC에서 빌드하거나 PC를 바꿀 때를 대비해 키 파일을 USB 같은 곳에 따로 보관한다.
+- 서명 키 지문 확인(공기계에 깔린 앱과 같은지)
+  ```powershell
+  & "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -list -v -keystore <키 파일> -alias androiddebugkey
+  ```
+
+### 업데이트 묶음 만들기(OTA)
+```powershell
+$env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:otaPackage
+```
+- 결과물: `app/build/ota/homecam-<버전>.apk`와 `homecam-<버전>.json`(`version`, `version_code`, `build_date`, `size`, `sha256`)
+- 두 파일을 RPi에 올린다. 올리는 방법은 `rpi-server/README.md`를 따른다.
+- 버전을 올리지 않고 만든 APK는 공기계가 "최신"으로 보고 받지 않는다. `VERSION`을 먼저 올린다.
+
 ## 단위 시험
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 37개 모두 통과한다.
+- 현재 44개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
 | `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리 |
 | `RecorderTest.kt` | 저화질 60초 분할, 고화질 이벤트가 감지 5초 전 키프레임부터 시작, 이벤트 ID, 사전 버퍼가 없을 때, 영상 없는 이벤트 |
 | `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 조각 길이 상한(0.5초 설정, 기본 0.1초)과 키프레임 표시 |
-| `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 실시간 스트림이 키프레임 조각부터 시작 |
+| `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 실시간 스트림이 키프레임 조각부터 시작, 앱 업데이트 제안 검사와 APK 받기(사람 승인 전 거절, 해시 불일치 거절, 1MB 넘는 본문 스트림), 새 시청자가 붙을 때 키프레임 요청 호출 |
+| `UpdateTest.kt` | 앱 업데이트 버전 번호 계산(빌드와 같은지), 제안·요청·받기·실패 상태 변화, 받은 파일의 길이·SHA-256 확인 |
 
 ## 공기계에 설치하기
 1. 공기계에서 USB 디버깅을 켜고 PC에 연결한다(시험 앱 README와 같음).
@@ -171,6 +194,7 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat test
    - 권한 허용(카메라, 마이크, 알림)
    - 배터리 최적화 예외 요청
    - 다른 앱 위에 표시 허용(자동 시작용)
+   - 출처를 알 수 없는 앱 설치 허용(앱 업데이트용)
 4. 토큰을 넣고 저장한다. RPi에 넣은 값과 같아야 한다. 16글자 이상의 임의 값으로 하고 다른 곳에 쓰지 않는다.
 5. **시작**을 누른다. 한 번 시작하면 재부팅 뒤에도 자동으로 시작한다. **중지**를 누르면 자동 시작도 꺼진다.
 6. 공기계 설정에서 직접 할 것
@@ -193,6 +217,15 @@ curl.exe -H "X-Cam-Token: <토큰>" "http://<공기계 주소>:8080/recordings?q
 curl.exe -H "X-Cam-Token: <토큰>" http://<공기계 주소>:8080/live?q=lq -o live.mp4
 ```
 
+## 앱 업데이트(CAM-10, IFC-12)
+- 새 버전 APK를 RPi에 올리면, RPi가 공기계에 새 버전을 알린다. 공기계에 알림과 "업데이트할까요?" 확인 창이 뜬다.
+- 사람이 공기계에서 **업데이트**를 눌러야만 RPi가 APK를 보낸다. 자동 설치는 없다. **나중에**를 누르면 앱 화면의 **업데이트 확인**이나 알림으로 다시 열 수 있다. 6시간마다 다시 묻는다.
+- 공기계는 받은 파일의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android 설치 확인 창을 띄운다. 여기서 한 번 더 **업데이트**를 누른다.
+  - Google Play Protect가 "앱 검사 권장" 창을 띄울 수 있다. 처음 보는 앱이라서다. 어떻게 할지는 사람이 정한다.
+- 설치가 끝나면 앱이 스스로 다시 시작하고 녹화를 이어 간다(에뮬레이터에서 약 3초). 설치 중 녹화와 실시간 보기가 잠깐 멈춘다.
+- 진행 상태는 앱 화면 "설치 점검"의 업데이트 줄과 `/status`의 `update_state`에서 볼 수 있다. 실패 코드는 [IFC.md](IFC.md) IFC-12 참고
+- 앱을 지울 때는 Android가 "앱 데이터 유지"를 묻는다(`hasFragileUserData`). 녹화까지 남는지는 RT-51에서 확인한다.
+
 ## 실기기 시험 체크리스트
 공기계가 준비되면 위에서부터 차례로 한다. PM이 사용자와 함께 진행하고, 결과는 항목 ID별로 PM에게 남긴다.
 - 합격 기준을 못 넘기면 그 자리에서 멈추고 결과(로그, 파일, `/status` 기록)를 앱 담당에게 넘긴다. 뒤 단계는 앞 단계가 합격한 뒤에 한다.
@@ -205,7 +238,7 @@ flowchart LR
   S2 --> D["감지<br/>RT-20·21"]
   D --> L["실시간<br/>RT-30·31"]
   L --> C["영상통화<br/>RT-40~43"]
-  C --> B["재부팅<br/>RT-50"]
+  C --> B["재부팅·업데이트<br/>RT-50·51"]
   B --> N["장시간<br/>RT-60"]
 ```
 
@@ -286,6 +319,9 @@ flowchart LR
 - [ ] **RT-50 재부팅 자동 시작**
   - 방법: 앱이 돌고 있는 상태에서 공기계를 재부팅한다. 손대지 않는다.
   - 합격: 재부팅을 시작한 때부터 3분 안에 `/status`가 응답하고 `camera_running` true, RPi 상태 화면에서 공기계 연결됨. 3번 반복해 모두 성공
+- [ ] **RT-51 앱 업데이트**
+  - 방법: `VERSION`을 올려 `otaPackage`로 만든 APK를 RPi에 올린다. 공기계 확인 창에서 한 번은 **나중에**, 다음에는 **업데이트**를 누른다. 내용을 바꾼 APK(해시 다름)도 한 번 올려 본다.
+  - 합격: 웹 상태 탭에 새 버전 있음 표시. **나중에**면 설치 안 됨. **업데이트**면 설치 뒤 3분 안에 `/status`의 `app_version`이 새 버전, `camera_running` true. 녹화 목록·설정·토큰이 그대로. 해시가 다른 파일은 설치 안 됨(`update_mismatch`)
 - [ ] **RT-60 화면 끔 장시간**
   - 방법: 화면을 끄고 설치할 자리에 두고 8시간(밤새). `/status` 기록
   - 합격: 서비스가 계속 돎(저화질 파일이 빠짐없이 이어짐), `thermal_status` 2 이하, 배터리 42℃ 이하. 과열 보호로 고화질이 꺼진 적이 있으면 시각을 기록
@@ -308,4 +344,5 @@ flowchart LR
 - **크기**: WebRTC 네이티브 라이브러리가 APK에서 약 11.5MB(arm64만)다. 통화 중 메모리는 실측이 필요하다.
 - **통화 영상 화질**: 분석 프레임 640x480 15fps를 쓴다. 회전 보정은 아직 없다(공기계를 놓는 방향이 정해지면 맞춘다).
 - 과열로 고화질을 끈 동안의 이벤트는 고화질 목록에 남지 않는다. 타임라인 꺾쇠가 필요하면 이벤트 기록을 따로 둔다.
-- 녹화는 앱 전용 폴더(`Android/data/com.homecam.cam`)에 있어 앱을 지우면 함께 지워진다.
+- 녹화는 앱 전용 폴더(`Android/data/com.homecam.cam`)에 있어 앱을 지우면 함께 지워진다. 앱을 지울 때 "데이터 유지"를 고르면 남을 수 있다(RT-51에서 확인).
+- **앱 업데이트 설치 확인 창**: 설치 확인 창은 앱 화면이 앞에 있을 때 뜬다. 화면이 꺼져 있거나 다른 앱이 앞에 있으면 막힐 수 있다(`update_confirm_blocked`). 그때는 앱을 열고 다시 승인한다.

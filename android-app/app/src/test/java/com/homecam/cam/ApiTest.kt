@@ -3,6 +3,8 @@ package com.homecam.cam
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.Quality
 import com.homecam.cam.core.Recording
+import com.homecam.cam.core.UpdateStage
+import com.homecam.cam.core.UpdateState
 import com.homecam.cam.http.Broadcast
 import com.homecam.cam.http.CallResult
 import com.homecam.cam.http.CamApi
@@ -23,6 +25,7 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.URL
 import java.nio.file.Files
+import java.security.MessageDigest
 
 class FakeBackend : CamBackend {
     var cfg = CamConfig()
@@ -54,6 +57,10 @@ class FakeBackend : CamBackend {
         else -> CallResult.Answer("answer:$sdp")
     }
     override fun callHangup() {}
+    override val update = UpdateState(300) // 지금 0.3.0
+    override fun updateApkFile() = File(dir, "update.apk")
+    var installed: File? = null
+    override fun installUpdate(apk: File) { installed = apk }
 }
 
 class ApiTest {
@@ -63,7 +70,10 @@ class ApiTest {
     private val base get() = "http://127.0.0.1:${server.localPort}"
 
     @Before fun up() {
-        server = HttpServer(0, CamApi(backend) { token }::handle, bindAddress = InetAddress.getLoopbackAddress())
+        server = HttpServer(
+            0, CamApi(backend) { token }::handle, bindAddress = InetAddress.getLoopbackAddress(),
+            streamBodyPaths = setOf("/update/apk"),
+        )
         server.start()
     }
 
@@ -210,5 +220,96 @@ class ApiTest {
         assertTrue(text.indexOf("INIT") < text.indexOf("FRAG1"))
         assertTrue(!text.contains("MIDGOP"))
         assertEquals(503, call("GET", "/live?q=hq").code)
+    }
+
+    // ---- 앱 업데이트(IFC-12) ----
+
+    private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    private fun offerJson(version: String, code: Int, size: Long, sha: String) =
+        """{"version":"$version","version_code":$code,"build_date":"2026-12-05","size":$size,"sha256":"$sha"}"""
+
+    private fun putApk(bytes: ByteArray, sha: String?, tok: String? = token): Res {
+        val c = URL("$base/update/apk").openConnection() as HttpURLConnection
+        c.requestMethod = "PUT"
+        if (tok != null) c.setRequestProperty("X-Cam-Token", tok)
+        if (sha != null) c.setRequestProperty("X-Update-Sha256", sha)
+        c.setRequestProperty("Content-Type", "application/vnd.android.package-archive")
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(bytes.size.toLong())
+        c.outputStream.use { it.write(bytes) }
+        val code = c.responseCode
+        val text = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: ""
+        return Res(code, text, emptyMap())
+    }
+
+    @Test fun updateOfferChecksFieldsAndVersion() {
+        val sha = "a".repeat(64)
+        assertEquals(400, call("PUT", "/update/offer", offerJson("0.4", 400, 10, sha)).code)
+        assertTrue(call("PUT", "/update/offer", offerJson("0.4.0", 401, 10, sha)).body.contains("update_bad_version_code"))
+        assertTrue(call("PUT", "/update/offer", offerJson("0.4.0", 400, 0, sha)).body.contains("update_bad_size"))
+        assertTrue(call("PUT", "/update/offer", offerJson("0.4.0", 400, 10, "xyz")).body.contains("update_bad_sha256"))
+        assertEquals(405, call("GET", "/update/offer").code)
+        assertEquals(UpdateStage.NONE, backend.update.stage)
+
+        val same = call("PUT", "/update/offer", offerJson("0.3.0", 300, 10, sha))
+        assertEquals(200, same.code)
+        assertEquals("up_to_date", JSONObject(same.body).getString("state"))
+        assertEquals(UpdateStage.NONE, backend.update.stage)
+
+        val newer = call("PUT", "/update/offer", offerJson("0.4.0", 400, 10, sha.uppercase()))
+        assertEquals("offered", JSONObject(newer.body).getString("state"))
+        assertEquals(UpdateStage.OFFERED, backend.update.stage)
+        assertEquals(sha, backend.update.offer?.sha256)
+    }
+
+    @Test fun updateApkOnlyAfterPersonRequestsAndHashMatches() {
+        // 메모리 본문 한도(1MB)보다 큰 APK도 스트림으로 받는다.
+        val apk = ByteArray(3_000_000) { (it * 31).toByte() }
+        val sha = sha256(apk)
+        call("PUT", "/update/offer", offerJson("0.4.0", 400, apk.size.toLong(), sha))
+
+        // 사람이 누르기 전에는 받지 않는다.
+        val early = putApk(ByteArray(10), sha)
+        assertEquals(409, early.code)
+        assertTrue(early.body.contains("update_not_requested"))
+
+        assertTrue(backend.update.request())
+        assertEquals(401, putApk(ByteArray(10), sha, tok = "wrong").code)
+        assertEquals(UpdateStage.REQUESTED, backend.update.stage)
+
+        // 크기나 해시 헤더가 제안과 다르면 거절
+        assertTrue(putApk(ByteArray(10), sha).body.contains("update_mismatch"))
+        assertEquals(UpdateStage.REQUESTED, backend.update.stage)
+
+        // 헤더는 맞지만 내용이 다르면 받은 뒤 지우고 실패
+        val bad = apk.copyOf().also { it[123] = (it[123] + 1).toByte() }
+        val r = putApk(bad, sha)
+        assertEquals(400, r.code)
+        assertTrue(r.body.contains("update_mismatch"))
+        assertEquals(UpdateStage.FAILED, backend.update.stage)
+        assertTrue(!backend.updateApkFile().exists())
+        assertNull(backend.installed)
+
+        // 다시 눌러야 받는다
+        assertEquals(409, putApk(apk, sha).code)
+        assertTrue(backend.update.request())
+        val ok = putApk(apk, sha)
+        assertEquals(200, ok.code)
+        assertEquals("installing", JSONObject(ok.body).getString("state"))
+        assertEquals(UpdateStage.INSTALLING, backend.update.stage)
+        assertTrue(backend.installed!!.readBytes().contentEquals(apk))
+    }
+
+    @Test fun broadcastCallsOnSubscribeForEachNewViewer() {
+        var calls = 0
+        val b = Broadcast(4) { calls++ }
+        val t = Thread { b.pump(java.io.ByteArrayOutputStream(), idleMs = 50, waitForKey = true) }.apply { start() }
+        val deadline = System.currentTimeMillis() + 2_000
+        while (b.count == 0 && System.currentTimeMillis() < deadline) Thread.sleep(5)
+        assertEquals(1, calls)
+        b.closeAll()
+        t.join(2_000)
+        assertEquals(0, b.count)
     }
 }

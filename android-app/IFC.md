@@ -25,6 +25,7 @@ flowchart LR
   HC -- "GET /live (fMP4 1개 연결)" --> API
   HC -- "녹화 목록·파일, 설정, 상태, 통화 허용" --> API
   HC -- "POST /call/offer 전달" --> API
+  HC -- "PUT /update/offer, /update/apk (앱 업데이트)" --> API
   PHONE -- "웹 화면, 실시간(MSE), 녹화 재생" --> HC
   PHONE <-. "WebRTC 미디어 (집 안 직접 연결)" .-> CAM
 ```
@@ -45,12 +46,14 @@ flowchart LR
 
 | 상태 코드 | 뜻 | 예 |
 |---|---|---|
-| 400 | 형식 오류, 범위 밖 값 | `bad_json`, `out_of_range:fps`, `q_must_be_lq_or_hq`, `sdp_required`, `bad_sdp` |
+| 400 | 형식 오류, 범위 밖 값 | `bad_json`, `out_of_range:fps`, `q_must_be_lq_or_hq`, `sdp_required`, `bad_sdp`, `update_mismatch` |
 | 401 | 인증 실패 | `unauthorized` |
 | 403 | 통화 허용 꺼짐 | `call_not_enabled` |
 | 404 | 없음 | `not_found` |
 | 405 | 메서드 오류 | `method_not_allowed` |
-| 409 | 충돌 | `config_version_conflict`, `call_busy` |
+| 409 | 충돌 | `config_version_conflict`, `call_busy`, `update_not_requested` |
+| 411 | 길이 없음 | `length_required`(APK 본문에 Content-Length 없음) |
+| 413 | 너무 큼 | `body_too_large`, `update_too_large` |
 | 416 | Range 범위 밖 | — |
 | 500 | 공기계 내부 오류 | `call_setup_failed` |
 | 503 | 준비 안 됨 | `not_ready`(실시간 인코더 준비 전), `token_not_set` |
@@ -69,11 +72,14 @@ flowchart LR
 | IFC-07 | `GET`/`PUT /config` | 설정 |
 | IFV-01 | `POST /call/offer` | WebRTC 통화 시작(SDP 교환) |
 | IFV-01 | `POST /call/hangup` | 통화 종료 |
+| IFC-12 | `PUT /update/offer` | 앱 새 버전 제안 |
+| IFC-12 | `PUT /update/apk` | 앱 APK 보내기(사람이 공기계에서 승인한 뒤만) |
 
 ### IFC-01 실시간: `GET /live?q=lq|hq`
 - fMP4(H.264 + AAC-LC 48kHz 모노), `Transfer-Encoding: chunked`
 - 보내는 순서: init 세그먼트(`ftyp`+`moov`) → 키프레임으로 시작하는 조각부터 `moof`+`mdat` 반복
 - 조각 길이는 0.1초 이하다(30fps에서 3프레임). 합의한 상한 0.5초 안에서 지연을 줄이려고 짧게 했다. 키프레임 간격은 1초다. 조각이 키프레임에서 시작하지 않을 수도 있다.
+- 새 연결이 붙으면 공기계가 그 화질 인코더에 키프레임을 바로 요청한다. 다음 정기 키프레임을 기다리지 않아 첫 조각이 빨리 온다(에뮬레이터 평균 0.13초). 0.5초 안에 다시 붙으면 요청하지 않는다.
 - 헤더 `X-Codecs`: MSE `addSourceBuffer`에 넘길 코덱 문자열. 예: `avc1.42e01f,mp4a.40.2`
 - H.264: B프레임 없음
   - `lq`(녹화와 실시간): Constrained Baseline 우선, 안 되면 Baseline
@@ -86,9 +92,10 @@ flowchart LR
 
 | 이벤트 | 보내는 때 | data |
 |---|---|---|
-| `status` | 연결 직후 1번, 이후 10초마다. 영상통화가 시작·끝날 때도 바로 1번 | IFC-05 상태 JSON |
+| `status` | 연결 직후 1번, 이후 10초마다. 영상통화가 시작·끝날 때, 앱 업데이트 상태가 바뀔 때도 바로 1번 | IFC-05 상태 JSON |
 | `detect` | 감지할 때(종류별 1초에 한 번까지) | 감지 메시지 |
 | `heartbeat` | 5초 동안 보낸 것이 없을 때 | `{"ts_ms": …}` |
+| `update_request` | 사람이 공기계에서 앱 업데이트를 승인했을 때(IFC-12). 바로 뒤에 `status`도 보냄 | `{"version": "0.4.0", "sha256": "…"}` |
 
 - `camera_ok`(IFC-08, TBD-10): RPi는 이 연결에서 15초 동안 아무것도 못 받으면 false로 본다.
 - 감지 메시지
@@ -136,10 +143,12 @@ flowchart LR
  "thermal_status": 1, "storage_free_bytes": 0, "quota_bytes": 64000000000,
  "lq_used_bytes": 0, "hq_used_bytes": 0, "lq_oldest_ms": null, "hq_recording": false,
  "hq_enabled": true, "call_enabled": false, "call_active": false,
- "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true}
+ "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
+ "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
+- `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - 값이 없으면 null
 
 ### IFC-06 영상통화 허용: `GET`/`PUT /call-enable`
@@ -206,6 +215,70 @@ flowchart LR
 - 허용이 꺼져도 진행 중 통화는 유지한다. 1분 허용 시간은 RPi가 관리한다(IFC-06, IFV-04).
 - 미디어(영상, Opus 음성)는 스마트폰과 공기계가 직접 주고받는다. 통화 중에도 녹화와 감지는 계속된다(VIEW-08).
 
+### IFC-12 앱 업데이트: `PUT /update/offer`, `PUT /update/apk`
+- 목적: RPi에 올린 새 앱을 공기계에 설치한다(CAM-10, SRV-10). 사람이 공기계 화면에서 승인해야만 설치한다. 자동 설치는 없다.
+- 방향: 다른 IFC처럼 RPi가 공기계에 요청한다. 공기계는 RPi 주소를 몰라도 된다.
+  - 설계의 "공기계가 켜질 때와 주기적으로 새 버전 확인"은 RPi가 이벤트 스트림 연결 때(공기계 앱이 켜질 때)와 새 APK가 올라올 때 제안을 보내는 것으로 한다.
+- 흐름
+
+```mermaid
+sequenceDiagram
+  participant R as RPi 서버
+  participant C as 공기계 앱
+  participant P as 사람(공기계 화면)
+  R->>C: GET /events/stream
+  C-->>R: status (app_version)
+  Note over R: 올린 APK가 더 새 버전이면
+  R->>C: PUT /update/offer
+  C-->>R: {"state": "offered"}
+  C->>P: 알림과 "업데이트할까요?" 확인 창
+  P->>C: 업데이트
+  C-->>R: SSE update_request, status (update_state "requested")
+  R->>C: PUT /update/apk (Content-Length, X-Update-Sha256)
+  Note over C: 크기·SHA-256 확인, 패키지 이름·버전·서명 확인
+  C-->>R: {"state": "installing"}
+  C->>P: Android 설치 확인 창
+  P->>C: 설치
+  Note over C: 앱이 바뀌면 시스템이 앱을 다시 띄우고 서비스가 다시 시작
+  R->>C: GET /events/stream (다시 연결)
+  C-->>R: status (새 app_version, update_state "none")
+```
+
+- `PUT /update/offer`
+  - 본문: `{"version": "0.4.0", "version_code": 400, "build_date": "2026-12-05", "size": 14940266, "sha256": "<소문자 16진 64글자>"}`
+  - `version_code`는 `version`에서 계산한 값과 같아야 한다(주×10000 + 부×100 + 수).
+  - 응답 200 `{"state": "offered"}`(지금보다 새 버전) 또는 `{"state": "up_to_date"}`(같거나 낮은 버전, 상태 안 바뀜)
+  - 400: `update_bad_version`, `update_bad_version_code`, `update_bad_build_date`, `update_bad_size`, `update_too_large`(100MB 넘음), `update_bad_sha256`
+  - 같은 제안을 다시 보내도 진행 중인 상태(요청·받는 중·설치 중)는 그대로다. 다른 버전을 보내면 새 제안으로 바뀌고 사람이 다시 승인해야 한다.
+  - 사람이 **나중에**를 누르거나 창·알림을 닫으면 상태는 `offered`로 남고, 공기계가 6시간마다 다시 묻는다(화면이 켜져 있으면 확인 창, 아니면 알림).
+- `PUT /update/apk`
+  - 헤더: `Content-Length`(필수), `X-Update-Sha256`(제안의 sha256), 본문은 APK 그대로
+  - `update_state`가 "requested"일 때만 받는다. 아니면 409 `update_not_requested`
+  - 길이나 헤더 해시가 제안과 다르면 400 `update_mismatch`(본문을 받기 전에 거절)
+  - 받은 내용의 SHA-256이 다르거나 중간에 끊기면 400 `update_mismatch` 또는 `update_incomplete`, 파일은 지운다.
+  - 성공하면 200 `{"state": "installing"}`을 보낸 뒤 설치를 시작한다.
+  - 거절할 때도 공기계는 남은 본문을 읽어 버린 뒤 연결을 닫는다(RPi가 응답을 읽을 수 있게).
+- 상태(IFC-05의 `update_state`)
+
+| 값 | 뜻 |
+|---|---|
+| `none` | 제안 없음 또는 최신 |
+| `offered` | 새 버전 제안을 받음. 사람의 승인을 기다림 |
+| `requested` | 사람이 승인함. RPi가 APK를 보낼 차례 |
+| `downloading` | APK를 받는 중 |
+| `installing` | 받은 APK를 확인했고 Android 설치 확인 창을 띄움 |
+| `failed` | 실패. `update_error`에 코드. 사람이 다시 승인하면 `requested` |
+
+- `update_error` 코드
+  - `update_mismatch`, `update_incomplete`: 받은 파일이 제안과 다름, 중간에 끊김
+  - `update_bad_apk`: 패키지 이름이나 버전이 제안과 다름
+  - `update_bad_signature`: 서명 키가 지금 앱과 다름(설치하면 앱을 지워야 하므로 거절)
+  - `update_cancelled`: 사람이 Android 설치 확인 창에서 취소
+  - `update_confirm_blocked`: 설치 확인 창을 띄우지 못함
+  - `update_install_failed`: 그 밖의 설치 실패
+- 권한: 공기계에서 이 앱의 "출처를 알 수 없는 앱 설치"를 한 번 허용해야 한다. 허용 전이면 앱이 확인 창에서 안내하고 설정 화면을 연다.
+- 서명 키는 바꾸지 않는다(OPS-09). APK와 버전 정보 JSON은 `gradlew :app:otaPackage`로 만든다(`app/build/ota/homecam-<버전>.apk`, `.json`). JSON 내용이 `/update/offer` 본문과 같다.
+
 ## 4. 연결이 끊기고 다시 붙는 흐름
 
 ```mermaid
@@ -240,6 +313,8 @@ sequenceDiagram
 | 2026-12-04 | IFC-05에 `app_version`, `build_date` 추가(PM 요청) |
 | 2026-12-04 | SSE `status`를 영상통화 시작·끝에도 바로 보냄(에뮬레이터 종단 시험에서 RPi 상태가 최대 10초 늦던 것) |
 | 2026-12-05 | IFC-01 실시간 조각을 0.1초 이하로 줄임(실제 공기계에서 지연·끊김 개선). 합의 상한 0.5초는 그대로 |
+| 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
+| 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
 
 ## 6. 요구사항과 설계 대응
 | 요구 | 설계 |
@@ -256,3 +331,4 @@ sequenceDiagram
 | CAP-05(움직임 민감도), HW-01(과열) | IFC-07 |
 | 설정·상태 화면 | IFC-05, IFC-07 |
 | 보안(토큰, 공기계 주소, HTTPS) | IFC-09, IFC-10, IFV-01 제약 |
+| CFG-06(앱 업데이트, 사람 승인) | IFC-12, IFC-05 `update_*` |
