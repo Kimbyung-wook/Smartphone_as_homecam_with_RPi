@@ -314,6 +314,36 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: any(x["ev"] == "cam_connected" for x in self.app.audit.recent(1000))))
         conn = [x for x in self.app.audit.recent(1000) if x["ev"] == "cam_connected"][0]
         self.assertEqual(conn.get("start_reason"), "manual")
+        self.assertIsNone(cam["last_auto_start"])   # 자동 시작 요청 없음(IFC-05)
+        self.assertIsNone(cam["last_crash"])
+
+    def test_auto_start_and_crash_audit(self):
+        """IFC-05 last_auto_start·last_crash: 읽는 법대로 결과를 정하고, 바뀌었을 때만 감사 로그에 한 번 남긴다."""
+        from homecam.camclient import auto_start_result
+        t = 1_733_300_000_000
+        ok = {"trigger": "update", "received_ms": t, "launch": "ok", "notified": True,
+              "activity_ms": t + 400, "service_ms": t + 600, "service_reason": "update"}
+        blocked = {"trigger": "update", "received_ms": t + 1, "launch": "no_overlay", "notified": False,
+                   "activity_ms": None, "service_ms": t + 45_001, "service_reason": "manual"}
+        self.assertEqual(auto_start_result(ok), "ok")
+        self.assertEqual(auto_start_result(blocked), "blocked_manual")
+        self.assertEqual(auto_start_result({**ok, "service_ms": None, "service_reason": None}), "waiting")
+        self.assertEqual(auto_start_result({**ok, "launch": "ok", "activity_ms": None}), "other")
+        ev = self.app.events
+        crash = {"ts_ms": t - 5000, "type": "IllegalStateException", "where": "CamService.startAll:210"}
+        for _ in range(3):   # 같은 기록은 한 번만
+            ev._audit_app_records({"last_auto_start": ok, "last_crash": crash})
+        ev._audit_app_records({"last_auto_start": blocked, "last_crash": None})
+        ev._audit_app_records({"last_auto_start": "bad", "last_crash": {"ts_ms": "x"}})   # 형식이 틀리면 버림
+        recent = self.app.audit.recent(1000)
+        autos = [x for x in recent if x["ev"] == "cam_auto_start" and x.get("received_ms") in (t, t + 1)]
+        self.assertEqual(sorted((x["received_ms"], x["outcome"]) for x in autos),
+                         [(t, "ok"), (t + 1, "blocked_manual")])
+        b = next(x for x in autos if x["received_ms"] == t + 1)
+        self.assertEqual((b["launch"], b["notified"], b.get("activity_s"), b["service_s"], b["service_reason"]),
+                         ("no_overlay", False, None, 45.0, "manual"))
+        crashes = [x for x in recent if x["ev"] == "cam_crash" and x.get("crash_ms") == t - 5000]
+        self.assertEqual([(x["type"], x["where"]) for x in crashes], [("IllegalStateException", "CamService.startAll:210")])
 
     # ---- IFW ----
     def test_api_requires_login(self):

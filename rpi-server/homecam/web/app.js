@@ -976,6 +976,35 @@ function startReasonText(c) {
   if (c.start_reason == null) return null;
   return START_REASON[c.start_reason] || c.start_reason;
 }
+// 자동 시작 기록(IFC-05 last_auto_start). 필드가 없는 옛 앱이면 줄을 감추고, null 이면 "요청 없음"
+const AUTO_TRIGGER = { boot: "부팅", update: "앱 업데이트", restart: "앱 다시 시작" };
+const secAfter = (a, k) => (typeof a[k] === "number" && typeof a.received_ms === "number"
+  ? `${((a[k] - a.received_ms) / 1000).toFixed(1)}초 뒤` : null);
+function autoStartText(c) {
+  const a = c.last_auto_start;
+  if (a === undefined) return null;
+  if (a === null || typeof a !== "object") return "요청 없음";
+  const when = typeof a.received_ms === "number" ? `${fmtDay(a.received_ms)} ${fmtTime(a.received_ms, false)}` : "-";
+  const trig = AUTO_TRIGGER[a.trigger] || a.trigger || "-";
+  const act = secAfter(a, "activity_ms"), svc = secAfter(a, "service_ms");
+  const launch = a.launch === "no_overlay" ? "\"다른 앱 위에 표시\" 권한 없음"
+    : typeof a.launch === "string" && a.launch.startsWith("failed:") ? `화면 띄우기 실패(${a.launch.slice(7)})` : null;
+  let t;
+  if (a.service_ms == null) t = `대기 중(${trig})${launch ? ` · ⚠ ${launch}` : ""}`;
+  else if (a.activity_ms != null && a.service_reason === a.trigger) t = `성공(${trig}) · 화면 ${act} · 서비스 ${svc}`;
+  else if (a.activity_ms == null && a.service_reason === "manual")
+    t = `⚠ 자동 시작이 막혀 사람이 켬(${trig})${launch ? ` · ${launch}` : ""} · 서비스 ${svc}`;
+  else t = `${trig} · 화면 ${act || "안 뜸"} · 서비스 ${svc}(${START_REASON[a.service_reason] || a.service_reason || "-"})`;
+  if (a.notified === false) t += " · 알림 권한 꺼짐";
+  return `${t} · ${when}`;
+}
+function crashText(c) {
+  const x = c.last_crash;
+  if (x === undefined) return null;
+  if (x === null || typeof x !== "object") return "없음";
+  const when = typeof x.ts_ms === "number" ? `${fmtDay(x.ts_ms)} ${fmtTime(x.ts_ms, false)}` : "-";
+  return `⚠ ${when} · ${x.type || "-"}${x.where ? ` (${x.where})` : ""}`;
+}
 function renderStatus(s, sys) {
   if (s) {
     const c = s.camera || {};
@@ -999,6 +1028,8 @@ function renderStatus(s, sys) {
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
       ["앱 업데이트", otaText(s.ota, c)],
       opt("앱 시작 이유", startReasonText(c)),
+      opt("자동 시작", autoStartText(c)),
+      opt("마지막 비정상 종료", crashText(c)),
     ]);
     kv($("st-detect"), [
       ["움직임", `${s.motion === "active" ? "감지됨" : "없음"} (누적 ${s.motion_seq})`],
@@ -1050,6 +1081,7 @@ const AUDIT_TEXT = {
   call_start: "영상통화 걸기", call_hangup: "영상통화 끊기", ca_download: "인증서 받기",
   hub_seen: "허브 조회", hub_denied: "허용 안 된 곳의 허브 요청", hub_token_bad: "허브 토큰 틀림",
   hub_call_enable: "허브: 영상통화 허용", cam_connected: "공기계 연결", cam_disconnected: "공기계 끊김",
+  cam_auto_start: "공기계 앱 자동 시작", cam_crash: "공기계 앱 비정상 종료",
   cam_auth_rejected: "공기계가 RPi 요청 거절", ota_published: "앱 업데이트 게시", ota_offered: "공기계에 앱 업데이트 알림",
   ota_approved: "공기계에서 앱 업데이트 승인", ota_apk_sent: "공기계에 앱 파일 보냄",
   ota_failed: "앱 업데이트 실패", ota_installed: "앱 업데이트 설치됨", server_stop: "RPi 서버 종료",
@@ -1131,6 +1163,12 @@ function auditDetail(it) {
   if (it.reason) out.push(it.reason);
   if (typeof it.down_s === "number") out.push(`끊긴 지 ${it.down_s}초 · ${it.tries ?? "-"}번 실패${it.last_fail ? ` (${it.last_fail})` : ""}`);
   if (it.start_reason) out.push(`앱 시작 이유: ${START_REASON[it.start_reason] || it.start_reason}`);
+  if (it.ev === "cam_auto_start") out.push(autoStartText({ last_auto_start: {
+    trigger: it.trigger, launch: it.launch, notified: it.notified, service_reason: it.service_reason,
+    received_ms: it.received_ms,
+    activity_ms: it.activity_s == null ? null : it.received_ms + it.activity_s * 1000,
+    service_ms: it.service_s == null ? null : it.received_ms + it.service_s * 1000 } }));
+  if (it.ev === "cam_crash") out.push(crashText({ last_crash: { ts_ms: it.crash_ms, type: it.type, where: it.where } }));
   if (it.path && !it.method && AUDIT_DENY.has(it.ev)) out.push(it.path);
   if (it.port === "hub") out.push("허브 포트");
   return out.join(" · ");

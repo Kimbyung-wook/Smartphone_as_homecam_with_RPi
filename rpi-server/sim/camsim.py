@@ -13,6 +13,7 @@
 - POST /sim/orientation {"rotation", "state"?, "source"?} 시뮬레이터 전용: 공기계 자세 흉내
   (status upright_rotation(null 가능), orientation_state, orientation_source)
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
+- POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
   (허용 IP 밖 403 ip_not_allowed, 실패 누적 429 too_many_failures). null 이면 풀림
 - 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
@@ -94,6 +95,8 @@ ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rot
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
 START_REASON = "manual"    # boot/update/restart/manual. HOMECAM_SIM_START_REASON 으로 바꾸고, 빈 값이면 옛 앱처럼 필드를 뺀다
 START_REASON = os.environ.get("HOMECAM_SIM_START_REASON", START_REASON) or None
+AUTO_START = None   # IFC-05 last_auto_start 흉내. POST /sim/auto-start
+CRASH = None        # IFC-05 last_crash 흉내
 REJECT = None   # (상태, 오류 코드): 공기계가 RPi 를 거절하는 흉내. POST /sim/reject
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
@@ -234,7 +237,8 @@ class FakeCamera:
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
                 "app_version": self.app_version, "build_date": SIM_BUILD_DATE,
-                **({"start_reason": START_REASON} if START_REASON else {}),
+                **({"start_reason": START_REASON, "last_auto_start": AUTO_START, "last_crash": CRASH}
+                   if START_REASON else {}),
                 "update_state": self.update["state"],
                 "update_version": (self.update["offer"] or {}).get("version"),
                 "update_error": self.update["error"],
@@ -528,6 +532,26 @@ def make_handler(cam: FakeCamera, token: str):
                 print(f"[sim] 공기계 자세: 똑바로 보려면 {UPRIGHT}° 돌림")
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"rotation": UPRIGHT})
+            if path == "/sim/auto-start" and isinstance(body, dict) and body.get("case") in ("ok", "blocked", None):
+                # ok: 업데이트 뒤 자동 시작 성공 / blocked: "다른 앱 위에 표시" 권한이 없어 막혀 사람이 켬
+                global AUTO_START, CRASH, START_REASON
+                t = int(time.time() * 1000) - 60_000
+                if body["case"] == "ok":
+                    AUTO_START = {"trigger": "update", "received_ms": t, "launch": "ok", "notified": True,
+                                  "activity_ms": t + 400, "service_ms": t + 600, "service_reason": "update"}
+                    START_REASON = "update"
+                elif body["case"] == "blocked":
+                    AUTO_START = {"trigger": "update", "received_ms": t, "launch": "no_overlay", "notified": True,
+                                  "activity_ms": None, "service_ms": t + 45_000, "service_reason": "manual"}
+                    START_REASON = "manual"
+                else:
+                    AUTO_START = None
+                if "crash" in body:
+                    CRASH = ({"ts_ms": t - 5_000, "type": "IllegalStateException", "where": "CamService.startAll:210"}
+                             if body["crash"] else None)
+                print(f"[sim] 자동 시작 기록: {body['case']}, 비정상 종료: {CRASH is not None}")
+                cam.publish("status", cam.status())
+                return self.send_json(200, {"ok": True})
             if path == "/sim/reject" and isinstance(body, dict) and body.get("status") in (403, 429, None):
                 global REJECT
                 REJECT = (body["status"], str(body.get("error") or "ip_not_allowed")) if body["status"] else None

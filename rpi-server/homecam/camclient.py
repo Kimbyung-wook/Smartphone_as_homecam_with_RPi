@@ -146,6 +146,26 @@ class CameraClient:
                 log.info("영상통화 허용 전달 실패(다시 연결될 때 보냄): %s", e)
 
 
+def _after_s(a: dict, key: str) -> float | None:
+    v, r = a.get(key), a.get("received_ms")
+    if isinstance(v, int) and isinstance(r, int):
+        return round((v - r) / 1000, 1)
+    return None
+
+
+def auto_start_result(a: dict) -> str:
+    """IFC-05 last_auto_start 읽는 법.
+    ok: 화면이 떴고 서비스가 trigger 이유로 시작 / blocked_manual: 화면이 막혀 사람이 켬 /
+    waiting: 아직 서비스 시작 전 / other: 그 밖(예: 화면은 떴는데 사람이 켬)"""
+    if a.get("service_ms") is None:
+        return "waiting"
+    if a.get("activity_ms") is not None and a.get("service_reason") == a.get("trigger"):
+        return "ok"
+    if a.get("activity_ms") is None and a.get("service_reason") == "manual":
+        return "blocked_manual"
+    return "other"
+
+
 class CameraEvents:
     """SSE 이벤트 스트림을 붙잡고 있는 스레드. 끊기면 1→10초 간격으로 다시 붙는다."""
 
@@ -159,6 +179,9 @@ class CameraEvents:
         self._tries = 0
         self._last_fail: str | None = None
         self._last_note = 0.0
+        # 자동 시작·비정상 종료 기록을 감사 로그에 한 번씩 남기기 위해 마지막으로 남긴 시각(RPi 를 다시 켜면 한 번 더 남음)
+        self._seen_auto_start: int | None = None
+        self._seen_crash: int | None = None
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
@@ -261,11 +284,28 @@ class CameraEvents:
         return False
 
     def _status_changed(self):
+        self._audit_app_records(self.state.camera.info)
         if self.on_status:
             try:
                 self.on_status(dict(self.state.camera.info))
             except Exception:
                 log.exception("공기계 상태 처리 실패")
+
+    def _audit_app_records(self, info: dict):
+        """IFC-05 last_auto_start·last_crash 가 새로 바뀌었으면 감사 로그에 한 번 남긴다(received_ms·ts_ms 기준)."""
+        a = info.get("last_auto_start")
+        if isinstance(a, dict) and isinstance(a.get("received_ms"), int) and a["received_ms"] != self._seen_auto_start:
+            self._seen_auto_start = a["received_ms"]
+            if self._audit:
+                self._audit.write("cam_auto_start", outcome=auto_start_result(a), trigger=a.get("trigger"),
+                                  launch=a.get("launch"), notified=a.get("notified"),
+                                  activity_s=_after_s(a, "activity_ms"), service_s=_after_s(a, "service_ms"),
+                                  service_reason=a.get("service_reason"), received_ms=a["received_ms"])
+        c = info.get("last_crash")
+        if isinstance(c, dict) and isinstance(c.get("ts_ms"), int) and c["ts_ms"] != self._seen_crash:
+            self._seen_crash = c["ts_ms"]
+            if self._audit:
+                self._audit.write("cam_crash", crash_ms=c["ts_ms"], type=c.get("type"), where=c.get("where"))
 
     def _access(self, obj: dict):
         """공기계 쪽 접속 기록(IFC SSE "access")을 감사 로그에 합친다. 공기계는 모든 요청을 보낸다.

@@ -94,6 +94,9 @@ CAMERA_INFO_KEYS = (
     "orientation_state", "orientation_source",
     # 앱이 마지막으로 켜진 이유(앱 다음 판): boot/update/restart/manual. 재연결이 늦을 때 원인 구분에 씀
     "start_reason",
+    # 자동 시작 단계 기록(trigger/received_ms/launch/notified/activity_ms/service_ms/service_reason)과
+    # 마지막 비정상 종료(ts_ms/type/where). 없으면 null
+    "last_auto_start", "last_crash",
 )
 
 
