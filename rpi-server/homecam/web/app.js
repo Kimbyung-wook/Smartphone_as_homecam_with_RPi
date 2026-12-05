@@ -3,6 +3,11 @@
 
 const $ = (id) => document.getElementById(id);
 const MIN = 60 * 1000, HOUR = 60 * MIN;
+// 실시간 재생 위치(VIEW-03). 공기계 fMP4 는 약 0.5초 조각이 와이파이 흔들림으로 최대 0.75초 간격까지 온다.
+// 재생 위치 앞에 이만큼 남겨 둬야 조각 사이에 멈추지 않는다
+const LIVE_TARGET_S = 1.0;   // 버퍼 목표(재생 위치 ~ 받은 끝)
+const LIVE_FAST_S = 1.8;     // 이보다 밀리면 조금 빨리 재생해(1.1배) 따라잡는다. 건너뛰지 않으므로 멈칫이 없다
+const LIVE_JUMP_S = 4.0;     // 이보다 밀리면(예: 끊겼다 다시 옴) 목표 위치로 건너뛴다
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: "same-origin", ...opts });
@@ -67,6 +72,7 @@ const player = {
 
   stopLive() {
     clearTimeout(this.retry); this.retry = null;
+    video.playbackRate = 1;
     this.gen++;
     if (this.abort) { this.abort.abort(); this.abort = null; }
     if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
@@ -115,10 +121,22 @@ const player = {
     const pump = () => {
       if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
       const b = video.buffered;
-      // 지연이 쌓이면 맨 끝으로 건너뛴다(VIEW-03: 1~2초)
+      // 재생 위치를 받은 끝보다 LIVE_TARGET_S 뒤에 둔다(VIEW-03: 1~2초).
+      // 조금 밀리면 빨리 재생해 따라잡고, 많이 밀렸을 때만 건너뛴다
       if (b.length) {
-        const end = b.end(b.length - 1);
-        if (end - video.currentTime > 1.5 || video.currentTime < b.start(0)) video.currentTime = Math.max(b.start(0), end - 0.3);
+        const end = b.end(b.length - 1), ahead = end - video.currentTime;
+        if (ahead > LIVE_JUMP_S || video.currentTime < b.start(0)) {
+          video.currentTime = Math.max(b.start(0), end - LIVE_TARGET_S);
+          video.playbackRate = 1;
+        } else if (ahead > LIVE_FAST_S) video.playbackRate = 1.1;
+        else if (ahead < LIVE_TARGET_S + 0.2) video.playbackRate = 1;
+        // 받은 구간 사이에 빈틈이 있으면(공기계 타임스탬프가 튐) 그 앞에서 멈추지 않게 다음 구간으로 넘어간다
+        for (let i = 0; i < b.length - 1; i++) {
+          if (video.currentTime >= b.end(i) - 0.1 && video.currentTime < b.start(i + 1)) {
+            video.currentTime = b.start(i + 1);
+            break;
+          }
+        }
         if (video.currentTime - b.start(0) > 30) { sb.remove(b.start(0), video.currentTime - 10); return; }
       }
       if (!pending.length) return;
@@ -126,7 +144,13 @@ const player = {
       try { sb.appendBuffer(chunk); } catch (e) { this.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…"); }
     };
     sb.addEventListener("updateend", () => {
-      if (!started && video.buffered.length) { started = true; video.play().catch(() => {}); }
+      const b = video.buffered;
+      // 처음에는 받은 끝보다 LIVE_TARGET_S 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
+      if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(LIVE_TARGET_S, 0.5)) {
+        started = true;
+        video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - LIVE_TARGET_S);
+        video.play().catch(() => {});
+      }
       pump();
     });
     try {
@@ -153,7 +177,7 @@ const player = {
   },
 
   playFile(url, startSec) {
-    this.stopLive();
+    this.stopLive();   // 재생 속도도 1배로 돌린다
     video.srcObject = null;
     video.src = url;
     this.setMsg("불러오는 중…");
