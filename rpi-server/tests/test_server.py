@@ -1,5 +1,6 @@
 """서버 경로 시험. 실제 HTTP 서버와 공기계 시뮬레이터를 이 프로세스 안에서 띄운다."""
 
+import contextlib
 import hashlib
 import hmac
 import http.client
@@ -145,11 +146,68 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(n.use(first))                  # 최근 16개만 기억
 
     def test_hub_ip_allowlist(self):
+        ck = self.login()
         self.app.cfg.hub_allow = ["192.0.2.1"]
         try:
             self.assertEqual(self.req("GET", "/hub/status")[0], 403)
+            # 웹 상태에 거절된 주소가 보인다(로그인한 화면만)
+            r = self.req("GET", "/api/state", headers=ck)[1]["hub_reject"]
+            self.assertEqual((r["why"], r["ip"], r["count"]), ("ip_not_allowed", "127.0.0.1", 1))
+            self.assertEqual(self.req("GET", "/hub/status")[0], 403)
+            self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["hub_reject"]["count"], 2)
+            self.assertEqual(self.req("GET", "/api/state")[0], 401)
         finally:
             self.app.cfg.hub_allow = ["127.0.0.1"]
+        # 허용 목록을 고쳐 조회가 통하면 경고가 사라진다
+        self.assertEqual(self.req("GET", "/hub/status")[0], 200)
+        self.assertIsNone(self.req("GET", "/api/state", headers=ck)[1]["hub_reject"])
+
+    def test_hub_reject_token_and_expiry(self):
+        from homecam.server import HubRejects
+        t = [1000.0]
+        r = HubRejects(clock=lambda: t[0])
+        r.add("192.0.2.5", "token_bad")
+        t[0] += 30
+        r.add("192.0.2.5", "token_bad")
+        self.assertEqual({k: r.info()[k] for k in ("why", "count", "since_s", "last_s")},
+                         {"why": "token_bad", "count": 2, "since_s": 30, "last_s": 0})
+        r.ok("192.0.2.5", "ip_not_allowed")          # 다른 이유: 그대로
+        self.assertIsNotNone(r.info())
+        t[0] += 601
+        self.assertIsNone(r.info())                  # 10분 동안 거절이 없으면 감춘다
+        r.add("192.0.2.5", "sig_bad")
+        r.ok("192.0.2.5")                            # 서명 요청이 통하면 지운다
+        self.assertIsNone(r.info())
+        # 예전 방식(토큰 평문)을 require_sig 로 거절하면 unsigned
+        ck = self.login()
+        self.app.cfg.hub_require_sig = True
+        try:
+            s, _, _ = self.req("POST", "/hub/call-enable", {"enabled": False},
+                               {"Content-Type": "application/json", "X-Hub-Token": HUB_TOKEN})
+            self.assertEqual(s, 401)
+            self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["hub_reject"]["why"], "unsigned")
+        finally:
+            self.app.cfg.hub_require_sig = False
+        s, _, _ = self.req("POST", "/hub/call-enable", {"enabled": False},
+                           {"Content-Type": "application/json", "X-Hub-Token": "wrong"})
+        self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["hub_reject"]["why"], "token_bad")
+        s, _, _ = self.req("POST", "/hub/call-enable", {"enabled": False},
+                           {"Content-Type": "application/json", "X-Hub-Token": HUB_TOKEN})
+        self.assertEqual(s, 200)
+        self.assertIsNone(self.req("GET", "/api/state", headers=ck)[1]["hub_reject"])
+
+    def test_hub_allow_check(self):
+        """시작할 때 설정 점검: hub.allow 에 RPi 자신의 주소가 있거나 비어 있으면 WARN."""
+        old = self.app.cfg.hub_allow
+        try:
+            for allow, want in ((["127.0.0.1"], (True, False)), ([], (False, True)), (["192.0.2.1"], (False, False))):
+                self.app.cfg.hub_allow = allow
+                with self.assertLogs("homecam.server", "WARNING") if any(want) else contextlib.nullcontext() as cm:
+                    self.assertEqual(self.app.hub_allow_check(), want)
+                if any(want):
+                    self.assertNotIn("127.0.0.1", " ".join(cm.output))   # 일반 로그에는 주소를 쓰지 않는다
+        finally:
+            self.app.cfg.hub_allow = old
 
     def test_call_enable_token_and_push(self):
         h = {"Content-Type": "application/json"}

@@ -920,12 +920,16 @@ window.addEventListener("pagehide", () => { if (call.pc && call.offered) call.ha
 // ---------------- 상태 화면 ----------------
 function kv(el, rows) {
   el.replaceChildren();
-  for (const [k, v] of rows) {
+  for (const row of rows) {
+    if (!row) continue;   // opt() 로 감춘 줄
+    const [k, v] = row;
     const dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = k; dd.textContent = v == null || v === "" ? "-" : v;
     el.append(dt, dd);
   }
 }
+// 값이 없으면 줄 자체를 감춘다(옛 앱이 보내지 않는 필드)
+const opt = (k, v) => (v == null ? null : [k, v]);
 const yesno = (v, y = "예", n = "아니오") => (v == null ? "-" : v ? y : n);
 // 공기계 앱 업데이트(OTA). 승인은 사람이 공기계 앞에서 한다(웹에는 버튼이 없다)
 const OTA_STAGE = {
@@ -988,19 +992,20 @@ function renderStatus(s, sys) {
       ["고화질 사용량", fmtBytes(c.hq_used_bytes)],
       ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
       ["렌즈", lensStatusText(c)],
-      ["공기계 자세", orientText(c, s.view)],
+      opt("공기계 자세", orientText(c, s.view)),
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
       ["앱 업데이트", otaText(s.ota, c)],
-      ["앱 시작 이유", startReasonText(c)],
+      opt("앱 시작 이유", startReasonText(c)),
     ]);
     kv($("st-detect"), [
       ["움직임", `${s.motion === "active" ? "감지됨" : "없음"} (누적 ${s.motion_seq})`],
       ["소리", `${s.sound === "detected" ? "감지됨" : "없음"} (누적 ${s.sound_seq})`],
       ["영상통화 허용", `${s.call_enabled ? `켜짐 (${s.call_allow_remaining_s}초 남음)` : "꺼짐"} · SmartThings에서 켬`],
-      ["허브 마지막 조회", fmtAgo(s.hub_last_poll_s)],
+      ["허브 요청", hubRejectText(s.hub_reject)],
+      ["허브 마지막 조회", hubPollText(s.hub_last_poll_s)],
     ]);
     kv($("st-recent"), (s.recent || []).slice(0, 10).map((r) => [
       `${fmtDay(r.time_ms)} ${fmtTime(r.time_ms)}`, r.kind === "motion" ? "움직임" : "소리",
@@ -1057,6 +1062,21 @@ const CAM_RESULT = {
   ip_not_allowed: "허용 IP 밖", token_bad: "토큰 틀림", too_many_failures: "실패가 많아 막음", token_not_set: "공기계 토큰 미설정",
   token: "토큰 틀림",
 };
+// RPi 가 허브 요청을 거절하는 중(설정 실수 찾기). "RPi 허용" 줄과 같은 방식. 거절이 없으면 줄을 감춘다
+function hubRejectText(r) {
+  if (!r) return null;
+  const why = r.why === "ip_not_allowed" ? `허용 목록에 없는 주소(${r.ip})에서 온 허브 요청을 RPi가 거절함(설정의 [hub] allow에 허브 주소 확인)`
+    : r.why === "token_bad" ? `허브 토큰이 틀려 RPi가 거절함(${r.ip}, 드라이버와 RPi의 허브 토큰 확인)`
+    : r.why === "sig_bad" ? `허브 서명이 틀려 RPi가 거절함(${r.ip}, 드라이버와 RPi의 허브 토큰 확인)`
+    : r.why === "unsigned" ? `서명 없는 허브 요청을 RPi가 거절함(${r.ip}, 드라이버 업데이트 확인)`
+    : `RPi가 허브 요청을 거절함(${r.why}, ${r.ip})`;
+  return `⚠ ${why} · ${fmtAgo(r.since_s)}부터${r.count > 1 ? ` · ${r.count}번` : ""}`;
+}
+// 허브는 5초마다 조회한다. 1분 넘게 없으면 경고
+function hubPollText(s) {
+  if (s == null) return "아직 없음";
+  return s > 60 ? `⚠ ${fmtAgo(s)} (허브가 조회하지 않음)` : fmtAgo(s);
+}
 function camRejectText(r) {
   if (!r) return null;
   const why = r.code === "ip_not_allowed" ? "공기계가 RPi 주소를 허용하지 않음(공기계 화면에서 허용 목록 확인)"
@@ -1101,6 +1121,8 @@ function auditDetail(it) {
   if (it.error) out.push(String(it.error));
   if (it.ntp === false) out.push("⚠ 시계가 맞춰지지 않음");
   if (it.cfg_changed === true) out.push("설정 파일 바뀜");
+  if (it.hub_allow_self === true) out.push("⚠ [hub] allow에 RPi 자신의 주소가 있음");
+  if (it.hub_allow_empty === true) out.push("⚠ [hub] allow가 비어 있음");
   if (it.rotation !== undefined) out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
   if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
   if (it.id) out.push(it.id);

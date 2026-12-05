@@ -119,6 +119,7 @@ class App:
         self.limiter = LoginLimiter()
         self.login_lock = threading.Lock()   # 차단 확인 → 비밀번호 확인 → 실패 기록을 한 번에 하나씩
         self.hub_nonces = HubNonces()
+        self.hub_rejects = HubRejects()   # 웹 상태 경고용: 최근에 거절한 허브 요청(IP 는 로그인한 화면에만)
         self.cam = CameraClient(self.state, cfg.camera_token, cfg.camera_base_url, cfg.camera_request_timeout_s)
         self.state.on_call_change(self.cam.push_call_enabled)
         self.events = CameraEvents(self.cam, self.state)
@@ -146,8 +147,10 @@ class App:
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
         cfg_hash, cfg_changed = self._config_hash()
+        hub_self, hub_empty = self.hub_allow_check()
         self.audit.write("server_start", version=self.version.get("version"), cfg=cfg_hash,
-                         cfg_changed=cfg_changed, ntp=ntp_synced())
+                         cfg_changed=cfg_changed, ntp=ntp_synced(),
+                         hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None)
         self.ota.reload(force=True)
         if self.cfg.camera_base_url:
             self.events.start()
@@ -161,6 +164,18 @@ class App:
             self.state.tick()
             if was and not self.state.call_enabled:
                 self.audit.write("call_allow_off", src="timeout")   # 허용 시간이 지나 꺼짐
+
+    def hub_allow_check(self) -> tuple[bool, bool]:
+        """설정 점검: hub.allow 에 RPi 자신의 주소가 있는지, 비어 있는지. 있으면 WARN(주소는 로그에 쓰지 않음).
+        허브 주소 자리에 RPi 주소를 잘못 넣으면 허브 요청이 모두 403 이 된다."""
+        allow = set(self.cfg.hub_allow)
+        own = allow & own_ips(self.cfg)
+        if own:
+            log.warning("설정 점검: [hub] allow 에 RPi 자신의 주소가 %d개 있습니다. 허브(SmartThings Hub)의 주소를 "
+                        "넣어야 합니다. 허브 요청이 거절되면 웹 상태 탭에 거절된 주소가 보입니다", len(own))
+        if not allow:
+            log.warning("설정 점검: [hub] allow 가 비어 있어 허브 요청을 모두 거절합니다")
+        return bool(own), not allow
 
     def stop(self):
         self.audit.write("server_stop", version=self.version.get("version"))
@@ -187,6 +202,28 @@ class App:
             except OSError:
                 pass
         return h, (None if old is None else old != h)
+
+
+def own_ips(cfg: Config) -> set[str]:
+    """RPi 자신의 주소(루프백, 호스트 이름의 주소, 공기계로 나가는 쪽 주소, 설정의 host)."""
+    out = {"127.0.0.1", "::1"}
+    if cfg.host and cfg.host not in ("0.0.0.0", "::"):
+        out.add(norm_ip(cfg.host))
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            out.add(norm_ip(info[4][0]))
+    except OSError:
+        pass
+    host = urllib.parse.urlsplit(cfg.camera_base_url).hostname if cfg.camera_base_url else None
+    if host:
+        # UDP connect 는 패킷을 보내지 않고 나가는 쪽 주소만 정한다
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((host, 9))
+                out.add(s.getsockname()[0])
+        except OSError:
+            pass
+    return out
 
 
 def ntp_synced() -> bool | None:
@@ -406,7 +443,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.client_ip not in app.cfg.hub_allow:
             # 허용하지 않은 곳에서 온 허브 요청(같은 곳은 10분에 한 번만 남긴다)
             self.audit_once(("hub403",), 600, "hub_denied", path=path, ua=self.ua)
+            app.hub_rejects.add(self.client_ip, "ip_not_allowed")
             return self.send_json(403, {"ok": False})
+        app.hub_rejects.ok(self.client_ip, "ip_not_allowed")   # 허용 목록을 고친 뒤에는 경고를 지운다
         if path == "/hub/status" and method in ("GET", "HEAD"):
             # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다.
             # nonce: POST 에 쓸 1회용 값. 드라이버가 X-Hub-Nonce 를 보내면 응답에 서명한다
@@ -460,13 +499,22 @@ class Handler(BaseHTTPRequestHandler):
                   and hmac.compare_digest(self.hub_sig(f"POST {path}", nonce, raw), sig.strip().lower())
                   and app.hub_nonces.use(nonce))
             if ok:
+                app.hub_rejects.ok(self.client_ip)
                 return nonce
             self.audit_once(("hub_sig",), 60, "hub_sig_bad", path=path)
+            # 서명은 맞고 nonce 만 지난 경우는 드라이버가 다시 하면 되므로 화면 경고에서 뺀다
+            mac_ok = (isinstance(nonce, str) and HUB_NONCE.match(nonce) and bool(app.cfg.hub_token)
+                      and hmac.compare_digest(self.hub_sig(f"POST {path}", nonce, raw), sig.strip().lower()))
+            if not mac_ok:
+                app.hub_rejects.add(self.client_ip, "sig_bad")
             return False
         # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05)
-        if not app.cfg.hub_require_sig and token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token):
+        token_ok = token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token)
+        if token_ok and not app.cfg.hub_require_sig:
+            app.hub_rejects.ok(self.client_ip)
             return None
         self.audit_once(("hub401",), 60, "hub_token_bad", path=path)
+        app.hub_rejects.add(self.client_ip, "unsigned" if token_ok else "token_bad")
         return False
 
     # ---------- 웹 API (IFW) ----------
@@ -528,7 +576,8 @@ class Handler(BaseHTTPRequestHandler):
             st = app.state.web_status()
             view = app.view.get(st["camera"].get("upright_rotation"))
             return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]),
-                                        "cam_reject": app.cam.reject_info()})
+                                        "cam_reject": app.cam.reject_info(),
+                                        "hub_reject": app.hub_rejects.info()})
         if path == "/api/diag" and method == "POST":
             return self.web_diag()
         if path == "/api/view":
@@ -1074,6 +1123,41 @@ def make_tls_server(app: App, host: str | None = None, port: int | None = None) 
     srv.tls_ctx = app.tls_ctx
     srv.audit = app.audit
     return srv
+
+
+class HubRejects:
+    """최근에 거절한 허브 요청(웹 상태 경고용). 같은 곳에서 허브 요청이 통하면 지우고, 10분 동안 없으면 감춘다.
+    IP 는 여기와 감사 로그에만 둔다(일반 로그에는 쓰지 않음)."""
+    SHOW_S = 600
+
+    def __init__(self, clock=time.time):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.last: dict | None = None
+
+    def add(self, ip: str, why: str):
+        now = self.clock()
+        with self.lock:
+            r = self.last
+            if r and r["ip"] == ip and r["why"] == why and now - r["at"] <= self.SHOW_S:
+                r["at"], r["count"] = now, r["count"] + 1
+            else:
+                self.last = {"ip": ip, "why": why, "since": now, "at": now, "count": 1}
+
+    def ok(self, ip: str, why: str | None = None):
+        """같은 곳의 요청이 통함: 경고를 지운다. why 를 주면 그 이유의 경고만 지운다."""
+        with self.lock:
+            if self.last and self.last["ip"] == ip and (why is None or self.last["why"] == why):
+                self.last = None
+
+    def info(self) -> dict | None:
+        now = self.clock()
+        with self.lock:
+            r = self.last
+            if not r or now - r["at"] > self.SHOW_S:
+                return None
+            return {"why": r["why"], "ip": r["ip"], "count": r["count"],
+                    "since_s": int(now - r["since"]), "last_s": int(now - r["at"])}
 
 
 class HubNonces:
