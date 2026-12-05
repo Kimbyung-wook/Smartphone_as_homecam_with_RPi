@@ -53,6 +53,7 @@ DIAG_MAX_BYTES = 16 * 1024      # 웹 진단 본문 한도
 DIAG_LOG_CHARS = 6000
 DIAG_WINDOW_S = 600              # 10분에 DIAG_MAX_PER_WINDOW 번까지만 로그에 남긴다
 DIAG_MAX_PER_WINDOW = 20
+DRAIN_LIMIT = 256 * 1024          # 한도를 넘은 본문도 이만큼까지는 읽어 버리고 413을 답한다
 REQUEST_PATH = re.compile(r"^/[!-~]{0,2047}$")   # 공백·제어 문자 없는 경로
 
 
@@ -179,6 +180,13 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = -1
         if n < 0 or n > limit:
+            # 조금 넘친 본문은 읽어 버린 뒤 답한다. 다 받기 전에 닫으면 Windows 등은 연결 끊김(RST)으로
+            # 받아 413을 못 본다. 아주 큰 본문은 읽지 않고 닫는다
+            if 0 < n <= DRAIN_LIMIT:
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    pass
             self.send_json(413, {"ok": False})
             self.close_connection = True
             return None
@@ -441,7 +449,8 @@ class Handler(BaseHTTPRequestHandler):
             code = obj.get("error") if isinstance(obj, dict) else None
             if isinstance(code, str) and re.fullmatch(r"[a-z_:]{1,64}", code):
                 err["code"] = code   # 공기계 오류 코드(IFC 2장). 형식이 맞을 때만 넘긴다
-            return self.send_json(502 if status >= 500 else status, err)
+            # 503(공기계가 아직 준비 중, 예: lenses_not_ready)은 그대로, 다른 5xx는 502
+            return self.send_json(502 if status >= 500 and status != 503 else status, err)
         self.send_json(200, obj)
 
     def _int_q(self, name: str) -> int | None:

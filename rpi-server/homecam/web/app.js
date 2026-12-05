@@ -1048,14 +1048,18 @@ const SETTINGS = [
 const LENS_KIND = { wide: "광각", ultrawide: "초광각", tele: "망원", other: "기타" };
 const LENS_FACING = { back: "후면", front: "전면", external: "외부" };
 let lensList = null;   // 마지막으로 읽은 목록(상태 탭 이름 표시에도 씀)
+// 이름: "후면 망원 3배"처럼 면·종류·광학 배율(optical_x, 기본 렌즈 대비)
+function lensName(l) {
+  const x = typeof l.optical_x === "number" && l.optical_x !== 1 ? ` ${+l.optical_x.toFixed(1)}배` : "";
+  return `${LENS_FACING[l.facing] || l.facing || ""} ${LENS_KIND[l.kind] || l.kind || ""}${x}`.trim() || l.id;
+}
 function lensLabel(l) {
-  const name = `${LENS_FACING[l.facing] || l.facing || ""} ${LENS_KIND[l.kind] || l.kind || ""}`.trim() || l.id;
-  return `${name}${l.focal_mm ? ` ${l.focal_mm}mm` : ""} · 줌 ${l.zoom_min}~${l.zoom_max}배`;
+  return `${lensName(l)}${l.default ? " (기본)" : ""} · 줌 ${l.zoom_min}~${l.zoom_max}배`;
 }
 function lensStatusText(c) {
   if (c.lens_id == null && c.zoom == null) return null;
   const l = (lensList || []).find((x) => x.id === c.lens_id);
-  const name = l ? `${LENS_FACING[l.facing] || ""} ${LENS_KIND[l.kind] || ""}`.trim() : (c.lens_id || "기본 렌즈");
+  const name = l ? lensName(l) : (c.lens_id || "기본 렌즈");
   const z = c.zoom != null ? ` · 줌 ${c.zoom}배` : "";
   return c.lens_missing ? `⚠ 선택한 렌즈를 쓸 수 없어 기본 렌즈로 촬영 중 (${name}${z})` : `${name}${z}`;
 }
@@ -1070,7 +1074,9 @@ async function lensCard() {
     if (!Array.isArray(lensList)) throw new Error("형식");
   } catch (e) {
     lensList = null;
-    note.textContent = "공기계에서 렌즈 목록을 읽지 못했습니다. 공기계 앱을 업데이트해야 할 수 있습니다";
+    note.textContent = e.code === "lenses_not_ready"
+      ? "공기계가 처음 시작하며 렌즈를 시험하는 중입니다. 잠시 뒤 설정 탭을 다시 열어 주세요"
+      : "공기계에서 렌즈 목록을 읽지 못했습니다. 공기계 앱을 업데이트해야 할 수 있습니다";
     fs.append(note);
     return wrap;
   }
@@ -1078,28 +1084,30 @@ async function lensCard() {
   const sel = document.createElement("select");
   sel.dataset.path = "lens_id"; sel.dataset.kind = "str";
   const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.append(o); };
-  add("", "기본 렌즈(공기계 앱이 고름)");
+  const def = lensList.find((l) => l.default);
+  add("", `기본 렌즈(공기계 앱이 고름${def ? ": " + lensName(def) : ""})`);
   for (const l of lensList) add(l.id, lensLabel(l));
   if (cur && !lensList.some((l) => l.id === cur)) add(cur, `지금은 없는 렌즈 (${cur})`);
   sel.value = cur;
   const zoom = document.createElement("input");
-  zoom.type = "number"; zoom.step = "0.1"; zoom.value = settingsData.zoom ?? 1;
+  zoom.type = "number"; zoom.step = "any"; zoom.value = settingsData.zoom ?? 1;
   zoom.dataset.path = "zoom"; zoom.dataset.kind = "num";
   const range = () => {
-    const l = lensList.find((x) => x.id === sel.value) || lensList[0];
+    const l = lensList.find((x) => x.id === sel.value) || def || lensList[0];
     if (!l) return;
     zoom.min = l.zoom_min; zoom.max = l.zoom_max;
     const z = Number(zoom.value);
     if (!(z >= l.zoom_min && z <= l.zoom_max)) zoom.value = Math.min(l.zoom_max, Math.max(l.zoom_min, 1));
   };
-  sel.addEventListener("change", range);
+  // 렌즈를 바꾸면 줌은 1배로 돌아간다(공기계 앱 규칙과 같게)
+  sel.addEventListener("change", () => { zoom.value = 1; range(); });
   range();
   for (const [label, input] of [["렌즈", sel], ["줌 배율", zoom]]) {
     const row = document.createElement("label"); row.className = "field";
     const span = document.createElement("span"); span.textContent = label;
     row.append(span, input); fs.append(row);
   }
-  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 바꾸면 공기계가 촬영을 다시 시작해 녹화가 1~2초 끊기고 실시간 영상이 잠깐 끊깁니다";
+  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 1~2초 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
   fs.append(note);
   return wrap;
 }
@@ -1161,6 +1169,7 @@ $("settings-save").addEventListener("click", async () => {
   } catch (e) {
     note.textContent = e.message === "login" ? "" : e.status === 409
       ? "다른 곳에서 먼저 바꿨습니다. 다시 읽은 뒤 저장하세요"
+      : e.code === "lenses_not_ready" ? "공기계가 렌즈를 시험하는 중입니다. 잠시 뒤 다시 저장하세요"
       : `저장하지 못했습니다: ${e.code || e.message}`;
   }
 });

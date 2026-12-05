@@ -10,6 +10,7 @@
 - POST /sim/update-approve          시뮬레이터 전용: 사람이 공기계에서 "업데이트"를 누른 흉내
 - GET  /lenses                      렌즈 목록. 설정 lens_id·zoom, 상태 lens_id·zoom·lens_missing
 - POST /sim/lens-remove {"id"}      시뮬레이터 전용: 렌즈 하나를 쓸 수 없게 됨(lens_missing 흉내)
+- POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -59,10 +60,12 @@ CONFIG_FIELDS = {
 }
 # 렌즈 목록(GET /lenses). 실제 공기계는 기종마다 다르다. POST /sim/lens-remove 로 하나를 없앨 수 있다
 SIM_LENSES = [
-    {"id": "back-wide", "facing": "back", "kind": "wide", "zoom_min": 1.0, "zoom_max": 8.0, "focal_mm": 4.3},
-    {"id": "back-ultrawide", "facing": "back", "kind": "ultrawide", "zoom_min": 1.0, "zoom_max": 2.0, "focal_mm": 2.2},
-    {"id": "front", "facing": "front", "kind": "wide", "zoom_min": 1.0, "zoom_max": 4.0},
+    {"id": "cam-0", "facing": "back", "kind": "wide", "default": True, "optical_x": 1.0, "zoom_min": 1.0, "zoom_max": 8.0},
+    {"id": "cam-2", "facing": "back", "kind": "ultrawide", "default": False, "optical_x": 0.6, "zoom_min": 1.0, "zoom_max": 2.0},
+    {"id": "cam-3", "facing": "back", "kind": "tele", "default": False, "optical_x": 3.0, "zoom_min": 1.0, "zoom_max": 3.0},
+    {"id": "cam-1", "facing": "front", "kind": "wide", "default": False, "optical_x": 1.0, "zoom_min": 1.0, "zoom_max": 4.0},
 ]
+LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
 
 def config_error(body: dict) -> str | None:
@@ -209,7 +212,8 @@ class FakeCamera:
     def lens_status(self) -> dict:
         want = self.config.get("lens_id", "")
         have = any(l["id"] == want for l in SIM_LENSES) if want else True
-        return {"lens_id": want if have and want else SIM_LENSES[0]["id"],
+        default = next((l["id"] for l in SIM_LENSES if l.get("default")), SIM_LENSES[0]["id"] if SIM_LENSES else "")
+        return {"lens_id": want if have and want else default,
                 "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have}
 
     def set_update(self, state: str, error=None):
@@ -377,6 +381,8 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/config":
                 return self.send_json(200, cam.config)
             if path == "/lenses" and SIM_LENSES:
+                if not LENSES_READY:
+                    return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})
                 return self.send_json(200, {"lenses": SIM_LENSES})
             if path == "/call-enable":
                 return self.send_json(200, {"enabled": cam.call_enabled})
@@ -419,7 +425,12 @@ def make_handler(cam: FakeCamera, token: str):
                 err = config_error(body)
                 if err:
                     return self.send_json(400, {"ok": False, "error": err})
-                lens = next((l for l in SIM_LENSES if l["id"] == body.get("lens_id", cam.config.get("lens_id"))), None)
+                if "lens_id" in body and not LENSES_READY:
+                    return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})
+                if "lens_id" in body and body["lens_id"] != cam.config.get("lens_id") and "zoom" not in body:
+                    body = {**body, "zoom": 1.0}   # 렌즈만 바꾸면 줌은 1.0으로 돌아간다
+                want = body.get("lens_id", cam.config.get("lens_id"))
+                lens = next((l for l in SIM_LENSES if l["id"] == want), None) if want else                     next((l for l in SIM_LENSES if l.get("default")), None)
                 z = body.get("zoom", cam.config.get("zoom", 1.0))
                 if lens and not lens["zoom_min"] <= z <= lens["zoom_max"]:
                     return self.send_json(400, {"ok": False, "error": "out_of_range:zoom"})
@@ -457,6 +468,10 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/call/hangup":
                 cam.call_active = False
                 return self.send_json(200, {"ok": True})
+            if path == "/sim/lenses-ready" and isinstance(body, dict) and isinstance(body.get("ready"), bool):
+                global LENSES_READY
+                LENSES_READY = body["ready"]
+                return self.send_json(200, {"ready": LENSES_READY})
             if path == "/sim/lens-remove" and isinstance(body, dict):
                 SIM_LENSES[:] = [l for l in SIM_LENSES if l["id"] != body.get("id")]
                 cam.publish("status", cam.status())

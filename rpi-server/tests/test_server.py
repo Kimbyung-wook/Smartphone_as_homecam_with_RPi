@@ -166,27 +166,43 @@ class ServerTest(unittest.TestCase):
         # 렌즈 목록은 공기계 것을 그대로, 선택은 설정(lens_id·zoom), 상태에 지금 렌즈와 lens_missing
         ck = self.login()
         js = {**ck, "Content-Type": "application/json"}
+        port = int(self.cfg.camera_base_url.rsplit(":", 1)[1])
+
+        def sim(path, body):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", path, body=json.dumps(body),
+                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            c.getresponse().read()
+            c.close()
+
         self.assertEqual(self.req("GET", "/api/lenses")[0], 401)
         s, j, _ = self.req("GET", "/api/lenses", headers=ck)
         self.assertEqual(s, 200)
         self.assertEqual([l["id"] for l in j["lenses"]], [l["id"] for l in camsim.SIM_LENSES])
+        self.assertEqual(sum(1 for l in j["lenses"] if l["default"]), 1)
         s, j, _ = self.req("PUT", "/api/config", {"lens_id": "nope"}, js)
         self.assertEqual((s, j.get("code")), (400, "lens_unknown"))
-        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "back-ultrawide", "zoom": 3.0}, js)
-        self.assertEqual(s, 400)                                  # 초광각은 2배까지
-        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "back-ultrawide", "zoom": 1.5}, js)
-        self.assertEqual((s, j["lens_id"], j["zoom"]), (200, "back-ultrawide", 1.5))
-        self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("lens_id") == "back-ultrawide"))
-        saved = list(camsim.SIM_LENSES)
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-2", "zoom": 3.0}, js)
+        self.assertEqual((s, j.get("code")), (400, "out_of_range:zoom"))   # 초광각은 2배까지
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-3", "zoom": 2.5}, js)
+        self.assertEqual((s, j["lens_id"], j["zoom"]), (200, "cam-3", 2.5))
+        s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-2"}, js)
+        self.assertEqual((s, j["lens_id"], j["zoom"]), (200, "cam-2", 1.0))   # 렌즈만 바꾸면 줌 1.0
+        self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("lens_id") == "cam-2"))
+        saved = [dict(l) for l in camsim.SIM_LENSES]
         try:
+            # 첫 시작 렌즈 시험 중에는 503을 그대로 넘긴다
+            sim("/sim/lenses-ready", {"ready": False})
+            s, j, _ = self.req("GET", "/api/lenses", headers=ck)
+            self.assertEqual(s, 503)
+            s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-0"}, js)
+            self.assertEqual((s, j.get("code")), (503, "lenses_not_ready"))
+            sim("/sim/lenses-ready", {"ready": True})
             # 공기계 흉내에서 그 렌즈를 쓸 수 없게 만든다
-            c = http.client.HTTPConnection("127.0.0.1", int(self.cfg.camera_base_url.rsplit(":", 1)[1]), timeout=5)
-            c.request("POST", "/sim/lens-remove", body=json.dumps({"id": "back-ultrawide"}),
-                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
-            c.getresponse().read()
-            c.close()
+            sim("/sim/lens-remove", {"id": "cam-2"})
             self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("lens_missing") is True))
         finally:
+            camsim.LENSES_READY = True
             camsim.SIM_LENSES[:] = saved
             self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0}, js)
 
