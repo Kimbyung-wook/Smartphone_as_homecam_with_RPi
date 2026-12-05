@@ -1,7 +1,7 @@
-# 공기계 홈캠 설계 (d130)
+# 공기계 홈캠 설계 (d131)
 
 - 작성일: 2026-12-04
-- 기준 문서: `docs/requirements.md` v49
+- 기준 문서: `docs/requirements.md` v51
 - 상태: 초안
   - 요구사항에 정해진 내용과 개발 세션이 알려 온 내용만 적었다.
   - 정해지지 않은 부분은 **미정**으로 두고 9장에 모았다.
@@ -129,7 +129,7 @@ flowchart LR
 | CAM-09 | 사생활 모드 | 켜지면 카메라와 마이크를 실제로 놓음. 실시간 제공, 저화질 상시 녹화·이벤트 녹화, 움직임·소리 감지, 영상통화를 멈추고 진행 중 통화는 끊음. 상태 보고(온도, 저장 공간)와 하트비트는 계속. 공기계 화면에 "사생활 모드"를 크게 표시. 구현은 실기기 시험 뒤 | ST-03 |
 | CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
 | CAM-11 | 렌즈 선택 | 그 공기계에서 쓸 수 있는 렌즈(초광각, 일반, 망원 N배 등)와 디지털 줌 범위를 찾아 RPi에 알림(IFC-07). 숨겨진 렌즈는 실제로 열어 두 화질 동시 인코딩이 되는 것만 목록에 넣음. 고른 렌즈·줌 배율은 공기계 설정으로 저장(재부팅 뒤 유지). 렌즈를 바꾸면 카메라를 다시 시작(녹화 약 3초 이내 끊김 허용, 줌만 바꾸면 안 끊김). 고른 렌즈가 없어지면 기본 렌즈(일반 렌즈)로 돌아가고 상태(IFC-05)에 표시. 세부는 아래 | CAP-07 |
-| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185, 0.3.5(v0.3.5, 55d1e58) 게시 진행 중). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: 연속 AF에 AF 영역(화각의 10%×10%)을 함께 써서 장면이 바뀌면 그 영역에서 다시 맞춤(한 번 잡고 고정하는 방식은 지나가던 물체에 고정되거나 초점이 밀려도 회복하지 못해 고르지 않음). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
+| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185, 0.3.5(v0.3.5, 55d1e58) 배포됨. 지점 지정 실기 확인 전). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: 연속 AF에 AF 영역(화각의 10%×10%)을 함께 써서 장면이 바뀌면 그 영역에서 다시 맞춤(한 번 잡고 고정하는 방식은 지나가던 물체에 고정되거나 초점이 밀려도 회복하지 못해 고르지 않음). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
 
 **CAM-11 렌즈 선택** (사용자 결정, 세부는 PM 결정, 앱 담당 구현. 원문 `android-app/IFC.md` IFC-07·IFC-05)
 - 고정 목록을 두지 않는다. 공기계 기종이 바뀌어도 앱이 찾은 목록을 쓴다
@@ -139,7 +139,7 @@ flowchart LR
   - 후보마다 실제로 열어 저화질·고화질이 4초 안에 나오는지 시험하고, 통과한 것만 목록에 넣는다
   - 시험 결과는 공기계에 저장하고, 기기 빌드나 시험 방식이 바뀔 때만 다시 시험한다(앱 업데이트만으로는 다시 시험하지 않음). 고화질 크기 후보마다 시험하므로 첫 시작 시험은 길다(실제 공기계 20.5초, 아래 실기 결과). 시험 중에는 카메라 시작이 늦고 `GET /lenses`와 렌즈 필드 PUT은 503 `lenses_not_ready`
   - 넣지 않은 것: 물리 카메라를 `setPhysicalCameraId`로 여는 방식. 숨겨진 ID로 직접 열리는 렌즈만 쓴다
-- `GET /lenses` 필드: `id`(`cam-<카메라 ID>`), `facing`, `kind`, `zoom_min`·`zoom_max`, `focal_mm`·`equiv_mm`·`optical_x`(모르면 생략), `default`. 초점 지원(CAM-12, 74ee185, 0.3.5 게시 진행 중): `focus_modes`, `af_regions`, `manual_focus`
+- `GET /lenses` 필드: `id`(`cam-<카메라 ID>`), `facing`, `kind`, `zoom_min`·`zoom_max`, `focal_mm`·`equiv_mm`·`optical_x`(모르면 생략), `default`. 초점 지원(CAM-12, 74ee185, 0.3.5 배포됨): `focus_modes`, `af_regions`, `manual_focus`
   - `kind`: `optical_x`(같은 방향 기본 렌즈 대비 35mm 환산 초점거리 비)가 0.8 미만이면 `ultrawide`, 1.5 넘으면 `tele`, 그 사이 `wide`
   - 기본 렌즈: 공개 후면 카메라 중 첫 번째(후면 일반 렌즈, 1배 주 카메라)
   - 지원 크기·fps(CFG-07): 렌즈마다 `hq_sizes`, `lq_sizes` = `[{"w","h","fps":[…]}]`, 큰 것부터
@@ -453,7 +453,7 @@ flowchart LR
 | WEB-08 | 크게 보기 | 실시간(WEB-01)과 타임라인 재생(WEB-02, 저화질·고화질 이벤트) 영상에 시네마 뷰와 전체 보기 두 버튼. 세부는 아래 | VIEW-09 |
 | WEB-09 | 화면 회전 | 설정 탭에서 자동(공기계 자세) 또는 0°·90°·180°·270° 중 고름. 웹 표시만 돌리고 설정값은 RPi에 저장해 가족 모두 같게 봄. WEB-04(공기계 설정, IFC-07)와 따로 둠. 세부는 아래 | VIEW-10 |
 | WEB-10 | 테마 | 설정 탭 맨 아래 "화면" 카드에서 자동(기본)·라이트·다크 중 고름. 고른 값은 그 기기에 기억(RPi에 저장하지 않음, WEB-09와 다름). 로그인 화면 포함. 세부는 아래 | VIEW-11 |
-| WEB-11 | 초점 | 설정 탭에서 초점 방식(자동·지점 지정·먼 곳)을 고름(PM 결정, RPi 877b1e0·9513a1b, 앱 CAM-12와 함께 0.3.5, 배포 진행 중). 지점 지정은 실시간 영상에서 눌러 고르고, 표시 회전(WEB-09)을 되돌린 좌표로 `PUT /config`(IFC-07)에 보냄. 공기계 상태가 지원하지 않는다고 한 방식은 고를 수 없게 표시. 바꾸면 감사 로그(SRV-11) 설정 변경에 남음. 세부는 아래 | CAP-08 |
+| WEB-11 | 초점 | 설정 탭에서 초점 방식(자동·지점 지정·먼 곳)을 고름(PM 결정, RPi 877b1e0·9513a1b 배포됨, 앱 0.3.5 배포됨. 지점 지정 실기 확인 전). 지점 지정은 실시간 영상에서 눌러 고르고, 표시 회전(WEB-09)을 되돌린 좌표로 `PUT /config`(IFC-07)에 보냄. 공기계 상태가 지원하지 않는다고 한 방식은 고를 수 없게 표시. 바꾸면 감사 로그(SRV-11) 설정 변경에 남음. 세부는 아래 | CAP-08 |
 
 - 공통: 스마트폰 화면 크기에 맞춘다(CFG-04). 로그인이 필요하다(SEC-02).
 - WEB-01 화질: 실시간 시청은 기본 저화질이고, "고화질로 보기"로 고화질로 바꿀 수 있다(PM 확정, RPi·앱 구현, PC에서 확인). 고화질 실시간의 Wi-Fi·RPi 부하는 실기 시험 항목(RISK-04)
@@ -582,7 +582,7 @@ flowchart LR
   - 안내: 기본은 공기계 앱이 고르는 렌즈다. 렌즈를 바꾸면 녹화(약 3초 이내)·실시간이 잠깐 끊기고, 줌만 바꾸면 끊기지 않는다
   - 렌즈 시험 중(503 `lenses_not_ready`)이면 목록 자리와 저장 때 "렌즈를 시험하는 중, 잠시 뒤 다시"를 보인다
   - 상태 탭: "렌즈" 줄(이름·줌). `lens_missing`이면 "선택한 렌즈를 쓸 수 없어 기본 렌즈로 촬영 중" 경고
-- WEB-11 초점(CAM-12, RPi 담당 구현 877b1e0, 고화질 좌표 보정 9513a1b. 배포 진행 중. 인터페이스는 IFC-05·IFC-07)
+- WEB-11 초점(CAM-12, RPi 담당 구현 877b1e0, 고화질 좌표 보정 9513a1b. 배포됨. 인터페이스는 IFC-05·IFC-07)
   - 받는 상태: `focus_mode`, `focus_x`, `focus_y`, `focus_modes`, `focus_state`, `focus_distance_dpt`. 설정은 기존 `/api/config` 중계를 그대로 쓴다
   - 설정 탭 "카메라 렌즈" 카드의 "초점" 목록: 자동 / 지점 지정 / 먼 곳
     - 고른 렌즈의 `focus_modes`에 없는 항목은 고를 수 없다. 렌즈를 바꿔 지원하지 않게 되면 자동으로 돌아간다
@@ -639,9 +639,9 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 게시 진행 중): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt` |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt` |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
-| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 게시 진행 중): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
+| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
@@ -685,12 +685,12 @@ flowchart LR
 - 드라이버는 카운터가 오르면 상태가 그대로여도 이벤트를 한 번 보낸다(ST-10).
 
 **IFH-02 쓰기: `POST /hub/call-enable`**
-- 서명 헤더 `X-Hub-Nonce`·`X-Hub-Sig` 필수(IFH-07). 넘어가는 동안(`require_sig` false)에는 `X-Hub-Token`도 받는다. 쿼리 문자열로는 받지 않는다(SEC-05).
+- 서명 헤더 `X-Hub-Nonce`·`X-Hub-Sig` 필수(IFH-07). `require_sig` false일 때만 `X-Hub-Token`도 받는다(운영은 true). 쿼리 문자열로는 받지 않는다(SEC-05).
 - 요청 본문: `{"enabled": true}` 또는 `{"enabled": false}`
 - 응답: `{"ok": true, "enabled": true, "call_allow_remaining_s": 60}` 형태로 RPi에 반영된 값과 남은 허용 시간
 - Lua 쪽은 `ltn12.source.string`, `Content-Type`, `Content-Length` 헤더 사용(미검증, RISK-05)
 
-**IFH-07 허브 서명** (SECR-08, 사용자 결정, RPi·드라이버 담당 합의. RPi cbbc0aa 배포됨, 드라이버 1025572(0.3.3) 허브 설치·기기 설정됨, 실제 허브에서 서명한 조회와 쓰기 모두 성공(2026-12-05), `require_sig` 꺼짐)
+**IFH-07 허브 서명** (SECR-08, 사용자 결정, RPi·드라이버 담당 합의. RPi cbbc0aa 배포됨, 드라이버 1025572(0.3.3) 허브 설치·기기 설정됨, 실제 허브에서 서명한 조회와 쓰기 모두 성공. 운영 RPi `require_sig` = true(2026-12-05, 그 뒤 서명 조회 실패 없음))
 - 키: 허브 토큰(`[hub] token`, 드라이버 `hubToken`). 설정 값은 하나 그대로
 - 서명 = HMAC-SHA256(토큰, `"homecam-hub-v1\n<메서드> <경로>\n<nonce>\n<본문 바이트>"`), 소문자 hex
 - 읽기(`GET /hub/status`): 드라이버가 요청 헤더 `X-Hub-Nonce`(드라이버가 만든 32자 hex)를 보내면 RPi가 응답 헤더 `X-Hub-Sig`를 붙인다. 응답 본문에는 다음 쓰기에 쓸 RPi nonce(`nonce`)를 넣는다
@@ -698,7 +698,7 @@ flowchart LR
   - RPi 검사: 자기가 낸 nonce인지(최근 16개), 아직 쓰지 않았는지(1회용), 낸 지 120초 안인지
   - 응답에도 같은 nonce로 `X-Hub-Sig`를 붙인다
   - 실패하면 401. 감사 로그 `hub_sig_bad`
-- 넘어가는 동안: 설정 `[hub] require_sig`(기본 false). false면 예전 `X-Hub-Token` 방식도 받고, true면 서명만 받는다(토큰을 평문으로 보내지 않음)
+- 설정 `[hub] require_sig`(코드 기본 false, 운영 true). false면 예전 `X-Hub-Token` 방식도 받고, true면 서명만 받는다(토큰을 평문으로 보내지 않음)
 - 드라이버(1025572)
   - 토큰을 더 이상 네트워크로 보내지 않는다. 조회마다 새 32자 hex nonce를 만든다
   - 서명이 없거나 틀린 응답은 버리고 조회 실패로 센다(3회면 연결 이상, DRV-08)
@@ -708,7 +708,7 @@ flowchart LR
   - 실제 허브에서 서명 조회가 성공하고, SmartThings 스위치로 영상통화 허용을 켜는 서명 쓰기(DRV-07)도 성공해 RPi가 켜짐을 기록함. 따라서 응답 헤더 읽기와 `src/`의 두 번째 Lua 파일 require는 동작함
   - 순수 Lua HMAC 시간: 스위치 on 명령을 받은 뒤 RPi의 "영상통화 허용 on" 로그까지 약 80ms(서명 POST 1회와 RPi 응답 확인 포함). 문제없음(PM 판단)
 - 재전송 방지: 조회 응답은 드라이버 nonce에 묶이고, 쓰기는 1회용 RPi nonce를 쓴다
-- 넘어가는 순서: RPi 서명 판 배포(완료) → 드라이버 서명 판 허브 설치(완료, logcat 연결됨) → SmartThings 앱에서 기기 추가·설정과 서명 조회·쓰기 확인(완료) → RPi `[hub] require_sig = true`
+- 넘어가는 순서: RPi 서명 판 배포(완료) → 드라이버 서명 판 허브 설치(완료, logcat 연결됨) → SmartThings 앱에서 기기 추가·설정과 서명 조회·쓰기 확인(완료) → RPi `[hub] require_sig = true`(완료, 2026-12-05)
 - 남는 것: 본문은 암호화하지 않으므로 같은 LAN에서 감지 상태를 엿볼 수는 있다
 
 **IFH-06 사생활 모드** (구현은 실기기 시험 뒤)
@@ -943,7 +943,7 @@ sequenceDiagram
 | PRT-02 | 웹 로그인 | 웹 화면과 영상 주소에 로그인 | SEC-02 |
 | PRT-03 | 허브 경로 제한 | `/hub/`는 허브 IP만. RPi 설정 `[hub] allow`에는 SmartThings 허브의 IP를 적는다(RPi 자신의 IP가 아님). 앱 허용 목록, systemd, ufw 세 겹. `install.sh`는 ufw 규칙만 넣으므로 사용자가 SSH(22)를 집 대역에 먼저 열고 `ufw enable`을 해야 세 겹이 다 동작함 | SEC-04 |
 | PRT-04 | 고정 주소 | 허브, RPi, 공기계 주소를 공유기 DHCP 예약으로 고정(RPi는 사용자 확인 2026-12-05). 허브 IP 제한과 공기계 허용 IP(SECR-02)의 전제. 공기계는 Android Wi-Fi 설정에서 무작위 MAC을 끈 뒤 예약 | SEC-04 |
-| PRT-05 | 쓰기 토큰 | `POST /hub/call-enable`은 토큰을 키로 한 HMAC 서명(1회용 nonce, IFH-07). 넘어가는 동안 `X-Hub-Token` 헤더도 받음. 평문 HTTP이므로 홈캠 전용 값, 재사용 금지 | SEC-05 |
+| PRT-05 | 쓰기 토큰 | `POST /hub/call-enable`은 토큰을 키로 한 HMAC 서명(1회용 nonce, IFH-07). 운영 RPi는 `require_sig` = true라 `X-Hub-Token` 헤더는 받지 않음. 평문 HTTP이므로 홈캠 전용 값, 재사용 금지 | SEC-05 |
 | PRT-06 | 데이터 범위 | 녹화는 집 안에만. SmartThings에는 상태값만 | SEC-03 |
 | PRT-07 | 응답 내용 | `/hub/status`에 이름, 오류 원문, 비밀값을 넣지 않음 | 요구사항 5장 |
 | PRT-08 | 운영 토큰 없음 | 운영 중 SmartThings CLI·클라우드 토큰을 쓰지 않음 | ST-09 |
@@ -983,7 +983,7 @@ sequenceDiagram
   - 쓰기 요청은 Origin이 같은 출처여야 한다. Origin이 없으면 `Sec-Fetch-Site: same-origin`이어야 한다(SECR-12)
   - 모든 응답에 `X-Content-Type-Options: nosniff`(SECR-12)
   - 녹화 ID는 공기계 형식(`^(lq|hq)_숫자_숫자(_(m|s|ms)_숫자)?$`)만 받는다(SECR-15)
-- 자체 CA 교체 준비(SECR-04, PRT-11. 교체 실행은 TBD-19)
+- 자체 CA 교체(SECR-04, PRT-11. 2026-12-05 교체함, OPS-13)
   - `make-certs.sh`가 새로 만드는 CA에 이름 제약을 넣는다. 허용 IP는 설정 `[tls] ca_permitted`(CIDR 목록), 없으면 인증서 IP 각각 /32. 허용 DNS는 `[tls] ca_permitted_names`, 없으면 인증서 이름, 그것도 없으면 쓰지 않는 이름 하나만. CA 이름에 만든 달을 붙인다(예: "Homecam Local CA 2026-12"). 교체 절차는 OPS-13
   - `rotate-ca` 명령: 예전 CA를 `.old-날짜`로 남기고 새로 만든다. `show`가 이름 제약 여부를 보인다
 - 설치 스크립트 ufw(SECR-10): 포트를 설정 파일의 `[server] port`와 `[tls] port`에서 읽는다. 8080(센서 포트)이면 멈춘다. 허브 포트 기본값은 설정과 설치 스크립트 모두 8081
@@ -1018,7 +1018,7 @@ flowchart LR
 - 받아들인 위험(설계 결정)
   - 허브 경로 평문 HTTP(PRT-12): 드라이버가 자체 CA를 검증하기 어려움. IP 제한과 쓰기 토큰으로 줄임
     - 남은 위험(PM 요청으로 적음): 상태 조회는 IP 제한만 있어서, 같은 LAN에서 RPi를 위장하면 형식이 맞는 가짜 움직임·소리 감지를 SmartThings로 보낼 수 있다. 그 감지에 걸린 자동화(알림, 조명)가 오작동할 수 있고, 드라이버의 응답 검사로는 막지 못한다
-    - 대책: 허브 응답·쓰기 요청에 HMAC 서명(사용자 결정, IFH-07). RPi 배포됨, 드라이버 허브 설치됨, 실제 허브에서 서명 조회·쓰기 성공. `require_sig`를 켜면 가짜 감지와 재전송을 막는다. 본문은 암호화하지 않으므로 감지 상태를 엿보는 것은 남는다
+    - 대책: 허브 응답·쓰기 요청에 HMAC 서명(사용자 결정, IFH-07). RPi 배포됨, 드라이버 허브 설치됨, 실제 허브에서 서명 조회·쓰기 성공. `require_sig`를 켜서(2026-12-05) 가짜 감지와 재전송을 막는다. 본문은 암호화하지 않으므로 감지 상태를 엿보는 것은 남는다
   - RPi ↔ 공기계 평문 HTTP: 집 안 LAN 전제. SECR-02 조치(허용 목록, 바인드 제한, 접속 기록)로 줄이고, TLS나 요청 서명은 장기 검토
   - 집 밖 접속 없음(PRT-01): 원격 공격면을 없앰
   - 공기계 재부팅 뒤 잠금 해제 전 정지(사용자 결정): PIN을 켠 채 재부팅하면 사람이 잠금을 한 번 풀 때까지 홈캠이 동작하지 않는다. 직접 부팅 지원은 하지 않는다. OPS-10으로 알아채고 다시 켠다
@@ -1034,11 +1034,11 @@ flowchart LR
 | SECR-01 | 높음 | 저장소 루트의 git 추적 안 되는 임시 파일에 실제 비밀값(비밀번호 해시, 토큰)이 있었음. git 이력에는 없음 | 조치 완료: 사용자가 파일을 치움. 비밀번호·토큰 교체는 하지 않음 | 사용자 |
 | SECR-02 | 중간 | 공기계 API가 토큰 하나로 전부 열림. 평문, 접속 IP 제한 없음. RPi 로그인·감사 로그를 우회 | 앱 몫 구현(ed2b9f5, 2.1절 "공기계 앱 보안 조치"): Wi-Fi 주소에만 바인드, 허용 IP, 토큰 실패 제한, 접속 기록과 SSE `access`. 0.3.3 실기 확인: RPi가 허용 IP로 기억되고 RPi를 거친 요청 성공. 감사 로그 합치기는 RPi 구현(cbbc0aa). TLS는 다음 판 이후 권장 | 앱, RPi |
 | SECR-03 | 중간 | 앱 업데이트로 배포하는 APK가 디버그 빌드 | 구현(ed2b9f5): 앱 업데이트 묶음을 release 빌드(같은 서명 키)로. 0.3.3 실기 확인: debuggable 아님, RPi의 APK와 해시 같음, debug에서 바꿔도 앱 데이터 유지. 운영 중 USB 디버깅 끔(OPS-09) | 앱 |
-| SECR-04 | 중간 | 자체 CA에 이름 제약이 없음 | 교체하기로 함(사용자 결정). 절차 준비 완료(18e1a67, cbbc0aa, OPS-13). 실행 시점은 TBD-19. 앞으로 집 밖 접속은 VPN으로 인가된 사용자만 하는 방향(SEC-01, 집 안 LAN은 VPN 없이) | RPi, 사용자 |
+| SECR-04 | 중간 | 자체 CA에 이름 제약이 없음 | 교체함(사용자 결정, 2026-12-05 PM 실행, OPS-13). 이름 제약은 집 대역 IP와 `homecam.invalid`. 스마트폰마다 새 CA 재설치가 남음. 앞으로 집 밖 접속은 VPN으로 인가된 사용자만 하는 방향(SEC-01, 집 안 LAN은 VPN 없이) | RPi, 사용자 |
 | SECR-05 | 중간 | 로그인 전 요청으로 RPi 자원 고갈(scrypt 동시 실행, 스레드 상한·유휴 시간 제한 없음) | 구현(18e1a67, 배포): PRT-14 | RPi |
 | SECR-06 | 중간 | RPi에서 비밀번호 없이 sudo가 통과함(점검 시점) | 조치하기로 함(사용자 결정). 원인 확인 중. 센서 프로젝트와 같이 쓰는 전역 설정이라 사용자가 직접 바꾸고, 홈캠 쪽은 바꾸지 않음 | 사용자 |
 | SECR-07 | 낮음 | 세션 서명 키가 비밀번호 해시에서 나옴. 로그아웃 기록이 재시작에 사라짐 | 구현(18e1a67, 배포): PRT-15. 다시 로그인 실기 확인. 기기별 목록은 보류 | RPi |
-| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 HMAC 서명(IFH-07): RPi cbbc0aa 배포됨, 드라이버 1025572 허브 설치됨, 실제 허브에서 서명 조회·쓰기 성공, `require_sig` 꺼짐 | 드라이버, RPi |
+| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 HMAC 서명(IFH-07): RPi cbbc0aa 배포됨, 드라이버 1025572 허브 설치됨, 실제 허브에서 서명 조회·쓰기 성공, `require_sig` 켬(2026-12-05). 조치 완료 | 드라이버, RPi |
 | SECR-09 | 낮음 | 로그인 실패 로그에 IP 없음, 로그가 재부팅에 사라짐 | 구현(18e1a67, 배포): 일반 로그에 IP, 영구 보관은 SRV-11 | RPi |
 | SECR-10 | 낮음 | 설치 스크립트의 ufw 허브 포트 기본값이 센서 포트 | 조치 완료(18e1a67): 설정 파일 포트를 읽고 8080이면 멈춤. RPi ufw 확인: 홈캠 규칙은 8443·8081만, 8080은 센서 수집기 규칙만 | RPi |
 | SECR-11 | 참고 | RPi 설정 파일 소유자가 서비스 계정 | 구현(18e1a67, 배포): `root:homecam 0640`(PRT-10) | RPi |
@@ -1087,7 +1087,7 @@ flowchart LR
 - 비밀번호 관리자에 보관한다(PRT-10). 바꾸는 법은 `rpi-server/README.md` 5.10절. 바꾸면 모든 기기의 세션이 끊긴다(PRT-15)
 - 로그인 CAPTCHA는 넣지 않는다(사용자 결정). LAN 전용이고, IP별·전체 로그인 실패 제한과 scrypt가 자동 대입을 막는다(PRT-14). 자체 CAPTCHA는 OCR에 뚫릴 수 있고, Google reCAPTCHA는 외부로 정보를 보낸다
 
-**OPS-13 자체 CA 교체 절차** (SECR-04, RPi 담당 준비 cbbc0aa. 원문 `rpi-server/README.md` 8장. 실제 교체는 TBD-19)
+**OPS-13 자체 CA 교체 절차** (SECR-04, RPi 담당 준비 cbbc0aa. 원문 `rpi-server/README.md` 8장. 2026-12-05 PM이 교체함)
 ```mermaid
 flowchart LR
   A[백업] --> B[ca_permitted 설정] --> C[install] --> D[rotate-ca] --> E[restart]
@@ -1097,6 +1097,11 @@ flowchart LR
 - `rotate-ca`는 예전 CA를 `.old-날짜`로 남기고 새 CA와 서버 인증서를 만든다. `show`가 이름 제약 여부를 보인다
 - 되돌리기: 백업을 풀고 서비스를 재시작한다
 - VPN 대비: 나중에 집 밖 접속을 VPN으로 할 계획이면(SEC-01) VPN 대역과 이름을 `ca_permitted`·`ca_permitted_names`에 미리 넣어 두면 CA를 다시 바꾸지 않아도 된다
+- 교체 기록(2026-12-05, PM)
+  - 이름 제약: 집 대역 IP와 `homecam.invalid`. VPN 대역은 넣지 않음
+  - 만료: CA 2036-12, 서버 인증서 2029-02
+  - 옛 CA는 `.old`로 남김
+  - 남은 일: 스마트폰마다 새 CA를 다시 설치하고 옛 CA를 지운 뒤, 옛 파일을 지운다
 
 **OPS-08 구현 상황**
 - 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
@@ -1329,9 +1334,14 @@ flowchart LR
       - 같은 공기계에서 0.3.1·0.3.2(debug → debug)와 0.3.4(release → release)는 3초 안에 자동 시작됨. 실패는 debug → release인 0.3.3뿐
       - debuggable이 바뀌는 첫 업데이트에서만 Samsung이 업데이트 뒤 자동 시작을 막은 것으로 추정. 에뮬레이터에서는 재현 안 되고 실기 로그가 없어 확정 못 함
       - 0.3.5 업데이트에서 한 번 더 확인한다
+    - 0.3.5 업데이트 결과(PM, 2026-12-05): 자동 시작 성공. `trigger` update, `launch` ok, 서비스 시작까지 0.28초, RPi 재연결 3초. release → release 두 번째 성공
   - 전면 렌즈(누운 상태, 저장 자세 0): `upright_rotation` 270(센서 방향 270 − 자세 0). 후면 광각은 90. 전면 영상이 실제로 똑바로 보이는지는 웹 화면으로 사람이 봐야 함(미확인)
   - 자세 90·180·270의 값은 사용자가 공기계를 세워 줘야 잴 수 있음(미측정)
   - 남은 실기 측정(앱 담당): 자세 90·180·270, 전면 영상, 완충 뒤 온도, 초점 지정(0.3.5 배포 뒤)
+- 운영 반영(2026-12-05 21:09~21:11, PM)
+  - 허브 `require_sig` = true. 그 뒤 서명 조회가 실패 없이 계속 성공(IFH-07)
+  - 자체 CA 교체(OPS-13). 스마트폰 새 CA 재설치는 남음
+  - 앱 0.3.5 설치: 초점 `focus_modes` [auto, point, far], 지금 auto·`focus_state` focused. 지점 지정 실기 확인은 아직
   - 전력·온도(충전 중, 10분, 1분 간격): 과열 단계 1, 배터리 35.0~35.6℃로 오르지 않음, 저화질 24fps 안정, 고화질 켜짐. 충전 중이라 소비 전력은 알 수 없음. 완충 뒤 다시 재기 권장
 - 남은 실기 확인: 정식 실기기 시험(RT-11~RT-73)은 아직 하지 않음
 - 발열 관찰(2026-12-05, 실제 공기계, USB 충전 중, 배터리 70%)
@@ -1344,7 +1354,6 @@ flowchart LR
 | ID | 내용 | 관련 | 정할 때 |
 |---|---|---|---|
 | TBD-17 | 사생활 모드 스위치를 별도 컴포넌트로 둘지, 자식 기기로 만들지 | DRV-10, ST-03 | 실기기 시험(RT-70~RT-73) 뒤 |
-| TBD-19 | 자체 CA 교체(SECR-04, 사용자 결정) 실행 시점. 스마트폰마다 CA 재설치가 필요함. CA 키를 RPi 밖에 둘지, VPN 대역을 허용 범위에 미리 넣을지도 함께 정함(OPS-13) | PRT-11, THR-03 | PM이 사용자와 정함 |
 
 ## 10. 변경 이력
 | 판 | 날짜 | 기준 요구사항 | 내용 |
@@ -1479,6 +1488,7 @@ flowchart LR
 | d128 | 2026-12-05 | v50 | 8.3절 앱 담당 0.3.4 실기 결과(화면 0.22초), 0.3.3 원인 사용자 확인과 추정 근거, 남은 실기 측정 |
 | d129 | 2026-12-05 | v50 | WEB-11 초점 RPi 구현 세부(커밋 전): 설정 탭 "초점" 목록, 보기 탭 지점 지정, 상태 탭 "초점" 줄, 감사 로그, camsim |
 | d130 | 2026-12-05 | v50 | 초점 0.3.5(v0.3.5): 앱 74ee185, RPi 877b1e0, 게시 진행 중. WEB-11 고화질 → 저화질 좌표 보정(9513a1b, 식 fabb7f7) |
+| d131 | 2026-12-05 | v51 | 운영 반영(PM): `require_sig` 켬(IFH-07·IFH-02·PRT-05·6.1·SECR-08), 자체 CA 교체(OPS-13·SECR-04, TBD-19 정리), 앱 0.3.5 배포(CAM-12·WEB-11, 8.3절 자동 시작 두 번째 성공) |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
