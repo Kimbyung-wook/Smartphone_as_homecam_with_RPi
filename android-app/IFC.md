@@ -164,11 +164,24 @@ flowchart LR
  "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
- "update_state": "none", "update_version": null, "update_error": null}
+ "update_state": "none", "update_version": null, "update_error": null,
+ "last_auto_start": {"trigger": "update", "received_ms": 1733300000000, "launch": "ok", "notified": true,
+                     "activity_ms": 1733300000400, "service_ms": 1733300000600, "service_reason": "update"},
+ "last_crash": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `start_reason`: 이번에 서비스가 시작된 까닭. 자동 시작이 됐는지 adb 없이 가리는 진단 값(PM 결정)
   - `boot`: 재부팅 뒤 자동 시작, `update`: 앱 업데이트 뒤 자동 시작, `restart`: 시스템이 서비스를 다시 살림, `manual`: 사람이 공기계 화면에서 "시작"을 누름
+- `last_auto_start`: 마지막 자동 시작의 단계별 기록(PM 결정). 자동 시작 요청이 없었으면 null
+  - `trigger`: 무엇으로 시작했나. `boot`, `update`, `restart`(`start_reason`과 같은 값)
+  - `received_ms`: 공기계가 시스템 알림(재부팅·업데이트)을 받은 시각
+  - `launch`: 화면 띄우기 요청 결과. `ok`(요청함), `no_overlay`("다른 앱 위에 표시" 권한 없음), `failed:<예외 이름>`
+    - Android는 화면 띄우기가 막혀도 알려 주지 않는다. `ok`여도 `activity_ms`가 null이면 막힌 것이다
+  - `notified`: "홈캠이 꺼져 있습니다. 눌러서 다시 시작하세요" 알림을 띄웠는지. 알림 권한이 꺼져 있으면 false. 서비스가 시작되면 알림을 지운다
+  - `activity_ms`: 화면이 자동 시작 요청을 받은 시각. null이면 화면이 뜨지 않음
+  - `service_ms`, `service_reason`: 그 뒤 처음 서비스가 시작된 시각과 까닭. 알림이나 "시작" 버튼으로 켰으면 `manual`
+  - 읽는 법: `activity_ms`가 있고 `service_reason`이 `trigger`와 같으면 자동 시작 성공. `activity_ms`가 null이고 `service_reason`이 `manual`이면 자동 시작이 막혀 사람이 켠 것
+- `last_crash`: 앱의 마지막 비정상 종료. 없으면 null. `{"ts_ms", "type"(예외 이름), "where"(앱 코드의 첫 위치, 예: "CamService.startAll:210")}`. 예외 메시지는 넣지 않는다
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
@@ -398,6 +411,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |
 | 2026-12-05 | 공통 규칙에 접근 제한 추가(SECR-02): Wi-Fi 주소·루프백에만 바인드, 허용 IP(403 `ip_not_allowed`), 토큰 실패 제한(429 `too_many_failures`), SSE `access` 접속 기록 |
 | 2026-12-05 | IFC-05: 마지막 자세를 저장해 다시 시작·업데이트 뒤 누워 있어도 씀(사용자 결정), `orientation_source` 추가 |

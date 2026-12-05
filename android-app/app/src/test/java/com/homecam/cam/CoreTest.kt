@@ -1,6 +1,8 @@
 package com.homecam.cam
 
+import com.homecam.cam.core.AutoStartTrace
 import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.CrashRecord
 import com.homecam.cam.core.ConfigException
 import com.homecam.cam.core.DetectThrottle
 import com.homecam.cam.core.EventTracker
@@ -309,5 +311,35 @@ class PtsClockTest {
         assertEquals("manual", StartReason.of(null))
         assertEquals("manual", StartReason.of("BOOT"))
         assertEquals("manual", StartReason.of(""))
+    }
+
+    @Test
+    fun autoStartTraceStepsAndJson() {
+        var t = AutoStartTrace(trigger = "update", receivedMs = 1000)
+        t = t.copy(launch = AutoStartTrace.launchResult(true, null), notified = true)
+        t = t.withActivity(1500).withActivity(9999)
+        t = t.withService(2000, "update").withService(9999, "manual")
+        assertEquals(1500L, t.activityMs)
+        assertEquals(2000L, t.serviceMs)
+        assertEquals("update", t.serviceReason)
+        assertEquals(t, AutoStartTrace.fromJson(t.toJson()))
+        // 화면이 받지 못하고 사람이 알림으로 켠 경우
+        val m = AutoStartTrace("update", 1000, "ok", true).withService(120_000, "manual")
+        val j = m.toJson()
+        assertTrue(j.isNull("activity_ms"))
+        assertEquals("manual", j.getString("service_reason"))
+        assertEquals(m, AutoStartTrace.fromJson(j))
+        assertEquals("no_overlay", AutoStartTrace.launchResult(false, null))
+        assertEquals("failed:IllegalStateException", AutoStartTrace.launchResult(true, IllegalStateException("x")))
+    }
+
+    @Test
+    fun crashRecordKeepsTypeAndAppFrameOnly() {
+        val e = RuntimeException("wrap", IllegalArgumentException("token=secret"))
+        val c = CrashRecord.of(e, 5000, pkg = "com.homecam.cam")
+        assertEquals("IllegalArgumentException", c.type)
+        assertTrue(c.where!!.contains(".crashRecordKeepsTypeAndAppFrameOnly:"))
+        assertFalse(c.toJson().toString().contains("secret"))
+        assertEquals(c, CrashRecord.fromJson(c.toJson()))
     }
 }

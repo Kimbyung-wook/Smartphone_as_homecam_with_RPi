@@ -54,6 +54,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DiagStore.installCrashHandler(this)
         secrets = Secrets(this)
 
         val token = EditText(this).apply {
@@ -138,6 +139,11 @@ class MainActivity : Activity() {
 
     private fun handleIntent(intent: Intent) {
         // 부팅·업데이트 뒤 자동으로 열린 경우: 서비스를 시작하고 화면은 뒤로 보낸다.
+        if (intent.getBooleanExtra(EXTRA_AUTO, false)) {
+            val reason = StartReason.of(intent.getStringExtra(CamService.EXTRA_REASON))
+            // 시스템이 띄운 자동 시작이면 진단 기록에 화면이 받은 시각을 남긴다(알림을 눌러 연 경우는 manual)
+            if (reason != StartReason.MANUAL) DiagStore(this).updateAutoStart { it.withActivity(System.currentTimeMillis()) }
+        }
         if (intent.getBooleanExtra(EXTRA_AUTO, false) && hasPermissions()) {
             startCam(StartReason.of(intent.getStringExtra(CamService.EXTRA_REASON)))
             moveTaskToBack(true)

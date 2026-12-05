@@ -162,6 +162,7 @@ class CamService : Service(), CamBackend {
     private var wifiLock: WifiManager.WifiLock? = null
     private var startedAtMs = 0L
     private var startReason = StartReason.MANUAL
+    private val diag by lazy { DiagStore(this) }
     private var ticks = 0L
     private var frameCount = 0L
     private var yBuf = ByteArray(0)
@@ -175,6 +176,7 @@ class CamService : Service(), CamBackend {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        DiagStore.installCrashHandler(this)
         when (intent?.action) {
             ACTION_STOP -> {
                 secrets = Secrets(this)
@@ -202,6 +204,8 @@ class CamService : Service(), CamBackend {
         startForegroundCompat()
         running = true
         startedAtMs = System.currentTimeMillis()
+        diag.updateAutoStart { it.withService(startedAtMs, startReason) }
+        Launcher.cancelTapToStart(this)
         secrets = Secrets(this)
         secrets.autoStart = true
         configStore = ConfigStore(this)
@@ -585,6 +589,8 @@ class CamService : Service(), CamBackend {
             put("build_date", BuildConfig.BUILD_DATE)
             put("uptime_s", (System.currentTimeMillis() - startedAtMs) / 1000)
             put("start_reason", startReason)
+            put("last_auto_start", diag.autoStart?.toJson() ?: JSONObject.NULL)
+            put("last_crash", diag.crash?.toJson() ?: JSONObject.NULL)
             put("battery_temp_c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
             put("battery_pct", battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1)
             put("plugged", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)

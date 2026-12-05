@@ -62,3 +62,49 @@ class ConfigStore(context: Context) {
         tmp.renameTo(file)
     }
 }
+
+/**
+ * 자동 시작 진단 기록과 마지막 비정상 종료(IFC-05 `last_auto_start`, `last_crash`).
+ * 수신기와 비정상 종료 처리는 프로세스가 곧 끝날 수 있어 바로 쓴다(commit).
+ */
+class DiagStore(context: Context) {
+    private val prefs = context.getSharedPreferences("diag", Context.MODE_PRIVATE)
+
+    var autoStart: com.homecam.cam.core.AutoStartTrace?
+        get() = prefs.getString("auto_start", null)?.let {
+            try { com.homecam.cam.core.AutoStartTrace.fromJson(JSONObject(it)) } catch (_: Exception) { null }
+        }
+        set(v) { prefs.edit().putString("auto_start", v?.toJson()?.toString()).commit() }
+
+    var crash: com.homecam.cam.core.CrashRecord?
+        get() = prefs.getString("crash", null)?.let {
+            try { com.homecam.cam.core.CrashRecord.fromJson(JSONObject(it)) } catch (_: Exception) { null }
+        }
+        set(v) { prefs.edit().putString("crash", v?.toJson()?.toString()).commit() }
+
+    /** 갱신 함수가 null을 돌려주면 그대로 둔다 */
+    @Synchronized fun updateAutoStart(f: (com.homecam.cam.core.AutoStartTrace) -> com.homecam.cam.core.AutoStartTrace) {
+        val cur = autoStart ?: return
+        val next = f(cur)
+        if (next != cur) autoStart = next
+    }
+
+    companion object {
+        @Volatile private var installed = false
+
+        /** 프로세스마다 한 번, 비정상 종료를 기록하는 처리기를 건다(기록 뒤 원래 처리기로 넘김) */
+        fun installCrashHandler(context: Context) {
+            if (installed) return
+            synchronized(this) {
+                if (installed) return
+                installed = true
+                val app = context.applicationContext
+                val prev = Thread.getDefaultUncaughtExceptionHandler()
+                Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                    try { DiagStore(app).crash = com.homecam.cam.core.CrashRecord.of(e, System.currentTimeMillis()) } catch (_: Throwable) {}
+                    prev?.uncaughtException(t, e)
+                }
+            }
+        }
+    }
+}

@@ -56,7 +56,7 @@ flowchart LR
 | `http/CamApi.kt` | IFC 엔드포인트, 토큰 확인 | IFC-01~09, IFV-01 |
 | `http/Broadcast.kt` | 여러 연결로 나눠 보내기(실시간, SSE). 느린 연결은 끊음 | IFC-01, IFC-02 |
 | `call/CallManager.kt` | WebRTC 영상통화. 허용 상태일 때만 한 통화 | CAM-07, IFV |
-| `Launcher.kt` | 부팅 뒤 자동 시작 | CAM-08, REL-01 |
+| `Launcher.kt` | 부팅·업데이트 뒤 자동 시작, "눌러서 시작" 알림 | CAM-08, REL-01 |
 | `Stores.kt` | 토큰·포트(SharedPreferences), 설정 파일(JSON) | IFC-09, TBD-09 |
 | `MainActivity.kt` | 설치·점검 화면(토큰 입력, 권한, 시작·중지) | — |
 
@@ -108,7 +108,7 @@ flowchart LR
   - 허용이 꺼지면 새 통화만 막고 진행 중인 통화는 유지한다(IFV-04). 허용은 스위치를 켠 뒤 1분이며, 시간은 RPi가 잰다.
 - **동작 유지(REL-01, REL-02)**
   - 포그라운드 서비스(camera|microphone), 부분 웨이크락, Wi-Fi 고성능 잠금을 쓴다.
-  - 부팅이 끝나면 화면을 띄우고, 화면이 서비스를 시작한다. Android 11부터는 백그라운드에서 시작한 서비스가 카메라를 못 쓰기 때문이다(TBD-13 승인). "다른 앱 위에 표시" 권한이 있어야 한다.
+  - 부팅이 끝나면 화면을 띄우고, 화면이 서비스를 시작한다. Android 11부터는 백그라운드에서 시작한 서비스가 카메라를 못 쓰기 때문이다(TBD-13 승인). "다른 앱 위에 표시" 권한이 있어야 한다. 화면 띄우기가 막힐 때를 대비해 "홈캠이 꺼져 있습니다. 눌러서 다시 시작하세요" 알림도 함께 띄우고, 서비스가 시작되면 지운다. 단계마다 진단 기록(`last_auto_start`)을 남긴다.
   - 카메라 오류가 나면 5초, 10초, … 최대 60초 간격으로 다시 시도한다.
 
 ## IFC 서버 (공기계 쪽)
@@ -139,7 +139,7 @@ flowchart LR
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
 - 접근 제한(SECR-02): Wi-Fi 주소와 루프백에만 바인드한다. 허용 IP 목록(비어 있으면 토큰이 맞는 첫 IP = RPi를 기억, 공기계 화면에서 고침) 밖은 403 `ip_not_allowed`. 같은 IP에서 10분 안에 토큰 5번 실패면 10분 동안 429. 모든 요청을 `files/access.log`(1MB씩 두 판)에 남기고 SSE `access`로 RPi에 보낸다.
 - 공기계 화면의 토큰 칸은 가림 표시이고 저장된 토큰을 다시 채우지 않는다(SECR-13). 비워 두고 저장하면 토큰은 그대로다.
-- 상태 필드: `app_version`, `build_date`, `uptime_s`, `start_reason`(boot, update, restart, manual), `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
+- 상태 필드: `app_version`, `build_date`, `uptime_s`, `start_reason`(boot, update, restart, manual), `last_auto_start`(자동 시작 단계 기록), `last_crash`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
 
 - H.264 설정: 두 인코더 모두 B프레임 없음, 키프레임 1초
@@ -192,7 +192,7 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 63개 모두 통과한다.
+- 현재 65개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
@@ -221,7 +221,8 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat test
 6. 공기계 설정에서 직접 할 것
    - 배터리 → 배터리 보호(충전 제한) 켜기(HW-01)
    - 배터리 → 백그라운드 사용 제한 → "사용하지 않는 앱을 절전 상태로 전환" 끄기, 이 앱을 "절전 예외 앱"에 넣기(REL-02)
-   - 화면 잠금 "없음"(재부팅 뒤 자동 시작에 필요)
+   - 화면 잠금(PIN)은 켠다(사용자 결정). 재부팅하면 잠금을 한 번 풀어야 자동 시작된다(잠금 전에는 앱이 뜨지 않음)
+   - 이 앱의 알림 허용("눌러서 시작" 알림)
    - 공유기에서 공기계 주소를 DHCP 예약으로 고정(IFC-10, [IFC.md](IFC.md))
 
 **PC에서 빠르게 확인하기** (공기계와 같은 네트워크. 주소와 토큰은 직접 넣는다)
