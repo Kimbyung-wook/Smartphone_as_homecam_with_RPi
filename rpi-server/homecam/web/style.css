@@ -141,17 +141,14 @@ a.button {
 
 form.settings fieldset { border: 0; padding: 0; margin: 0 0 6px; }
 form.settings legend { font-size: 14px; color: var(--muted); font-weight: 600; padding: 10px 0 6px; }
-/* 설정 칸: 스마트폰 세로에서는 이름 아래 줄에 목록을 줄 폭 전체로 둔다(긴 항목이 잘리지 않게).
-   넓은 화면에서는 한 줄에 이름과 넓은 목록 */
-.field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+/* 설정 칸: 이름과 목록을 한 줄에. 목록은 화면 폭의 절반쯤(넓은 화면은 360px까지).
+   항목 문구는 이 폭에 들어가게 짧게 쓰고(app.js), 설명은 칸 아래 작은 글씨로 둔다 */
+.field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.field > span:first-child, .field > label:first-child { flex: 1 1 auto; min-width: 0; }
 .field:last-child { border-bottom: 0; }
 .field input[type=number], .field select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .field input[type=number] { width: 140px; }
-.field select { width: 100%; min-height: 40px; text-overflow: ellipsis; }
-@media (min-width: 600px) {
-  .field { flex-wrap: nowrap; }
-  .field select { width: auto; flex: 0 1 62%; min-width: 240px; }
-}
+.field select { flex: 0 0 auto; width: min(50vw, 360px); min-height: 36px; }
 .field input[type=range] { width: 140px; }
 .form-actions { display: flex; gap: 8px; align-items: center; padding: 12px 16px; }
 .form-actions .note { color: var(--muted); font-size: 13px; flex: 1; }

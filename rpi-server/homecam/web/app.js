@@ -1010,15 +1010,13 @@ $("logout").addEventListener("click", async () => {
 
 // ---------------- 설정 화면 (CFG-02) ----------------
 // 필드 이름·범위·기본값은 IFC-07(android-app/IFC.md) 표와 같다. 값 검사는 공기계가 한다.
-// 숫자는 직접 치지 않고 목록에서 고른다. 지금 값이 목록에 없으면 "지금 값 (…)"으로 맨 위에 두어 그대로 둘 수 있다
+// 숫자는 직접 치지 않고 목록에서 고른다. 지금 값이 목록에 없으면 "848×480 (지금)"처럼 맨 위에 두어 그대로 둘 수 있다.
+// 목록 칸은 화면 폭의 절반쯤이라 항목은 짧게 쓰고, 설명은 칸 아래 작은 글씨로 둔다
 const GB = 1e9;
-const RES_NAMES = { "320x240": "240p", "640x360": "360p", "640x480": "480p", "720x480": "480p", "848x480": "480p", "854x480": "480p", "960x540": "540p",
-  "1280x720": "720p", "1920x1080": "1080p", "2560x1440": "1440p", "3840x2160": "4K" };
 const RES_COMMON = [[640, 360], [720, 480], [1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
 // 웹에서 고를 수 있는 가장 큰 고화질. 4K 는 장시간 발열·용량 시험 전이라 공기계가 알려 줘도 숨긴다.
 // 시험을 마치면 [3840, 2160] 으로 바꾼다
 const HQ_WEB_MAX = [1920, 1080];
-const resText = (w, h) => `${w}×${h}${RES_NAMES[`${w}x${h}`] ? ` (${RES_NAMES[`${w}x${h}`]})` : ""}`;
 const num = (x) => String(+Number(x).toFixed(2));
 const mbps = (v) => `${num(v / 1e6)} Mbps`;
 const secText = (v) => v >= 60 && v % 60 === 0 ? `${v / 60}분` : `${v}초`;
@@ -1026,7 +1024,7 @@ const secText = (v) => v >= 60 && v % 60 === 0 ? `${v / 60}분` : `${v}초`;
 // 목록은 지금 렌즈의 hq_sizes·lq_sizes(공기계가 시험한 크기), 없으면 일반 목록
 const res = (pre, def, max) => ({ paths: [`${pre}_width`, `${pre}_height`], def, caps: true,
   options: (ctx) => (ctx[`${pre}Sizes`]?.map((x) => [x.w, x.h]) || RES_COMMON).filter(([w, h]) => w <= max[0] && h <= max[1]),
-  text: ([w, h]) => resText(w, h), short: ([w, h]) => `${w}×${h}` });
+  text: ([w, h]) => `${w}×${h}` });
 const one = (path, def, list, text = num, limit = null) => ({ paths: [path], def: [def],
   options: (ctx) => list.filter((v) => !limit || limit(v, ctx)).map((v) => [v]), text: ([v]) => text(v) });
 const SETTINGS = [
@@ -1053,7 +1051,7 @@ const SETTINGS = [
       (v) => `${v}${v <= 30 ? " (둔감)" : v >= 80 ? " (민감)" : ""}`)],
     ["sound_enabled", "소리 감지"],
     ["소리 문턱", one("sound_threshold_dbfs", -35, [-60, -50, -45, -40, -35, -30, -25, -20],
-      (v) => `${v} dBFS${v <= -50 ? " (작은 소리도)" : v >= -25 ? " (큰 소리만)" : ""}`)],
+      (v) => `${v} dBFS${v <= -50 ? " (민감)" : v >= -25 ? " (둔감)" : ""}`)],
     ["문턱을 넘는 시간", one("sound_min_ms", 500, [200, 500, 1000, 2000, 5000], (v) => v >= 1000 ? `${v / 1000}초` : `${v}ms`)],
   ]],
   ["보관", [
@@ -1079,17 +1077,14 @@ function choiceSelect(spec, ctx, pick) {
   };
   // 기본값이 이 공기계에서 안 되는 값(지원 안 하는 해상도, 공간보다 큰 용량)이면 목록에 넣지 않는다
   // 공기계가 설정과 다른 값으로 찍고 있으면(지원하지 않아 바꿈) 설정 값 칸에 실제 값을 같이 적는다
-  const act = spec.caps ? spec.paths.map((p) => ctx.actual?.[p]) : [];
-  const actDiff = act.length && act.every((v) => typeof v === "number") && key(act) !== key(saved);
-  // 실제·설정을 함께 적는 항목은 길어서 짧은 표기(해상도는 "(480p)" 없이)를 쓴다. 스마트폰 세로 폭에서 안 잘리게
-  const sh = spec.short || spec.text;
-  const savedText = actDiff ? `지금 값: 실제 ${sh(act)}, 설정 ${sh(saved)}` : `지금 값 (${spec.text(saved)})`;
+  // 실제 값이 다르다는 설명은 칸 아래 작은 글씨(loadSettings)로 둔다
+  const savedText = `${spec.text(saved)} (지금)`;
   for (const o of opts) {
     const isSaved = key(o) === key(saved);
-    add(o, isSaved && actDiff ? savedText : `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
+    add(o, `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
   }
   if (!opts.some((o) => key(o) === key(cur)))
-    add(cur, key(cur) === key(saved) ? savedText : `이 렌즈·해상도에서 안 됨 (${spec.text(cur)})`, true);
+    add(cur, key(cur) === key(saved) ? savedText : `${spec.text(cur)} (안 됨)`, true);
   sel.value = key(cur);
   return sel;
 }
@@ -1133,7 +1128,7 @@ function lensName(l) {
   return `${LENS_FACING[l.facing] || l.facing || ""} ${LENS_KIND[l.kind] || l.kind || ""}${x}`.trim() || l.id;
 }
 function lensLabel(l) {
-  return `${lensName(l)}${l.default ? " (기본)" : ""} · 줌 ${l.zoom_min}~${l.zoom_max}배`;
+  return `${lensName(l)}${l.default ? " (기본)" : ""}`;   // 줌 범위는 줌 목록에 보인다
 }
 function lensStatusText(c) {
   if (c.lens_id == null && c.zoom == null) return null;
@@ -1164,9 +1159,9 @@ async function lensCard() {
   sel.dataset.path = "lens_id"; sel.dataset.kind = "str";
   const add = (value, text) => { const o = document.createElement("option"); o.value = value; o.textContent = text; sel.append(o); };
   const def = lensList.find((l) => l.default);
-  add("", `기본 렌즈(공기계 앱이 고름${def ? ": " + lensName(def) : ""})`);
+  add("", def ? `기본 (${lensName(def)})` : "기본 렌즈");
   for (const l of lensList) add(l.id, lensLabel(l));
-  if (cur && !lensList.some((l) => l.id === cur)) add(cur, `지금은 없는 렌즈 (${cur})`);
+  if (cur && !lensList.some((l) => l.id === cur)) add(cur, `${cur} (없음)`);
   sel.value = cur;
   // 줌은 렌즈 범위 안의 단계만. 지금 값이 단계에 없으면 "지금 값"으로 맨 위에 둔다
   const zoom = document.createElement("select");
@@ -1180,7 +1175,7 @@ async function lensCard() {
     zoom.replaceChildren();
     const add = (v, text, first) => { const o = document.createElement("option"); o.value = String(v); o.textContent = text; first ? zoom.prepend(o) : zoom.append(o); };
     for (const v of steps) add(v, `${v}배${v === 1 ? " (기본)" : ""}`);
-    if (!steps.includes(z)) add(z, `지금 값 (${num(z)}배)`, true);
+    if (!steps.includes(z)) add(z, `${num(z)}배 (지금)`, true);
     zoom.value = String(z);
   };
   // 렌즈를 바꾸면 줌은 1배(범위 밖이면 가장 가까운 단계)로 돌아간다(공기계 앱 규칙과 같게)
@@ -1195,7 +1190,7 @@ async function lensCard() {
     const span = document.createElement("span"); span.textContent = label;
     row.append(span, input); fs.append(row);
   }
-  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 3초쯤 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
+  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. \"기본\"은 공기계 앱이 고르는 렌즈입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 3초쯤 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
   fs.append(note);
   return wrap;
 }
@@ -1287,7 +1282,7 @@ async function loadSettings() {
         const act = b.paths.map((p) => ctx.actual?.[p]);
         if (b.caps && act.every((v) => typeof v === "number") && act.some((v, i) => v !== settingsData[b.paths[i]])) {
           const n = document.createElement("p"); n.className = "note";
-          n.textContent = `공기계는 실제로 ${b.text(act)}로 촬영 중입니다(설정 값을 지원하지 않아 바꿈)`;
+          n.textContent = `지금 값: 실제 ${b.text(act)}, 설정 ${b.text(b.paths.map((p) => settingsData[p]))} (공기계가 설정 값을 지원하지 않아 바꿈)`;
           fs.append(n);
         }
       }
