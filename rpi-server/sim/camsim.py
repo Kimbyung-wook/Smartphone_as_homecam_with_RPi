@@ -49,7 +49,7 @@ MIN = 60_000
 # IFC-07: 필드 → (기본값, 최소, 최대). bool·str 은 범위 없음
 CONFIG_FIELDS = {
     "hq_width": (1920, 320, 3840), "hq_height": (1080, 240, 2160), "hq_bitrate": (4_000_000, 200_000, 20_000_000),
-    "lq_width": (848, 320, 1920), "lq_height": (480, 240, 1080), "lq_bitrate": (500_000, 100_000, 4_000_000),
+    "lq_width": (720, 320, 1920), "lq_height": (480, 240, 1080), "lq_bitrate": (500_000, 100_000, 4_000_000),
     "fps": (30, 10, 30), "lq_segment_s": (60, 10, 600), "pre_buffer_s": (5, 0, 15), "post_roll_s": (10, 2, 120),
     "max_event_s": (600, 30, 3600), "total_quota_gb": (64, 1, 1000), "lq_quota_gb": (38, 0.5, 1000),
     "lq_retention_days": (7, 1, 365), "min_free_gb": (2, 0.5, 100),
@@ -66,8 +66,9 @@ SIM_LENSES = [
     {"id": "cam-1", "facing": "front", "kind": "wide", "default": False, "optical_x": 1.0, "zoom_min": 1.0, "zoom_max": 4.0},
 ]
 # 렌즈별 지원 크기(IFC-07 hq_sizes·lq_sizes, 큰 것부터). 실제 공기계는 렌즈 시험으로 정한다
-_HQ = [{"w": 3840, "h": 2160, "fps": [30]}, {"w": 1920, "h": 1080, "fps": [15, 24, 30]}, {"w": 1280, "h": 720, "fps": [15, 24, 30]}]
-_LQ = [{"w": 1280, "h": 720, "fps": [15, 24, 30]}, {"w": 720, "h": 480, "fps": [15, 24, 30]}, {"w": 640, "h": 360, "fps": [15, 24, 30]}]
+_F = [15, 20, 24, 30]   # 실제 공기계(후면) 실측과 같게
+_HQ = [{"w": 3840, "h": 2160, "fps": [30]}, {"w": 1920, "h": 1080, "fps": _F}, {"w": 1280, "h": 720, "fps": _F}]
+_LQ = [{"w": w, "h": h, "fps": _F} for w, h in ((1280, 720), (720, 480), (640, 480), (640, 360), (320, 240))]
 for _l in SIM_LENSES:
     _l["hq_sizes"] = _HQ if _l["id"] == "cam-0" else _HQ[1:]
     _l["lq_sizes"] = _LQ
@@ -307,7 +308,7 @@ class FakeCamera:
         path = self.cache / f"{media_id}-{dur}.mp4"
         if path.exists():
             return path
-        size, br = ("848x480", "500k") if kind == "lq" else ("1280x720", "2500k")
+        size, br = ("720x480", "500k") if kind == "lq" else ("1280x720", "2500k")
         tmp = path.with_name(path.stem + ".tmp.mp4")
         cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
@@ -324,7 +325,7 @@ class FakeCamera:
         return path
 
     def live_cmd(self, q: str) -> list[str]:
-        # 크기·비트레이트는 설정 값(기본: 저화질 848x480 0.5Mbps, 고화질 1920x1080 4Mbps = 실제 공기계 기본값)
+        # 크기·비트레이트는 설정 값(기본: 저화질 720x480 0.5Mbps, 고화질 1920x1080 4Mbps = 실제 공기계 기본값)
         c = self.config
         size = f"{c[q + '_width']}x{c[q + '_height']}"
         br = str(c[q + "_bitrate"])

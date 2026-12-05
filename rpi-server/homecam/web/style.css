@@ -147,8 +147,12 @@ form.settings legend { font-size: 14px; color: var(--muted); font-weight: 600; p
 .field input[type=range] { width: 140px; }
 .form-actions { display: flex; gap: 8px; align-items: center; padding: 12px 16px; }
 .form-actions .note { color: var(--muted); font-size: 13px; flex: 1; }
-/* 설정 탭 버튼 줄: 머리글 바로 아래에 붙어 길게 내려도 닿는다(--top-h 는 app.js 가 정함) */
-.settings-bar { position: sticky; top: var(--top-h, 0px); z-index: 4; background: var(--bg); border-bottom: 1px solid var(--line); }
+/* 설정 탭 버튼 줄: 아래 탭 바로 위에 붙어 있다(설정 탭에서만 보임, --nav-h 는 app.js 가 잰다) */
+.settings-bar {
+  position: fixed; left: 0; right: 0; bottom: var(--nav-h, 64px); z-index: 4;
+  background: var(--panel); border-top: 1px solid var(--line); padding: 8px 16px;
+}
+#tab-settings { padding-bottom: 96px; }   /* 마지막 카드가 버튼 줄에 가리지 않게 */
 .settings-bar button { white-space: nowrap; }
 /* 공기계 설정과 다르게 고른 칸: 이름 앞에 점 */
 .field.changed > span:first-child { color: var(--accent); font-weight: 600; }

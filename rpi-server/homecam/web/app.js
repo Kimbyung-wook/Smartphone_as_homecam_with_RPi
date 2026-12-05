@@ -1012,9 +1012,12 @@ $("logout").addEventListener("click", async () => {
 // 필드 이름·범위·기본값은 IFC-07(android-app/IFC.md) 표와 같다. 값 검사는 공기계가 한다.
 // 숫자는 직접 치지 않고 목록에서 고른다. 지금 값이 목록에 없으면 "지금 값 (…)"으로 맨 위에 두어 그대로 둘 수 있다
 const GB = 1e9;
-const RES_NAMES = { "640x360": "360p", "720x480": "480p", "848x480": "480p", "854x480": "480p", "960x540": "540p",
+const RES_NAMES = { "320x240": "240p", "640x360": "360p", "640x480": "480p", "720x480": "480p", "848x480": "480p", "854x480": "480p", "960x540": "540p",
   "1280x720": "720p", "1920x1080": "1080p", "2560x1440": "1440p", "3840x2160": "4K" };
-const RES_COMMON = [[640, 360], [848, 480], [1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
+const RES_COMMON = [[640, 360], [720, 480], [1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
+// 웹에서 고를 수 있는 가장 큰 고화질. 4K 는 장시간 발열·용량 시험 전이라 공기계가 알려 줘도 숨긴다.
+// 시험을 마치면 [3840, 2160] 으로 바꾼다
+const HQ_WEB_MAX = [1920, 1080];
 const resText = (w, h) => `${w}×${h}${RES_NAMES[`${w}x${h}`] ? ` (${RES_NAMES[`${w}x${h}`]})` : ""}`;
 const num = (x) => String(+Number(x).toFixed(2));
 const mbps = (v) => `${num(v / 1e6)} Mbps`;
@@ -1028,12 +1031,12 @@ const one = (path, def, list, text = num, limit = null) => ({ paths: [path], def
   options: (ctx) => list.filter((v) => !limit || limit(v, ctx)).map((v) => [v]), text: ([v]) => text(v) });
 const SETTINGS = [
   ["저화질 (항상 녹화)", [
-    ["해상도", res("lq", [848, 480], [1920, 1080])],
+    ["해상도", res("lq", [720, 480], [1920, 1080])],
     ["비트레이트", one("lq_bitrate", 500000, [250000, 500000, 750000, 1000000, 1500000, 2000000], mbps)],
     ["파일 길이", one("lq_segment_s", 60, [30, 60, 120, 300], secText)],
   ]],
   ["고화질 (이벤트 녹화)", [
-    ["해상도", res("hq", [1920, 1080], [3840, 2160])],
+    ["해상도", res("hq", [1920, 1080], HQ_WEB_MAX)],
     ["비트레이트", one("hq_bitrate", 4000000, [2000000, 3000000, 4000000, 6000000, 8000000, 10000000], mbps)],
     ["감지 전 저장", one("pre_buffer_s", 5, [0, 3, 5, 10, 15], secText)],
     ["감지 뒤 더 녹화", one("post_roll_s", 10, [5, 10, 20, 30, 60, 120], secText)],
@@ -1075,9 +1078,16 @@ function choiceSelect(spec, ctx, pick) {
     first ? sel.prepend(o) : sel.append(o);
   };
   // 기본값이 이 공기계에서 안 되는 값(지원 안 하는 해상도, 공간보다 큰 용량)이면 목록에 넣지 않는다
-  for (const o of opts) add(o, `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
+  // 공기계가 설정과 다른 값으로 찍고 있으면(지원하지 않아 바꿈) 설정 값 칸에 실제 값을 같이 적는다
+  const act = spec.caps ? spec.paths.map((p) => ctx.actual?.[p]) : [];
+  const actDiff = act.length && act.every((v) => typeof v === "number") && key(act) !== key(saved);
+  const savedText = actDiff ? `지금 값: 실제 ${spec.text(act)}, 설정 ${spec.text(saved)}` : `지금 값 (${spec.text(saved)})`;
+  for (const o of opts) {
+    const isSaved = key(o) === key(saved);
+    add(o, isSaved && actDiff ? savedText : `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
+  }
   if (!opts.some((o) => key(o) === key(cur)))
-    add(cur, `${key(cur) === key(saved) ? "지금 값" : "이 렌즈·해상도에서 안 됨"} (${spec.text(cur)})`, true);
+    add(cur, key(cur) === key(saved) ? savedText : `이 렌즈·해상도에서 안 됨 (${spec.text(cur)})`, true);
   sel.value = key(cur);
   return sel;
 }
@@ -1190,7 +1200,7 @@ async function lensCard() {
 
 let settingsData = null;
 let onLensChange = () => {};
-const SAVE_HINT = "아래 공기계 설정은 저장을 눌러야 공기계에 적용됩니다. 맨 아래 화면 카드는 고르면 바로 적용됩니다";
+const SAVE_HINT = "공기계 설정은 저장을 눌러야 적용됩니다. 맨 아래 화면 카드는 고르면 바로 적용됩니다";
 // 공기계 설정과 다른 칸만 모은다(IFC-07: 바뀐 필드와 읽은 때의 version 만 보낸다)
 function settingsChanges() {
   const out = {};
@@ -1306,14 +1316,6 @@ $("settings-save").addEventListener("click", async () => {
       : `저장하지 못했습니다: ${e.code || e.message}`);
   }
 });
-// 설정 탭 위 버튼 줄은 머리글 바로 아래에 붙는다(머리글 높이를 CSS 에 알린다)
-{
-  const head = document.querySelector("header.top");
-  const setTop = () => document.documentElement.style.setProperty("--top-h", `${head ? head.offsetHeight : 0}px`);
-  setTop();
-  if (head && window.ResizeObserver) new ResizeObserver(setTop).observe(head);
-}
-
 // ---------------- 크게 보기(VIEW-09) · 화면 회전(VIEW-10) ----------------
 // 둘 다 보여 주는 방식만 바꾼다. 실시간 연결(화질 바꾸기, 화면 숨김 때 끊기 WEB-01)은 그대로다
 const playerEl = $("player");
