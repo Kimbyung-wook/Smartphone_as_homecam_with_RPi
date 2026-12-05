@@ -1026,7 +1026,7 @@ const secText = (v) => v >= 60 && v % 60 === 0 ? `${v / 60}분` : `${v}초`;
 // 목록은 지금 렌즈의 hq_sizes·lq_sizes(공기계가 시험한 크기), 없으면 일반 목록
 const res = (pre, def, max) => ({ paths: [`${pre}_width`, `${pre}_height`], def, caps: true,
   options: (ctx) => (ctx[`${pre}Sizes`]?.map((x) => [x.w, x.h]) || RES_COMMON).filter(([w, h]) => w <= max[0] && h <= max[1]),
-  text: ([w, h]) => resText(w, h) });
+  text: ([w, h]) => resText(w, h), short: ([w, h]) => `${w}×${h}` });
 const one = (path, def, list, text = num, limit = null) => ({ paths: [path], def: [def],
   options: (ctx) => list.filter((v) => !limit || limit(v, ctx)).map((v) => [v]), text: ([v]) => text(v) });
 const SETTINGS = [
@@ -1081,7 +1081,9 @@ function choiceSelect(spec, ctx, pick) {
   // 공기계가 설정과 다른 값으로 찍고 있으면(지원하지 않아 바꿈) 설정 값 칸에 실제 값을 같이 적는다
   const act = spec.caps ? spec.paths.map((p) => ctx.actual?.[p]) : [];
   const actDiff = act.length && act.every((v) => typeof v === "number") && key(act) !== key(saved);
-  const savedText = actDiff ? `지금 값: 실제 ${spec.text(act)}, 설정 ${spec.text(saved)}` : `지금 값 (${spec.text(saved)})`;
+  // 실제·설정을 함께 적는 항목은 길어서 짧은 표기(해상도는 "(480p)" 없이)를 쓴다. 스마트폰 세로 폭에서 안 잘리게
+  const sh = spec.short || spec.text;
+  const savedText = actDiff ? `지금 값: 실제 ${sh(act)}, 설정 ${sh(saved)}` : `지금 값 (${spec.text(saved)})`;
   for (const o of opts) {
     const isSaved = key(o) === key(saved);
     add(o, isSaved && actDiff ? savedText : `${spec.text(o)}${key(o) === key(spec.def) ? " (기본)" : ""}`);
