@@ -74,6 +74,14 @@ class FocusTest {
         for (bad in listOf("""{"focus_mode":"macro"}""", """{"focus_x":1.5}""", """{"focus_y":-0.1}""", """{"focus_mode":1}""")) {
             try { CamConfig.merge(CamConfig(), JSONObject(bad)); fail(bad) } catch (_: ConfigException) {}
         }
+        // 지점 초점 AF 방식
+        val af = CamConfig.merge(CamConfig(), JSONObject("""{"focus_af":"video"}"""))
+        assertEquals("video", af.focusAf)
+        assertTrue(af.focusChanged(CamConfig()))
+        assertEquals("once", CamConfig().focusAf)
+        try { CamConfig.merge(CamConfig(), JSONObject("""{"focus_af":"fast"}""")); fail() } catch (e: ConfigException) { assertEquals("bad_focus_af", e.code) }
+        assertEquals("auto", Focus.afModeName(1))
+        assertEquals("continuous_video", Focus.afModeName(3))
         // 예전 설정 파일(초점 필드 없음)은 기본값
         val old = CamConfig.fromJson(JSONObject("""{"fps":24}"""))
         assertEquals("auto", old.focusMode)

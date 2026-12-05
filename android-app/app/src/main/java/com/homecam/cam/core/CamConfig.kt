@@ -24,6 +24,8 @@ data class CamConfig(
     val focusMode: String = Focus.AUTO,
     val focusX: Double = 0.5,
     val focusY: Double = 0.5,
+    /** 지점 초점의 AF 방식([Focus.AF_STRATEGIES]). 기본 once */
+    val focusAf: String = Focus.AF_ONCE,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -51,7 +53,7 @@ data class CamConfig(
         put("lq_width", lqWidth); put("lq_height", lqHeight); put("lq_bitrate", lqBitrate)
         put("fps", fps)
         put("lens_id", lensId); put("zoom", zoom)
-        put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY)
+        put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY); put("focus_af", focusAf)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -65,7 +67,7 @@ data class CamConfig(
 
     /** 초점 설정이 바뀌었는지(파이프라인은 그대로, 반복 요청만 다시 건다) */
     fun focusChanged(other: CamConfig): Boolean =
-        focusMode != other.focusMode || focusX != other.focusX || focusY != other.focusY
+        focusMode != other.focusMode || focusX != other.focusX || focusY != other.focusY || focusAf != other.focusAf
 
     /** 촬영 파이프라인을 다시 만들어야 하는 항목이 바뀌었는지. */
     fun needsPipelineRestart(other: CamConfig): Boolean =
@@ -107,6 +109,7 @@ data class CamConfig(
                     "focus_mode" -> c.copy(focusMode = patch.focusMode(key))
                     "focus_x" -> c.copy(focusX = patch.dbl(key, 0.0, 1.0))
                     "focus_y" -> c.copy(focusY = patch.dbl(key, 0.0, 1.0))
+                    "focus_af" -> c.copy(focusAf = patch.choice(key, Focus.AF_STRATEGIES, "bad_focus_af"))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))
@@ -167,6 +170,12 @@ data class CamConfig(
         private fun JSONObject.focusMode(key: String): String {
             val s = opt(key) as? String ?: throw ConfigException("not_string:$key")
             if (s !in Focus.MODES) throw ConfigException("bad_focus_mode")
+            return s
+        }
+
+        private fun JSONObject.choice(key: String, allowed: List<String>, error: String): String {
+            val s = opt(key) as? String ?: throw ConfigException("not_string:$key")
+            if (s !in allowed) throw ConfigException(error)
             return s
         }
 

@@ -41,6 +41,30 @@ object Focus {
     const val FAR = "far"
     val MODES = listOf(AUTO, POINT, FAR)
 
+    /**
+     * 지점 초점의 AF 방식(IFC-07 `focus_af`)
+     * - once(기본): AF 영역을 두고 한 번 끝까지 훑어 맞춘 뒤 그 거리에 고정. 설정을 바꿀 때, 카메라를 다시 열 때, 줌을 바꿀 때, [RESWEEP_MS]마다 다시 훑는다
+     * - video: 연속 AF(동영상용). 천천히 조금씩 움직여 훑는 동작이 거의 없다
+     * - picture: 연속 AF(사진용). 더 빨리 크게 움직여 영상에서 초점이 흔들려 보일 수 있다
+     */
+    const val AF_ONCE = "once"
+    const val AF_VIDEO = "video"
+    const val AF_PICTURE = "picture"
+    val AF_STRATEGIES = listOf(AF_ONCE, AF_VIDEO, AF_PICTURE)
+    const val RESWEEP_MS = 30 * 60_000L
+
+    /** CONTROL_AF_MODE 값 → 이름(진단용) */
+    fun afModeName(m: Int?): String? = when (m) {
+        null -> null
+        0 -> "off"
+        1 -> "auto"
+        2 -> "macro"
+        3 -> "continuous_video"
+        4 -> "continuous_picture"
+        5 -> "edof"
+        else -> "unknown"
+    }
+
     /** 지점 초점 영역의 크기(화각 너비·높이에 대한 비율) */
     const val REGION_FRACTION = 0.1
 
@@ -104,4 +128,4 @@ object Focus {
 }
 
 /** 파이프라인에 넘기는 초점 설정. [mode]는 렌즈 지원을 반영한 실제 방식([Focus.applied]) */
-data class FocusSetting(val mode: String = Focus.AUTO, val x: Double = 0.5, val y: Double = 0.5)
+data class FocusSetting(val mode: String = Focus.AUTO, val x: Double = 0.5, val y: Double = 0.5, val af: String = Focus.AF_ONCE)

@@ -66,12 +66,36 @@ class CameraPipeline(
         private set
     @Volatile var focusDistance: Float? = null
         private set
+    /** 마지막 프레임에서 카메라가 실제로 쓴 AF 방식·AF 영역·크롭·줌(진단용, IFC-05 `focus_diag`) */
+    @Volatile var afModeResult: Int? = null
+        private set
+    @Volatile var afRegionResult: IntArray? = null
+        private set
+    @Volatile var cropResult: Rect? = null
+        private set
+    @Volatile var zoomRatioResult: Float? = null
+        private set
+    /** 앱이 요청한 AF 영역 [l, t, r, b]와 그 좌표계의 화각 사각형 */
+    @Volatile var afRegionRequested: IntArray? = null
+        private set
+    @Volatile var afFov: Rect? = null
+        private set
+    /** 마지막으로 한 번 훑기(AF_TRIGGER_START)를 보낸 시각 */
+    @Volatile var afTriggerMs: Long? = null
+        private set
     private val resultCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
             afState = result.get(CaptureResult.CONTROL_AF_STATE)
             focusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+            afModeResult = result.get(CaptureResult.CONTROL_AF_MODE)
+            afRegionResult = result.get(CaptureResult.CONTROL_AF_REGIONS)?.firstOrNull()?.let {
+                intArrayOf(it.x, it.y, it.x + it.width, it.y + it.height, it.meteringWeight)
+            }
+            cropResult = result.get(CaptureResult.SCALER_CROP_REGION)
+            if (Build.VERSION.SDK_INT >= 30) zoomRatioResult = result.get(CaptureResult.CONTROL_ZOOM_RATIO)
         }
     }
+    private val resweep = Runnable { afterFocusChange() }
     private var chars: CameraCharacteristics? = null
     private var device: CameraDevice? = null
     private var surfaces: List<android.view.Surface> = emptyList()
@@ -171,7 +195,7 @@ class CameraPipeline(
                     object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
-                            if (!repeat()) onError("capture_request_failed")
+                            if (!repeat()) onError("capture_request_failed") else afterFocusChange()
                         }
 
                         override fun onConfigureFailed(s: CameraCaptureSession) = onError("session_config_failed")
@@ -210,38 +234,70 @@ class CameraPipeline(
     /** 줌만 바꾼다. 파이프라인을 다시 만들지 않아 녹화와 실시간이 끊기지 않는다. */
     fun setZoom(z: Double) {
         zoom = z
-        handler.post { if (running) repeat() }
+        // 화각이 바뀌므로 지점 초점이면 다시 훑는다
+        handler.post { if (running && repeat() && focus.mode == Focus.POINT) afterFocusChange() }
+    }
+
+    /** 초점만 바꾼다(파이프라인은 그대로). */
+    fun setFocus(f: FocusSetting) {
+        focus = f
+        handler.post { if (running && repeat()) afterFocusChange() }
     }
 
     /**
-     * 초점만 바꾼다(파이프라인은 그대로). 연속 AF면 AF를 한 번 취소해 새 영역에서 바로 다시 맞추게 한다.
+     * 반복 요청을 새 초점 설정으로 바꾼 뒤 부른다(카메라 스레드).
+     * - point + once: AF를 취소하고 한 번 끝까지 훑게 한다(AF_TRIGGER_START). 끝나면 그 거리에 고정. [Focus.RESWEEP_MS] 뒤 다시 훑는다
+     * - point + video/picture, auto: AF를 한 번 취소해 새 영역에서 바로 다시 맞추게 한다
+     * - far: 아무것도 하지 않음
      */
-    fun setFocus(f: FocusSetting) {
-        focus = f
-        handler.post {
-            if (!running || !repeat()) return@post
-            if (f.mode == Focus.FAR) return@post
-            try {
-                val s = session ?: return@post
-                val d = device ?: return@post
-                val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                    surfaces.forEach { addTarget(it) }
-                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
-                    applyZoom(this)
-                    applyFocus(this)
-                    set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
-                }
-                s.capture(req.build(), resultCallback, handler)
-            } catch (e: Exception) {
-                Log.w(TAG, "af retrigger failed", e)
+    private fun afterFocusChange() {
+        handler.removeCallbacks(resweep)
+        if (!running) return
+        val f = focus
+        when {
+            f.mode == Focus.FAR -> {}
+            f.mode == Focus.POINT && pointAfMode() == CameraMetadata.CONTROL_AF_MODE_AUTO -> {
+                trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
+                if (trigger(CameraMetadata.CONTROL_AF_TRIGGER_START)) afTriggerMs = System.currentTimeMillis()
+                handler.postDelayed(resweep, Focus.RESWEEP_MS)
             }
+            else -> trigger(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
         }
+    }
+
+    /** 지금 설정으로 AF 트리거 하나를 실은 요청을 한 번 보낸다 */
+    private fun trigger(t: Int): Boolean = try {
+        val s = session ?: throw IllegalStateException("no_session")
+        val d = device ?: throw IllegalStateException("no_device")
+        val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+            surfaces.forEach { addTarget(it) }
+            set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
+            applyZoom(this)
+            applyFocus(this)
+            set(CaptureRequest.CONTROL_AF_TRIGGER, t)
+        }
+        s.capture(req.build(), resultCallback, handler)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "af trigger $t failed", e)
+        false
+    }
+
+    /** 지점 초점에 쓸 AF 방식. 고른 방식을 렌즈가 지원하지 않으면 연속 AF(동영상용)로 */
+    private fun pointAfMode(): Int {
+        val modes = chars?.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.toSet() ?: emptySet()
+        val want = when (focus.af) {
+            Focus.AF_PICTURE -> CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            Focus.AF_VIDEO -> CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            else -> CameraMetadata.CONTROL_AF_MODE_AUTO
+        }
+        return if (want in modes) want else CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
     }
 
     /**
      * 초점 방식을 요청에 넣는다.
      * - auto: 손대지 않음(템플릿 기본, 연속 AF)
-     * - point: 연속 AF + AF 영역. 저화질 프레임 좌표를 화각 좌표로 바꾼다(스트림은 화각 가운데를 자기 가로세로비로 자른 것)
+     * - point: [pointAfMode] + AF 영역. 저화질 프레임 좌표를 화각 좌표로 바꾼다(스트림은 화각 가운데를 자기 가로세로비로 자른 것)
      * - far: AF 끔 + 초점 거리 0(무한대)
      */
     private fun applyFocus(b: CaptureRequest.Builder) {
@@ -250,17 +306,20 @@ class CameraPipeline(
         when (f.mode) {
             Focus.POINT -> {
                 val lq = lqSize ?: return
-                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                b.set(CaptureRequest.CONTROL_AF_MODE, pointAfMode())
                 val fov = fovRect(c)
                 val (fx, fy) = Focus.frameToFov(f.x, f.y, lq.width, lq.height, fov.width(), fov.height())
                 val r = Focus.region(fx, fy, fov.left, fov.top, fov.width(), fov.height())
+                afRegionRequested = r
+                afFov = fov
                 b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(MeteringRectangle(r[0], r[1], r[2] - r[0], r[3] - r[1], MeteringRectangle.METERING_WEIGHT_MAX)))
             }
             Focus.FAR -> {
+                afRegionRequested = null
                 b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
                 b.set(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
             }
-            else -> {}
+            else -> afRegionRequested = null
         }
     }
 

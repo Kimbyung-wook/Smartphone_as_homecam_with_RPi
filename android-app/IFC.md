@@ -164,6 +164,8 @@ flowchart LR
  "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
  "focus_mode": "point", "focus_x": 0.62, "focus_y": 0.35, "focus_modes": ["auto", "point", "far"], "focus_state": "focused", "focus_distance_dpt": 0.25,
+ "focus_af": "once", "focus_diag": {"af_mode": "auto", "af_region_requested": [3500, 900, 3900, 1200], "af_region_result": [3500, 900, 3900, 1200, 1000],
+                "af_fov": [0, 0, 4000, 3000], "crop_region": [0, 0, 4000, 3000], "zoom_ratio": 1.0, "af_trigger_ms": 1733300000000},
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
  "update_state": "none", "update_version": null, "update_error": null,
  "last_auto_start": {"trigger": "update", "received_ms": 1733300000000, "launch": "ok", "notified": true,
@@ -209,6 +211,14 @@ flowchart LR
   - `focus_modes`: 지금 렌즈가 지원하는 방식. 웹은 여기 없는 방식을 고를 수 없게 한다
   - `focus_state`: AF 상태. `inactive`, `scanning`, `focused`, `unfocused`, `locked`, `not_focused`, `unknown`. 카메라가 꺼져 있으면 null
   - `focus_distance_dpt`: 지금 초점 거리(디옵터 = 1/미터, 0은 무한대). 진단용. 렌즈가 보정되지 않았으면 대략값
+  - `focus_af`: 지점 초점의 AF 방식(IFC-07 `focus_af`)
+  - `focus_diag`: 초점 진단. 카메라가 꺼져 있으면 null
+    - `af_mode`: 카메라가 실제로 쓴 AF 방식(`off`, `auto`, `continuous_video`, `continuous_picture` 등)
+    - `af_region_requested`: 앱이 요청한 AF 영역 [left, top, right, bottom](3A 좌표계 픽셀). `point`가 아니면 null
+    - `af_region_result`: 카메라가 실제로 쓴 AF 영역 [left, top, right, bottom, 가중치]. 요청과 다르거나 가중치가 0이면 카메라가 영역을 무시한 것
+    - `af_fov`: 3A 좌표계에서 지금 화각이 차지하는 사각형
+    - `crop_region`, `zoom_ratio`: 카메라가 실제로 쓴 크롭과 줌
+    - `af_trigger_ms`: 마지막으로 한 번 훑기(`focus_af` `once`)를 시작한 시각
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
 - 값이 없으면 null
@@ -253,13 +263,17 @@ flowchart LR
 | `zoom` | 1.0 | 고른 렌즈의 `zoom_min`~`zoom_max` | 줌 배율 |
 | `focus_mode` | `"auto"` | `auto`, `point`, `far` 중 지금 렌즈의 `focus_modes`에 있는 것 | 초점 방식(CAM-12) |
 | `focus_x`, `focus_y` | 0.5 | 0~1 | 지점 초점 위치. 저화질 실시간 프레임(회전 적용 전) 기준, 왼쪽 위가 (0, 0) |
+| `focus_af` | `"once"` | `once`, `video`, `picture` | 지점 초점의 AF 방식. 웹에는 보이지 않아도 된다(실기 비교·진단용) |
 
 - 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 720×480·848×480·854×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
 - 화질 항목(`hq_*`, `lq_*`, `fps`), `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
 - `zoom`만 바꾸면 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다. 초점 항목(`focus_*`)도 같다.
 - 초점(CAM-12)
   - `auto`: 카메라 기본 연속 AF(지금까지와 같음)
-  - `point`: 연속 AF + AF 영역. 지점을 가운데로 화각의 10%×10% 영역에 맞춘다. 장면이 바뀌면 그 영역 안에서 다시 맞춘다(한 번 잡고 고정하지 않음)
+  - `point`: 지점을 가운데로 화각의 10%×10% 영역에 초점을 맞춘다. 방식은 `focus_af`
+    - `once`(기본): 그 영역으로 렌즈를 한 번 끝까지 훑어 맞춘 뒤 그 거리에 고정한다. 지점·방식·줌을 바꿀 때, 카메라를 다시 열 때, 30분마다 다시 훑는다. 훑는 동안(1초 안팎) 영상 초점이 흔들린다
+    - `video`: 연속 AF(동영상용). 조금씩 부드럽게 움직여, 실기에서 지점을 바꿔도 거의 움직이지 않는 것처럼 보였다
+    - `picture`: 연속 AF(사진용). 더 빨리 크게 움직이지만 영상에서 초점이 자주 흔들릴 수 있다
   - `far`: AF를 끄고 초점 거리를 무한대(0 디옵터)에 고정
   - 좌표는 프레임 기준으로 저장한다. 그래서 웹의 회전(자동·수동)이 바뀌어도 같은 대상을 가리킨다. 공기계 자체를 돌리면 장면이 바뀌므로 다시 골라야 한다
   - 웹 화면(시계 방향으로 r° 돌려 보임)에서 누른 점 (u, v) → 보낼 값 (x, y)
@@ -270,7 +284,7 @@ flowchart LR
     - 두 크기가 모두 센서보다 가로로 넓을 때(지금 쓰는 크기는 모두 해당)의 식이다. 결과가 0~1 밖이면 0~1로 자른다
   - 지금 렌즈가 지원하지 않는 방식: 400 `focus_unsupported`. 렌즈만 바꿔서 새 렌즈가 지원하지 않게 되면 `focus_mode`는 `auto`로 바뀐다(`focus_x`·`focus_y`는 그대로)
   - 렌즈 시험 중에 `auto`가 아닌 방식을 보내면 503 `lenses_not_ready`
-  - 잘못된 방식 이름: 400 `bad_focus_mode`, 범위 밖 좌표: 400 `out_of_range:focus_x`
+  - 잘못된 방식 이름: 400 `bad_focus_mode`, 잘못된 AF 방식: 400 `bad_focus_af`, 범위 밖 좌표: 400 `out_of_range:focus_x`
 - 렌즈 필드 검사
   - 목록에 없는 `lens_id`: 400 `lens_unknown`
   - 고른 렌즈 범위 밖 `zoom`: 400 `out_of_range:zoom`
@@ -437,6 +451,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-07 `focus_af`(지점 초점 AF 방식, 기본 once = 한 번 훑어 맞춘 뒤 고정), IFC-05 `focus_af`·`focus_diag` 추가(실기에서 지점 초점이 움직이지 않는 것처럼 보인 문제, PM 요청) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |

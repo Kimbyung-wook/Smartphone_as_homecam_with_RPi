@@ -388,9 +388,24 @@ class CamService : Service(), CamBackend {
         }
     }
 
+    /** 초점 진단(IFC-05 `focus_diag`). 카메라가 꺼져 있으면 null */
+    private fun focusDiag(p: CameraPipeline?): Any {
+        p ?: return JSONObject.NULL
+        fun arr(v: IntArray?) = v?.let { org.json.JSONArray(it.toList()) } ?: JSONObject.NULL
+        fun rect(r: android.graphics.Rect?) = r?.let { org.json.JSONArray(listOf(it.left, it.top, it.right, it.bottom)) } ?: JSONObject.NULL
+        return JSONObject()
+            .put("af_mode", Focus.afModeName(p.afModeResult) ?: JSONObject.NULL)
+            .put("af_region_requested", arr(p.afRegionRequested))
+            .put("af_region_result", arr(p.afRegionResult))
+            .put("af_fov", rect(p.afFov))
+            .put("crop_region", rect(p.cropResult))
+            .put("zoom_ratio", p.zoomRatioResult?.toDouble() ?: JSONObject.NULL)
+            .put("af_trigger_ms", p.afTriggerMs ?: JSONObject.NULL)
+    }
+
     /** 설정과 렌즈 지원으로 실제 초점 방식을 정한다(지원하지 않으면 auto) */
     private fun focusSetting(c: CamConfig, choice: Lenses.Choice?) =
-        FocusSetting(Focus.applied(c.focusMode, choice?.lens?.focus), c.focusX, c.focusY)
+        FocusSetting(Focus.applied(c.focusMode, choice?.lens?.focus), c.focusX, c.focusY, c.focusAf)
 
     private fun startPipeline() {
         val c = cfg
@@ -648,6 +663,8 @@ class CamService : Service(), CamBackend {
             put("focus_modes", org.json.JSONArray((lc?.lens?.focus ?: FocusSupport.NONE).modes))
             put("focus_state", Focus.stateName(pp?.afState) ?: JSONObject.NULL)
             put("focus_distance_dpt", pp?.focusDistance?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL)
+            put("focus_af", fs.af)
+            put("focus_diag", focusDiag(pp))
             update.toStatus(this)
         }
     }
