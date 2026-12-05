@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### 실시간 시각 당기기 세부 (design d73, RPi 담당, PM 전달)
+- [RPi] 1ffc6fb: Android Chrome은 첫 프레임 전에 받은 구간을 알리지 않아 앱 켠 뒤 시간(예: 1475초)인 타임스탬프로 약 11초 기다렸음. 첫 append 전에 트랙별 첫 tfdt에서 가장 이른 시각을 구해 `timestampOffset`으로 당기고, 영상·소리를 같은 값만큼 옮겨 싱크 유지. 진단 `info.tsStart`
+
 ### 실기 확인: 첫 화면, 저화질 화질, 싱크 (design d72)
 - [사용자][PM] 실제 공기계 + 스마트폰 Android Chrome에서 실시간 첫 화면 1초 안(RPi 1ffc6fb `timestampOffset` 수정 뒤, 전에는 약 10~11초). 데스크톱도 바로 나옴
 - [사용자][PM] 저화질 CBR 0.5Mbps(실측 485kbps) 화질 괜찮음 → 저화질 0.5Mbps 유지로 확정, REC-08 계산 그대로. 에뮬레이터 약 1Mbps 관찰 정리
