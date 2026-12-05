@@ -41,6 +41,12 @@ flowchart LR
   - 모든 요청에 `X-Cam-Token` 헤더. 홈캠 전용 무작위 값(16글자 이상)을 RPi 설정과 공기계 앱에 같이 넣는다.
   - 쿼리 문자열의 토큰은 받지 않는다.
   - 틀리거나 없으면 401, 공기계에 토큰을 아직 넣지 않았으면 503(`token_not_set`).
+- 접근 제한(SECR-02, 공기계)
+  - 받는 주소: 공기계 Wi-Fi IPv4 주소와 루프백(adb forward 시험용)만. 모바일 데이터·핫스팟·IPv6 전역 주소에서는 받지 않는다. Wi-Fi 주소가 바뀌면 서버를 다시 연다(그때 연결이 끊기고 RPi는 다시 붙는다)
+  - 허용 IP: 공기계 설정의 목록에 있는 IP만 받는다. 목록이 비어 있으면 토큰이 맞는 첫 접속 IP(= RPi)를 기억한다. 루프백은 항상 허용. 목록은 공기계 화면에서 고치거나 비울 수 있다
+  - 목록 밖 IP는 토큰 검사 전에 403 `ip_not_allowed`
+  - 같은 IP에서 10분 안에 토큰이 5번 틀리면 그 IP를 10분 동안 429 `too_many_failures`
+  - 모든 요청을 공기계 파일(앱 전용 폴더, 1MB씩 두 판)에 기록하고 SSE `access`로 RPi에 보낸다(IFC-02·05·08 절)
 - 시각: 모두 Unix epoch 밀리초(`*_ms`). 공기계는 자동 시간(NTP)을 켠다.
 - 오류: `{"ok": false, "error": "<짧은 코드>"}` + 상태 코드. 오류 원문은 넣지 않는다.
 
@@ -48,13 +54,14 @@ flowchart LR
 |---|---|---|
 | 400 | 형식 오류, 범위 밖 값 | `bad_json`, `out_of_range:fps`, `q_must_be_lq_or_hq`, `sdp_required`, `bad_sdp`, `update_mismatch` |
 | 401 | 인증 실패 | `unauthorized` |
-| 403 | 통화 허용 꺼짐 | `call_not_enabled` |
+| 403 | 통화 허용 꺼짐, 허용 IP 아님 | `call_not_enabled`, `ip_not_allowed` |
 | 404 | 없음 | `not_found` |
 | 405 | 메서드 오류 | `method_not_allowed` |
 | 409 | 충돌 | `config_version_conflict`, `call_busy`, `update_not_requested` |
 | 411 | 길이 없음 | `length_required`(APK 본문에 Content-Length 없음) |
 | 413 | 너무 큼 | `body_too_large`, `update_too_large` |
 | 416 | Range 범위 밖 | — |
+| 429 | 토큰 실패가 너무 많음 | `too_many_failures` |
 | 500 | 공기계 내부 오류 | `call_setup_failed` |
 | 503 | 준비 안 됨 | `not_ready`(실시간 인코더 준비 전), `token_not_set` |
 
@@ -97,8 +104,16 @@ flowchart LR
 | `status` | 연결 직후 1번, 이후 10초마다. 영상통화가 시작·끝날 때, 앱 업데이트 상태가 바뀔 때도 바로 1번 | IFC-05 상태 JSON |
 | `detect` | 감지할 때(종류별 1초에 한 번까지) | 감지 메시지 |
 | `heartbeat` | 5초 동안 보낸 것이 없을 때 | `{"ts_ms": …}` |
+| `access` | 공기계 API 요청마다(SECR-02). 실패는 같은 IP에서 1초에 한 번까지만(나머지는 공기계 파일에만) | 접속 기록 |
 | `update_request` | 사람이 공기계에서 앱 업데이트를 승인했을 때(IFC-12). 바로 뒤에 `status`도 보냄 | `{"version": "0.4.0", "sha256": "…"}` |
 
+- 접속 기록(`access`)
+  ```json
+  {"ts_ms": 1733300000000, "ip": "192.0.2.10", "method": "GET", "path": "/recordings/hq_1_2_m_1.mp4", "status": 200, "result": "ok"}
+  ```
+  - `result`: `ok`, `ip_not_allowed`, `token_bad`, `too_many_failures`, `token_not_set`
+  - `path`에는 쿼리 문자열을 넣지 않는다. 토큰·본문도 넣지 않는다. 예의 주소는 문서용 예약 주소다
+  - RPi는 이 이벤트를 감사 로그에 합친다. 필요 없는 것(예: RPi 자신의 성공한 썸네일 요청)은 RPi가 거른다
 - `camera_ok`(IFC-08, TBD-10): RPi는 이 연결에서 15초 동안 아무것도 못 받으면 false로 본다.
 - 감지 메시지
   ```json
@@ -381,6 +396,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | 공통 규칙에 접근 제한 추가(SECR-02): Wi-Fi 주소·루프백에만 바인드, 허용 IP(403 `ip_not_allowed`), 토큰 실패 제한(429 `too_many_failures`), SSE `access` 접속 기록 |
 | 2026-12-05 | IFC-05: 마지막 자세를 저장해 다시 시작·업데이트 뒤 누워 있어도 씀(사용자 결정), `orientation_source` 추가 |
 | 2026-12-05 | IFC-05에 `orientation_state` 추가(자세 감지 진단, PM 결정. 실기에서 자세가 null일 때 adb 없이 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `upright_rotation`, `device_orientation` 추가(PM 요청, 웹 화면 회전 "자동"). 녹화·실시간 파일에는 회전 정보를 넣지 않음 |

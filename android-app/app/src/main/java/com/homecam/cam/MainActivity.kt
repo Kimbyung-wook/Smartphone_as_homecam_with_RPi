@@ -31,6 +31,7 @@ class MainActivity : Activity() {
 
     companion object {
         const val EXTRA_AUTO = "auto"
+        private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private val PERMISSIONS = arrayOf(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
@@ -55,22 +56,38 @@ class MainActivity : Activity() {
         secrets = Secrets(this)
 
         val token = EditText(this).apply {
-            hint = "RPi와 같은 토큰(X-Cam-Token)"
+            // 저장된 토큰은 화면에 다시 채우지 않는다(SECR-13). 비워 두고 저장하면 토큰은 그대로 둔다
+            hint = if (secrets.token.isNotEmpty()) "토큰 설정됨(바꿀 때만 입력)" else "RPi와 같은 토큰(X-Cam-Token)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            if (secrets.token.isNotEmpty()) setText(secrets.token)
+        }
+        val allowed = EditText(this).apply {
+            hint = "허용할 RPi 주소(비우면 처음 접속한 RPi를 기억)"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setText(secrets.allowedIps.joinToString(", "))
         }
         val port = EditText(this).apply {
             hint = "포트"
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(secrets.port.toString())
         }
-        val save = button("토큰·포트 저장") {
+        val save = button("토큰·포트·허용 주소 저장") {
             val t = token.text.toString().trim()
-            if (t.length < 16) {
+            if (t.isEmpty() && secrets.token.isNotEmpty()) {
+                // 토큰은 그대로
+            } else if (t.length < 16) {
                 toast("토큰은 16글자 이상으로 정해 주세요")
                 return@button
+            } else {
+                secrets.token = t
+                token.setText("")
+                token.hint = "토큰 설정됨(바꿀 때만 입력)"
             }
-            secrets.token = t
+            val ips = allowed.text.toString().split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() }
+            if (ips.any { !IPV4.matches(it) }) {
+                toast("허용 주소는 IPv4 주소를 쉼표로 구분해 적어 주세요")
+                return@button
+            }
+            secrets.allowedIps = ips.toSet()
             port.text.toString().toIntOrNull()?.takeIf { it in 1024..65535 }?.let { secrets.port = it }
             toast("저장했습니다. 포트를 바꿨다면 중지 후 다시 시작하세요")
         }
@@ -88,6 +105,7 @@ class MainActivity : Activity() {
             addView(statusView)
             addView(token)
             addView(port)
+            addView(allowed)
             addView(save)
             addView(button("시작") { startCam() })
             addView(button("중지") {

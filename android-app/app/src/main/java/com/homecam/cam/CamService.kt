@@ -15,6 +15,11 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.Image
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Handler
@@ -48,6 +53,10 @@ import com.homecam.cam.http.CamBackend
 import com.homecam.cam.http.HttpServer
 import com.homecam.cam.http.LiveSource
 import com.homecam.cam.media.CameraPipeline
+import com.homecam.cam.http.AccessGuard
+import com.homecam.cam.http.AccessRecord
+import java.net.Inet4Address
+import java.net.InetAddress
 import com.homecam.cam.media.LensProbe
 import com.homecam.cam.core.LensInfo
 import com.homecam.cam.core.OrientationFilter
@@ -94,12 +103,25 @@ class CamService : Service(), CamBackend {
     private val sound = SoundDetector()
     private val throttle = DetectThrottle()
     private val thermal = ThermalGuard()
-    override val events = Broadcast(queueSize = 64)
+    // 접속 기록(SSE access)이 썸네일 여러 장처럼 한꺼번에 몰려도 넘치지 않게 넉넉히 둔다
+    override val events = Broadcast(queueSize = 256)
 
     private lateinit var worker: HandlerThread
     private lateinit var workHandler: Handler
     private var server: HttpServer? = null
     @Volatile private var pipeline: CameraPipeline? = null
+    /** 허용 IP·토큰 실패 제한(SECR-02). 서버를 다시 열어도 실패 횟수를 이어 간다 */
+    private val guard by lazy {
+        AccessGuard({ secrets.allowedIps }, { ip ->
+            secrets.allowedIps = setOf(ip)
+            Log.i(TAG, "allowed ip learned from first authorized request")
+        })
+    }
+    private val accessLog by lazy { AccessLog(filesDir) }
+    private val lastFailEventMs = HashMap<String, Long>()
+    /** 지금 서버가 받는 주소(Wi-Fi 주소 + 루프백) */
+    private var boundAddrs: List<InetAddress> = emptyList()
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
     /** 쓸 수 있는 렌즈(CAM-11). 시험이 끝나기 전에는 null */
     @Volatile private var lensList: List<LensInfo>? = null
     /** 지금 파이프라인이 쓰는 렌즈와 줌, 설정한 렌즈를 못 써서 기본 렌즈로 바꿨는지 */
@@ -256,9 +278,16 @@ class CamService : Service(), CamBackend {
         }
     }
 
+    /**
+     * Wi-Fi 주소와 루프백에만 바인드한다(SECR-02: 모바일 데이터·핫스팟·IPv6 전역 주소 쪽 노출 차단).
+     * 루프백은 adb forward 시험용이다. Wi-Fi 주소가 바뀌면 [watchWifi]가 다시 연다.
+     */
     private fun startServer() {
-        val api = CamApi(this) { secrets.token }
-        server = HttpServer(secrets.port, api::handle, streamBodyPaths = setOf("/update/apk")).also {
+        val api = CamApi(this, { secrets.token }, guard, ::onAccess)
+        val addrs = listOfNotNull(wifiAddress()) + InetAddress.getLoopbackAddress()
+        boundAddrs = addrs
+        Log.i(TAG, "http bind: ${if (addrs.size > 1) "wifi + loopback" else "loopback only (no wifi)"}")
+        server = HttpServer(secrets.port, api::handle, bindAddresses = addrs, streamBodyPaths = setOf("/update/apk")).also {
             try {
                 it.start()
             } catch (e: Exception) {
@@ -266,6 +295,61 @@ class CamService : Service(), CamBackend {
                 statusText = "서버 시작 실패: 포트 ${secrets.port}"
             }
         }
+        if (netCallback == null) watchWifi()
+    }
+
+    /** 지금 Wi-Fi 망의 IPv4 주소. 없으면 null */
+    private fun wifiAddress(): InetAddress? {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return null
+        @Suppress("DEPRECATION")
+        for (n in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(n) ?: continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
+            cm.getLinkProperties(n)?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address }?.let { return it }
+        }
+        return null
+    }
+
+    private fun watchWifi() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = recheckBind()
+            override fun onLinkPropertiesChanged(network: Network, lp: LinkProperties) = recheckBind()
+            override fun onLost(network: Network) = recheckBind()
+        }
+        try {
+            cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb)
+            netCallback = cb
+        } catch (e: Exception) {
+            Log.w(TAG, "network callback failed", e)
+        }
+    }
+
+    private fun recheckBind() {
+        workHandler.post {
+            if (!running) return@post
+            val want = listOfNotNull(wifiAddress()) + InetAddress.getLoopbackAddress()
+            if (want != boundAddrs) {
+                Log.i(TAG, "wifi address changed, reopening http server")
+                server?.stop()
+                server = null
+                startServer()
+            }
+        }
+    }
+
+    /** 접속 기록(SECR-02): 파일에 남기고 SSE `access`로 RPi에 보낸다. 실패는 같은 IP에서 1초에 한 번까지만 보낸다 */
+    private fun onAccess(r: AccessRecord) {
+        accessLog.add(r)
+        if (r.result != "ok") {
+            synchronized(lastFailEventMs) {
+                val last = lastFailEventMs[r.ip] ?: 0L
+                if (r.tsMs - last < 1_000) return
+                lastFailEventMs[r.ip] = r.tsMs
+                if (lastFailEventMs.size > 1000) lastFailEventMs.clear()
+            }
+        }
+        events.publish(Broadcast.sse("access", r.toJson().toString()))
     }
 
     private fun segmentFactory() = SegmentFactory { file, q ->
@@ -622,6 +706,8 @@ class CamService : Service(), CamBackend {
         running = false
         Log.i(TAG, "stop: $reason")
         try { getSystemService(SensorManager::class.java)?.unregisterListener(orientationListener) } catch (_: Exception) {}
+        netCallback?.let { cb -> try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
+        netCallback = null
         UpdateManager.state.onChange = null
         if (::workHandler.isInitialized) {
             workHandler.removeCallbacksAndMessages(null)

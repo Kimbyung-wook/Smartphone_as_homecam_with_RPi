@@ -75,7 +75,7 @@ class ApiTest {
 
     @Before fun up() {
         server = HttpServer(
-            0, CamApi(backend) { token }::handle, bindAddress = InetAddress.getLoopbackAddress(),
+            0, CamApi(backend, { token })::handle, bindAddress = InetAddress.getLoopbackAddress(),
             streamBodyPaths = setOf("/update/apk"),
         )
         server.start()
@@ -111,7 +111,7 @@ class ApiTest {
     }
 
     @Test fun refusesAllWhenTokenNotSet() {
-        val s = HttpServer(0, CamApi(backend) { "" }::handle, bindAddress = InetAddress.getLoopbackAddress()).apply { start() }
+        val s = HttpServer(0, CamApi(backend, { "" })::handle, bindAddress = InetAddress.getLoopbackAddress()).apply { start() }
         try {
             val c = URL("http://127.0.0.1:${s.localPort}/status").openConnection() as HttpURLConnection
             c.setRequestProperty("X-Cam-Token", "")

@@ -70,14 +70,15 @@ sealed class CallResult {
 class CamApi(
     private val backend: CamBackend,
     private val token: () -> String,
+    /** 허용 IP·토큰 실패 제한(SECR-02). null이면 검사하지 않음(시험용) */
+    private val guard: AccessGuard? = null,
+    /** 접속 기록(SECR-02). 모든 요청마다 한 번 */
+    private val onAccess: (AccessRecord) -> Unit = {},
 ) {
     fun handle(req: Request): Response {
-        val expected = token()
-        if (expected.isEmpty()) return Response.error(503, "token_not_set")
-        val given = req.header("x-cam-token") ?: return Response.error(401, "unauthorized")
-        if (!MessageDigest.isEqual(given.toByteArray(), expected.toByteArray())) return Response.error(401, "unauthorized")
-
-        return try {
+        val ip = AccessGuard.ipOf(req.remote)
+        var result = "ok"
+        val resp = check(req, ip)?.let { (r, code) -> result = code; r } ?: try {
             route(req)
         } catch (e: ConfigException) {
             Response.error(400, e.code)
@@ -86,6 +87,26 @@ class CamApi(
         } catch (e: NumberFormatException) {
             Response.error(400, "bad_number")
         }
+        try {
+            onAccess(AccessRecord(System.currentTimeMillis(), ip, req.method, req.path, resp.status, result))
+        } catch (_: Exception) {}
+        return resp
+    }
+
+    /** 허용 IP, 실패 제한, 토큰 순으로 검사한다. 통과하면 null, 아니면 (응답, 기록용 결과) */
+    private fun check(req: Request, ip: String): Pair<Response, String>? {
+        val g = guard
+        if (g != null && !g.ipAllowed(req.remote)) return Response.error(403, "ip_not_allowed") to "ip_not_allowed"
+        if (g != null && g.isBlocked(ip)) return Response.error(429, "too_many_failures") to "too_many_failures"
+        val expected = token()
+        if (expected.isEmpty()) return Response.error(503, "token_not_set") to "token_not_set"
+        val given = req.header("x-cam-token")
+        if (given == null || !MessageDigest.isEqual(given.toByteArray(), expected.toByteArray())) {
+            g?.onTokenFail(ip)
+            return Response.error(401, "unauthorized") to "token_bad"
+        }
+        req.remote?.let { g?.onTokenOk(it) }
+        return null
     }
 
     private fun route(req: Request): Response {

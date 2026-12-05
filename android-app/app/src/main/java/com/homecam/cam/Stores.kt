@@ -27,6 +27,14 @@ class Secrets(context: Context) {
         get() = prefs.getBoolean("auto_start", false)
         set(v) { prefs.edit().putBoolean("auto_start", v).apply() }
 
+    /**
+     * 공기계 API를 받을 IP 목록(SECR-02). 비어 있으면 토큰이 맞는 첫 접속 IP(= RPi)를 기억한다.
+     * 쉼표로 구분해 저장한다. 문서와 저장소에는 실제 주소를 적지 않는다.
+     */
+    var allowedIps: Set<String>
+        get() = (prefs.getString("allowed_ips", "") ?: "").split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        set(v) { prefs.edit().putString("allowed_ips", v.joinToString(",")).apply() }
+
     /** 마지막으로 센서로 확인한 공기계 자세(0·90·180·270). 비밀값은 아니지만 같은 앱 전용 저장소에 둔다. 없으면 null */
     var lastOrientation: Int?
         get() = prefs.getInt("last_orientation", -1).takeIf { it in listOf(0, 90, 180, 270) }

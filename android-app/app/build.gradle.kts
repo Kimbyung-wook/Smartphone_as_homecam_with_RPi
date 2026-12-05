@@ -59,8 +59,11 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("homecam")
         }
+        // 운영(OTA) 빌드(SECR-03). debuggable이 아니라 adb run-as로 토큰·녹화를 읽을 수 없다.
+        // debug와 같은 키로 서명하므로 debug로 깔린 공기계에 그대로 업데이트되고 데이터도 유지된다.
         release {
             isMinifyEnabled = false
+            isDebuggable = false
             signingConfig = signingConfigs.getByName("homecam")
         }
     }
@@ -90,12 +93,13 @@ dependencies {
 }
 
 // 앱 업데이트 묶음(IFC-12): RPi에 올릴 APK와 버전 정보 JSON을 app/build/ota/에 만든다.
-//   gradlew :app:otaPackage → homecam-<버전>.apk, homecam-<버전>.json
+//   gradlew :app:otaPackage → homecam-<버전>.apk, homecam-<버전>.json (release 빌드, SECR-03)
 tasks.register("otaPackage") {
     group = "homecam"
     description = "RPi에 올릴 업데이트 APK와 버전 정보(JSON)를 만든다"
-    dependsOn("assembleDebug")
-    val apkFile = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+    // 운영 배포는 release 빌드(SECR-03). 개발·시험은 지금처럼 assembleDebug·installDebug
+    dependsOn("assembleRelease")
+    val apkFile = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
     val outDir = layout.buildDirectory.dir("ota")
     val ver = appVersion
     val code = appVersionCode

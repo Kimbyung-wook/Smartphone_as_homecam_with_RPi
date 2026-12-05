@@ -137,6 +137,8 @@ flowchart LR
   - RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(알림 반복 방지, NOTI-02).
   - `seq`는 종류별로 공기계가 매긴다. 앱이 다시 시작하면 1부터라 RPi 판정에는 쓰지 않는다.
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
+- 접근 제한(SECR-02): Wi-Fi 주소와 루프백에만 바인드한다. 허용 IP 목록(비어 있으면 토큰이 맞는 첫 IP = RPi를 기억, 공기계 화면에서 고침) 밖은 403 `ip_not_allowed`. 같은 IP에서 10분 안에 토큰 5번 실패면 10분 동안 429. 모든 요청을 `files/access.log`(1MB씩 두 판)에 남기고 SSE `access`로 RPi에 보낸다.
+- 공기계 화면의 토큰 칸은 가림 표시이고 저장된 토큰을 다시 채우지 않는다(SECR-13). 비워 두고 저장하면 토큰은 그대로다.
 - 상태 필드: `app_version`, `build_date`, `uptime_s`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
 
@@ -174,10 +176,13 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat asse
   & "C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe" -list -v -keystore <키 파일> -alias androiddebugkey
   ```
 
-### 업데이트 묶음 만들기(OTA)
+### 업데이트 묶음 만들기(OTA, release 빌드)
 ```powershell
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app:otaPackage
 ```
+- OTA 묶음은 release 빌드다(SECR-03). debuggable이 아니어서 adb `run-as`로 토큰·설정·녹화를 읽을 수 없다.
+- debug와 같은 키로 서명하므로 debug로 깔린 공기계에 그대로 업데이트되고 데이터가 유지된다(에뮬레이터에서 debug 위에 release 설치, 설정·토큰 유지 확인).
+- 개발·시험은 지금처럼 `assembleDebug`·`installDebug`를 쓴다. 운영 공기계에 debug를 다시 깔면 run-as가 다시 열리므로 운영에는 OTA(release)만 쓴다.
 - 결과물: `app/build/ota/homecam-<버전>.apk`와 `homecam-<버전>.json`(`version`, `version_code`, `build_date`, `size`, `sha256`)
 - 두 파일을 RPi에 올린다. 올리는 방법은 `rpi-server/README.md`를 따른다.
 - 버전을 올리지 않고 만든 APK는 공기계가 "최신"으로 보고 받지 않는다. `VERSION`을 먼저 올린다.
@@ -187,7 +192,7 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 56개 모두 통과한다.
+- 현재 62개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
@@ -197,6 +202,7 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat test
 | `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 실시간 스트림이 키프레임 조각부터 시작, 앱 업데이트 제안 검사와 APK 받기(사람 승인 전 거절, 해시 불일치 거절, 1MB 넘는 본문 스트림), 새 시청자가 붙을 때 키프레임 요청 호출, 렌즈 목록과 `lens_id`·`zoom` 검사(없는 렌즈, 범위 밖 줌, 렌즈만 바꿀 때 줌 맞춤, 시험 중 503) |
 | `LensTest.kt` | 렌즈 목록 순서·종류·배율·기본 렌즈, 설정한 렌즈가 없거나 막혔을 때 기본 렌즈로, 저장 목록의 기기·버전 키, 크기 목록 정렬과 JSON |
 | `OrientationTest.kt` | 가속도 값으로 자세 계산, 90° 단위 반올림과 경계 여유, 2초 유지 전에는 안 바뀜, 누우면 유지, 진단 상태(waiting·flat·ok), 저장한 자세를 센서 확인 전까지 쓰기, 후면·전면 회전 각도 |
+| `AccessTest.kt` | 허용 IP(첫 인증 IP 기억, 다른 IP 403, 루프백 허용), 토큰 5번 실패 뒤 10분 차단과 해제, 접속 기록에 토큰·쿼리 없음, 녹화 ID 경로 조작 거절(SECR-15) |
 | `UpdateTest.kt` | 앱 업데이트 버전 번호 계산(빌드와 같은지), 제안·요청·받기·실패 상태 변화, 받은 파일의 길이·SHA-256 확인 |
 
 ## 공기계에 설치하기

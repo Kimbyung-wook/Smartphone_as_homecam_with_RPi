@@ -62,10 +62,12 @@ class HttpServer(
     private val handler: (Request) -> Response,
     private val maxConnections: Int = 32,
     private val bindAddress: InetAddress? = null,
+    /** 여러 주소에서 받을 때(Wi-Fi 주소 + 루프백, SECR-02). 비어 있으면 [bindAddress] 하나(null이면 모든 주소) */
+    private val bindAddresses: List<InetAddress> = emptyList(),
     /** 본문을 스트림으로 넘길 경로(업데이트 APK처럼 큰 본문). */
     private val streamBodyPaths: Set<String> = emptySet(),
 ) {
-    private var server: ServerSocket? = null
+    private var servers: List<ServerSocket> = emptyList()
     private var pool: ExecutorService? = null
     private val active = AtomicInteger()
 
@@ -73,14 +75,25 @@ class HttpServer(
         private set
 
     /** 실제로 열린 포트(0을 주면 빈 포트를 고른다. 시험용). */
-    val localPort: Int get() = server?.localPort ?: -1
+    val localPort: Int get() = servers.firstOrNull()?.localPort ?: -1
 
     fun start() {
-        val ss = ServerSocket(port, 50, bindAddress).apply { reuseAddress = true }
-        server = ss
+        val addrs: List<InetAddress?> = bindAddresses.ifEmpty { listOf(bindAddress) }
+        val opened = ArrayList<ServerSocket>()
+        try {
+            for (a in addrs) opened.add(ServerSocket(port, 50, a).apply { reuseAddress = true })
+        } catch (e: IOException) {
+            opened.forEach { try { it.close() } catch (_: IOException) {} }
+            throw e
+        }
+        servers = opened
         val p = Executors.newCachedThreadPool { r -> Thread(r, "http").apply { isDaemon = true } }
         pool = p
         running = true
+        for (ss in opened) acceptLoop(ss, p)
+    }
+
+    private fun acceptLoop(ss: ServerSocket, p: ExecutorService) {
         Thread({
             while (running) {
                 val s = try { ss.accept() } catch (_: IOException) { break }
@@ -98,7 +111,7 @@ class HttpServer(
 
     fun stop() {
         running = false
-        try { server?.close() } catch (_: IOException) {}
+        servers.forEach { try { it.close() } catch (_: IOException) {} }
         pool?.shutdownNow()
     }
 
