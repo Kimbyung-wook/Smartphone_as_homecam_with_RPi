@@ -278,6 +278,7 @@ class LiveFragmenter(
         if (p.isVideo) {
             if (p.isKey) {
                 if (started) flush(p.ptsUs)
+                else audio.removeAll { it.ptsUs < p.ptsUs } // 키프레임 전에 미리 온 음성 중 키프레임 앞 것은 버린다
                 started = true
                 if (originUs == Long.MIN_VALUE) originUs = p.ptsUs
             } else if (started && video.isNotEmpty()) {
@@ -286,8 +287,12 @@ class LiveFragmenter(
                 if (p.ptsUs - video[0].ptsUs + interval > maxFragmentUs) flush(p.ptsUs)
             }
             if (started) video += Packet(true, p.ptsUs, AnnexB.toAvcc(p.data), p.isKey)
-        } else if (started && p.ptsUs >= originUs) {
+        } else if (started) {
+            if (p.ptsUs >= originUs) audio += p
+        } else {
+            // 시작 전: 영상 인코더가 음성보다 늦게 나오므로, 키프레임보다 먼저 도착하는 같은 시각의 음성을 잠시 들고 있는다.
             audio += p
+            while (audio.size > 1 && p.ptsUs - audio[0].ptsUs > PRE_AUDIO_US) audio.removeAt(0)
         }
     }
 
@@ -297,6 +302,11 @@ class LiveFragmenter(
         video.clear()
         audio.clear()
         started = false
+    }
+
+    private companion object {
+        /** 시작 전에 들고 있는 음성 길이 */
+        const val PRE_AUDIO_US = 2_000_000L
     }
 
     private fun flush(nextUs: Long) {

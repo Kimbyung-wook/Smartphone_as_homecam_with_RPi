@@ -149,12 +149,17 @@ class VideoEncoder(
 class AudioCapture(
     private val sink: PacketSink,
     private val clockUs: () -> Long,
+    /** [clockUs]가 BOOTTIME(elapsedRealtime)이면 true, MONOTONIC(nanoTime)이면 false */
+    private val clockIsRealtime: () -> Boolean,
     private val pcmTap: (ShortArray, Int, Int) -> Unit,
 ) {
     val sampleRate = SAMPLE_RATE
     private val record: AudioRecord
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
     private val pts = PtsClock(sampleRate)
+    private val audioTs = android.media.AudioTimestamp()
+    /** 직접 연 AudioRecord에서 지금까지 읽은 표본 수(타임스탬프 계산용) */
+    private var framesRead = 0L
     private val extQueue = LinkedBlockingQueue<ByteArray>(100)
 
     @Volatile var outputFormat: MediaFormat? = null
@@ -226,6 +231,19 @@ class AudioCapture(
         return size
     }
 
+    /**
+     * 이번 블록 첫 표본이 마이크에 들어온 시각. 직접 연 AudioRecord면 AudioRecord.getTimestamp로 마이크 지연까지 반영한다.
+     * 타임스탬프를 못 얻거나 값이 이상하면(0.2초 넘게 차이) 읽은 시각에서 블록 길이를 뺀 값을 쓴다.
+     */
+    private fun blockStartUs(count: Int, nowUs: Long, recording: Boolean): Long {
+        val fallback = nowUs - count * 1_000_000L / sampleRate
+        if (!recording) return fallback
+        val base = if (clockIsRealtime()) android.media.AudioTimestamp.TIMEBASE_BOOTTIME else android.media.AudioTimestamp.TIMEBASE_MONOTONIC
+        if (record.getTimestamp(audioTs, base) != AudioRecord.SUCCESS) return fallback
+        val us = audioTs.nanoTime / 1_000 + (framesRead - audioTs.framePosition) * 1_000_000L / sampleRate
+        return if (kotlin.math.abs(us - fallback) < 200_000) us else fallback
+    }
+
     private fun loop() {
         val info = MediaCodec.BufferInfo()
         var eosSent = false
@@ -238,6 +256,7 @@ class AudioCapture(
                 if (wantRecording != recording) {
                     if (wantRecording) record.startRecording() else record.stop()
                     recording = wantRecording
+                    framesRead = 0
                 }
                 if (!eosSent) {
                     val inIdx = codec.dequeueInputBuffer(10_000)
@@ -253,7 +272,10 @@ class AudioCapture(
                             view.asShortBuffer().get(pcm, 0, count)
                             pcmTap(pcm, count, sampleRate)
                         }
-                        val t = pts.next(size / 2, clockUs())
+                        val count = size / 2
+                        val nowUs = clockUs()
+                        val t = pts.nextAt(count, blockStartUs(count, nowUs, recording))
+                        if (recording) framesRead += count
                         val flags = if (stopping) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
                         codec.queueInputBuffer(inIdx, 0, size, t, flags)
                         if (stopping) eosSent = true

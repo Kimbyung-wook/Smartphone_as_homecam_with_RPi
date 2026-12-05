@@ -286,4 +286,17 @@ class PtsClockTest {
         // 시계가 뒤로 가도 시각은 줄지 않는다
         assertTrue(c.next(n, 1_000_000) > 2_400_000L)
     }
+
+    @Test fun nextAtFollowsMicTimestampAndBoundsDrift() {
+        val c = com.homecam.cam.core.PtsClock(48_000)
+        val n = 960 // 20ms(나누어떨어지게)
+        val d = n * 1_000_000L / 48_000
+        assertEquals(500_000L, c.nextAt(n, 500_000))
+        // 마이크 시계가 조금씩 늦어져도 80ms까지는 표본 수로 센다
+        var t = 500_000L
+        for (i in 1..10) t = c.nextAt(n, 500_000 + i * d + 2_000)
+        assertEquals(500_000 + 10 * d, t)
+        // 80ms 넘게 벌어지면 실제 시각으로 맞춘다
+        assertEquals(500_000 + 11 * d + 90_000, c.nextAt(n, 500_000 + 11 * d + 90_000))
+    }
 }

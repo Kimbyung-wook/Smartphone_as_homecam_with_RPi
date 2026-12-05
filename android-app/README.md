@@ -174,7 +174,7 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 44개 모두 통과한다.
+- 현재 46개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
@@ -344,5 +344,6 @@ flowchart LR
 - **크기**: WebRTC 네이티브 라이브러리가 APK에서 약 11.5MB(arm64만)다. 통화 중 메모리는 실측이 필요하다.
 - **통화 영상 화질**: 분석 프레임 640x480 15fps를 쓴다. 회전 보정은 아직 없다(공기계를 놓는 방향이 정해지면 맞춘다).
 - 과열로 고화질을 끈 동안의 이벤트는 고화질 목록에 남지 않는다. 타임라인 꺾쇠가 필요하면 이벤트 기록을 따로 둔다.
+- **영상·음성 시각**: 음성 시각은 인코더 영상 시각과 같은 시계로 맞춘다. 카메라 정보가 알려 주는 시계를 믿지 않고, 첫 영상 패킷과 비교해 정한다. 기기가 인코더로 가는 영상 시각을 MONOTONIC으로 바꾸는 경우가 있기 때문이다(S21 Ultra). 음성은 마이크 타임스탬프로 마이크 지연을 반영하고, 표본 수와 실제 시각이 80ms 넘게 벌어지면 다시 맞춘다.
 - 녹화는 앱 전용 폴더(`Android/data/com.homecam.cam`)에 있어 앱을 지우면 함께 지워진다. 앱을 지울 때 "데이터 유지"를 고르면 남을 수 있다(RT-51에서 확인).
 - **앱 업데이트 설치 확인 창**: 설치 확인 창은 앱 화면이 앞에 있을 때 뜬다. 화면이 꺼져 있거나 다른 앱이 앞에 있으면 막힐 수 있다(`update_confirm_blocked`). 그때는 앱을 열고 다시 승인한다.

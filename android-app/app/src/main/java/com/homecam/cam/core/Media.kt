@@ -149,15 +149,18 @@ object AnnexB {
  * 음성 표본 시각. 표본 수로 세어 항상 늘어나게 하되, 실제 시계와 [maxDriftUs] 넘게 어긋나면
  * 실제 시계에 다시 맞춘다(통화로 마이크를 넘겨받거나 돌려줄 때 생기는 틈 보정).
  */
-class PtsClock(private val sampleRate: Int, private val maxDriftUs: Long = 200_000) {
+class PtsClock(private val sampleRate: Int, private val maxDriftUs: Long = 80_000) {
     private var baseUs = Long.MIN_VALUE
     private var samples = 0L
     private var lastUs = Long.MIN_VALUE
 
     /** 이번 블록 첫 표본의 시각. [count]는 이번 블록의 표본 수. */
-    fun next(count: Int, nowUs: Long): Long {
+    fun next(count: Int, nowUs: Long): Long =
         // 블록을 다 읽은 시점이 now이므로 블록 첫 표본은 그만큼 앞이다.
-        val expectedStart = nowUs - count * 1_000_000L / sampleRate
+        nextAt(count, nowUs - count * 1_000_000L / sampleRate)
+
+    /** [expectedStart]: 이번 블록 첫 표본의 실제 시각(마이크 타임스탬프 등으로 구한 값) */
+    fun nextAt(count: Int, expectedStart: Long): Long {
         if (baseUs == Long.MIN_VALUE) {
             baseUs = expectedStart
             samples = 0

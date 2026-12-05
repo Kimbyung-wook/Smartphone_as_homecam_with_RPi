@@ -127,4 +127,24 @@ class Fmp4Test {
             assertTrue("fragment ${total}", total <= 9_000)
         }
     }
+
+    @Test fun liveFragmenterKeepsAudioThatArrivesBeforeKeyframe() {
+        val out = ArrayList<ByteArray>()
+        val lf = LiveFragmenter(writer) { d, _ -> out += d }
+        val frame = byteArrayOf(0, 0, 0, 1, 0x65, 1, 2)
+        val aac = byteArrayOf(1, 2, 3, 4)
+        // 영상 인코더가 늦어서, 키프레임(1.0초)보다 같은 시각대의 음성이 먼저 도착한다.
+        lf.onPacket(Packet(false, 980_000, aac, true))   // 키프레임 앞: 버림
+        lf.onPacket(Packet(false, 1_001_000, aac, true)) // 키프레임 뒤: 첫 조각에 들어가야 함
+        lf.onPacket(Packet(false, 1_022_000, aac, true))
+        for (f in 0..3) lf.onPacket(Packet(true, 1_000_000 + f * 33_333L, frame, f == 0))
+        assertEquals(1, out.size)
+        // 영상 moof+mdat 뒤에 음성 moof+mdat이 붙는다.
+        val top = boxes(out[0])
+        assertEquals(listOf("moof", "mdat", "moof", "mdat"), top.map { it.first })
+        val traf = child(out[0], top[2]).single { it.first == "traf" }
+        val trun = child(out[0], traf).single { it.first == "trun" }
+        val n = ByteBuffer.wrap(out[0], trun.second + 12, 4).int
+        assertEquals(2, n)
+    }
 }

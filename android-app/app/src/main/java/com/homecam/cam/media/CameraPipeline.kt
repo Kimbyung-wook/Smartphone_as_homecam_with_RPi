@@ -62,9 +62,26 @@ class CameraPipeline(
     var lqSize: Size? = null
         private set
 
-    /** 카메라 타임스탬프와 같은 시계(마이크로초). 음성 시각과 녹화 파일 이름 계산에 쓴다. */
-    lateinit var clockUs: () -> Long
+    /**
+     * 인코더 영상 시각과 같은 시계(마이크로초). 음성 시각, 녹화 파일 이름, 이벤트 시작 계산에 쓴다.
+     * 카메라 정보(SENSOR_INFO_TIMESTAMP_SOURCE)는 믿지 않는다. 센서가 REALTIME이어도 Android가 인코더 Surface로
+     * 가는 영상 시각을 MONOTONIC으로 바꿔 넘기는 기기가 있다(Galaxy S21 Ultra에서 확인). 두 시계는 공기계가 잠든
+     * 시간만큼 벌어지므로(실측 36초) 잘못 고르면 소리와 영상이 그만큼 어긋난다.
+     * 그래서 MONOTONIC으로 시작하고, 첫 저화질 영상 패킷의 시각과 비교해 가까운 시계로 정한다([calibrate]).
+     */
+    @Volatile var clockIsRealtime = false
         private set
+    val clockUs: () -> Long = { if (clockIsRealtime) SystemClock.elapsedRealtimeNanos() / 1_000 else System.nanoTime() / 1_000 }
+    @Volatile private var calibrated = false
+
+    private fun calibrate(ptsUs: Long) {
+        if (calibrated) return
+        calibrated = true
+        val mono = System.nanoTime() / 1_000
+        val rt = SystemClock.elapsedRealtimeNanos() / 1_000
+        clockIsRealtime = kotlin.math.abs(rt - ptsUs) < kotlin.math.abs(mono - ptsUs)
+        Log.i(TAG, "video clock: ${if (clockIsRealtime) "realtime" else "monotonic"} (realtime-monotonic ${(rt - mono) / 1000}ms)")
+    }
 
     @Volatile var running = false
         private set
@@ -86,17 +103,13 @@ class CameraPipeline(
         hqSize = hqS
         lqSize = lqS
 
-        val realtime = chars.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
-            CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
-        clockUs = if (realtime) ({ SystemClock.elapsedRealtimeNanos() / 1_000 }) else ({ System.nanoTime() / 1_000 })
-
         // 저화질은 실시간 송출에도 쓰므로 브라우저 호환이 가장 좋은 Constrained Baseline을 우선한다.
         // 고화질은 녹화 전용이라 압축 효율이 좋은 High를 우선한다. 둘 다 B프레임 없음.
-        val lqE = VideoEncoder("lq", lqS.width, lqS.height, cfg.lqBitrate, cfg.fps, lqSink, LQ_PROFILES).also { lq = it }
+        val lqE = VideoEncoder("lq", lqS.width, lqS.height, cfg.lqBitrate, cfg.fps, { p -> calibrate(p.ptsUs); lqSink.onPacket(p) }, LQ_PROFILES).also { lq = it }
         val hqE = if (withHq) {
             VideoEncoder("hq", hqS.width, hqS.height, cfg.hqBitrate, cfg.fps, hqSink, HQ_PROFILES).also { hq = it }
         } else null
-        audio = AudioCapture(audioSink, clockUs, pcmTap)
+        audio = AudioCapture(audioSink, clockUs, { clockIsRealtime }, pcmTap)
 
         val r = ImageReader.newInstance(ANALYSIS_W, ANALYSIS_H, ImageFormat.YUV_420_888, 3).also { reader = it }
         r.setOnImageAvailableListener({ rd ->
