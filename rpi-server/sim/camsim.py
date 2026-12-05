@@ -107,6 +107,8 @@ def clock_filter() -> str | None:
 
 
 class FakeCamera:
+    frag_ms = 100   # 실시간 조각 길이(실제 공기계 앱과 같게)
+
     def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
         self.lock = threading.Lock()
         self.cache = cache
@@ -275,7 +277,7 @@ class FakeCamera:
                 "-g", "30", "-b:v", br, "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "96k", "-ac", "1",
                 "-f", "mp4", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-                "-frag_duration", "500000", "pipe:1"]
+                "-frag_duration", str(self.frag_ms * 1000), "pipe:1"]
 
 
 def make_handler(cam: FakeCamera, token: str):
@@ -512,6 +514,7 @@ def main():
     ap.add_argument("--hours", type=float, default=48, help="가짜 녹화가 있는 과거 시간")
     ap.add_argument("--auto", type=float, default=0, help="평균 이 초마다 무작위 감지(0이면 끔)")
     ap.add_argument("--cache", default=str(ROOT / ".sim-cache"))
+    ap.add_argument("--frag-ms", type=int, default=100, help="실시간 fMP4 조각 길이(ms). 실제 공기계 앱과 같은 0.1초가 기본")
     args = ap.parse_args()
 
     cam_cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8")).get("camera", {})
@@ -520,6 +523,7 @@ def main():
     ffmpeg = find_ffmpeg()
     print(f"[sim] ffmpeg: {ffmpeg or '없음(녹화 재생과 실시간 영상 없이 동작)'}")
     cam = FakeCamera(args.hours, Path(args.cache), ffmpeg)
+    cam.frag_ms = max(20, args.frag_ms)
     srv = ThreadingHTTPServer((u.hostname, u.port or 8090), make_handler(cam, token))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()

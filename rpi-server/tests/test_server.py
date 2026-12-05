@@ -149,6 +149,19 @@ class ServerTest(unittest.TestCase):
         self.assertRegex(j["version"], r"^\d+\.\d+\.\d+")
         self.assertEqual(j["build_date"], "dev")
 
+    def test_view_rotation(self):
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        self.assertEqual(self.req("GET", "/api/view")[0], 401)
+        s, j, _ = self.req("PUT", "/api/view", {"rotation": 90}, js)
+        self.assertEqual((s, j), (200, {"rotation": 90}))
+        s, j, _ = self.req("GET", "/api/state", headers=ck)
+        self.assertEqual(j["view"], {"rotation": 90})
+        for bad in (45, "90", True, None):
+            self.assertEqual(self.req("PUT", "/api/view", {"rotation": bad}, js)[0], 400)
+        s, j, _ = self.req("PUT", "/api/view", {"rotation": 0}, js)
+        self.assertEqual(j, {"rotation": 0})
+
     def test_login_wrong_password(self):
         s, _, _ = self.req("POST", "/api/login", {"password": "nope"}, {"Content-Type": "application/json"})
         self.assertEqual(s, 401)

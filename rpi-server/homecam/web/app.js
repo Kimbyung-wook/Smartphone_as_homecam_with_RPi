@@ -3,11 +3,18 @@
 
 const $ = (id) => document.getElementById(id);
 const MIN = 60 * 1000, HOUR = 60 * MIN;
-// 실시간 재생 위치(VIEW-03). 공기계 fMP4 는 약 0.5초 조각이 와이파이 흔들림으로 최대 0.75초 간격까지 온다.
-// 재생 위치 앞에 이만큼 남겨 둬야 조각 사이에 멈추지 않는다
-const LIVE_TARGET_S = 1.0;   // 버퍼 목표(재생 위치 ~ 받은 끝)
-const LIVE_FAST_S = 1.8;     // 이보다 밀리면 조금 빨리 재생해(1.1배) 따라잡는다. 건너뛰지 않으므로 멈칫이 없다
-const LIVE_JUMP_S = 4.0;     // 이보다 밀리면(예: 끊겼다 다시 옴) 목표 위치로 건너뛴다
+// 실시간 재생 위치(VIEW-03). 재생 위치는 받은 끝보다 "버퍼 목표"만큼 뒤에 둔다.
+// 버퍼 목표는 최근 10초 동안 데이터가 온 가장 긴 간격으로 정한다(조각 길이는 공기계가 정함: 0.1~0.5초,
+// 와이파이 흔들림 포함). 간격보다 넉넉해야 조각 사이에 멈추지 않고, 짧을수록 지연이 적다
+const LIVE_TARGET_MIN_S = 0.4, LIVE_TARGET_MAX_S = 1.5;
+const LIVE_TARGET_START_S = 1.0;   // 간격을 재기 전(연결 직후)
+const LIVE_FAST_OVER_S = 0.5;      // 목표보다 이만큼 더 밀리면 1.1배로 재생해 따라잡는다(건너뛰지 않아 멈칫 없음)
+const LIVE_JUMP_S = 4.0;           // 이보다 밀리면(예: 끊겼다 다시 옴) 목표 위치로 건너뛴다
+function liveTarget(gaps) {
+  if (gaps.length < 5) return LIVE_TARGET_START_S;
+  const worst = Math.max(...gaps.map((g) => g.d));
+  return Math.min(LIVE_TARGET_MAX_S, Math.max(LIVE_TARGET_MIN_S, worst * 1.5 + 0.15));
+}
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: "same-origin", ...opts });
@@ -117,19 +124,22 @@ const player = {
     const sb = ms.addSourceBuffer(mime);
     sb.mode = "segments";
     const pending = [];
+    const gaps = [];   // 최근 10초 동안 데이터가 온 간격(초)
+    let lastAt = 0;
     let started = false;
     const pump = () => {
       if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
       const b = video.buffered;
-      // 재생 위치를 받은 끝보다 LIVE_TARGET_S 뒤에 둔다(VIEW-03: 1~2초).
+      const target = liveTarget(gaps);
+      // 재생 위치를 받은 끝보다 target 뒤에 둔다(VIEW-03: 1~2초).
       // 조금 밀리면 빨리 재생해 따라잡고, 많이 밀렸을 때만 건너뛴다
       if (b.length) {
         const end = b.end(b.length - 1), ahead = end - video.currentTime;
         if (ahead > LIVE_JUMP_S || video.currentTime < b.start(0)) {
-          video.currentTime = Math.max(b.start(0), end - LIVE_TARGET_S);
+          video.currentTime = Math.max(b.start(0), end - target);
           video.playbackRate = 1;
-        } else if (ahead > LIVE_FAST_S) video.playbackRate = 1.1;
-        else if (ahead < LIVE_TARGET_S + 0.2) video.playbackRate = 1;
+        } else if (ahead > target + LIVE_FAST_OVER_S) video.playbackRate = 1.1;
+        else if (ahead < target + 0.15) video.playbackRate = 1;
         // 받은 구간 사이에 빈틈이 있으면(공기계 타임스탬프가 튐) 그 앞에서 멈추지 않게 다음 구간으로 넘어간다
         for (let i = 0; i < b.length - 1; i++) {
           if (video.currentTime >= b.end(i) - 0.1 && video.currentTime < b.start(i + 1)) {
@@ -145,10 +155,11 @@ const player = {
     };
     sb.addEventListener("updateend", () => {
       const b = video.buffered;
-      // 처음에는 받은 끝보다 LIVE_TARGET_S 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
-      if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(LIVE_TARGET_S, 0.5)) {
+      // 처음에는 받은 끝보다 버퍼 목표만큼 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
+      const target = liveTarget(gaps);
+      if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(target, 0.5)) {
         started = true;
-        video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - LIVE_TARGET_S);
+        video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - target);
         video.play().catch(() => {});
       }
       pump();
@@ -159,6 +170,10 @@ const player = {
         const { value, done } = await reader.read();
         if (done || gen !== this.gen) break;
         pending.push(value);
+        const now = performance.now() / 1000;
+        if (lastAt) gaps.push({ t: now, d: now - lastAt });
+        lastAt = now;
+        while (gaps.length && now - gaps[0].t > 10) gaps.shift();
         // 재생이 따라오지 못하면 조각을 버리지 말고 처음부터 다시 붙는다(버리면 MP4가 깨진다)
         if (pending.length > 200) { this.scheduleRetry("실시간 영상이 밀려 다시 연결 중…"); break; }
         pump();
@@ -466,6 +481,7 @@ async function pollState() {
   try {
     const s = await apiJson("/api/state");
     lastState = s;
+    if (s.view) viewRot.apply(s.view.rotation);
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
     setDot("dot-motion", s.motion === "active" ? "motion" : "ok");
     setDot("dot-sound", s.sound === "detected" ? "sound" : "ok");
@@ -533,6 +549,7 @@ const call = {
     const pc = new RTCPeerConnection({ iceServers: [] });
     this.pc = pc;
     this.refreshButton();
+    if (bigView.isFull()) bigView.exitFull();   // 전체 보기 위로는 통화 화면이 뜨지 못한다
     $("call").hidden = false;
     $("call-time").textContent = "";
     this.status("카메라·마이크 허락을 기다리는 중…");
@@ -840,6 +857,137 @@ $("settings-save").addEventListener("click", async () => {
       : `저장하지 못했습니다: ${e.code || e.message}`;
   }
 });
+
+// ---------------- 크게 보기(VIEW-09) · 화면 회전(VIEW-10) ----------------
+// 둘 다 보여 주는 방식만 바꾼다. 실시간 연결(화질 바꾸기, 화면 숨김 때 끊기 WEB-01)은 그대로다
+const playerEl = $("player");
+
+// 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 2초마다 /api/state 로 맞춘다
+const viewRot = {
+  rot: 0, side: false, applied: false,
+  apply(rot) {
+    if (![0, 90, 180, 270].includes(rot) || (this.applied && rot === this.rot)) return;
+    this.applied = true; this.rot = rot; this.side = rot === 90 || rot === 270;
+    document.documentElement.style.setProperty("--rot", `${rot}deg`);
+    for (const el of document.querySelectorAll(".rotatable")) el.classList.toggle("rot-side", this.side);
+    const sel = $("rotation");
+    if (document.activeElement !== sel) sel.value = String(rot);
+    if (bigView.isFull()) bigView.lockOrientation();
+  },
+};
+$("rotation").addEventListener("change", async (e) => {
+  const note = $("rotation-note");
+  note.textContent = "";
+  try {
+    const j = await apiJson("/api/view", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rotation: Number(e.target.value) }),
+    });
+    viewRot.apply(j.rotation);
+    note.textContent = "저장했습니다";
+  } catch (err) {
+    if (err.message !== "login") note.textContent = `저장하지 못했습니다: ${err.message}`;
+    e.target.value = String(viewRot.rot);
+  }
+});
+
+const bigView = {
+  pseudo: false,   // Fullscreen API 가 없을 때(아이폰 Safari 등) 화면을 덮는 방식
+  isCinema() { return document.body.classList.contains("cinema"); },
+  setCinema(on) {
+    document.body.classList.toggle("cinema", on);
+    $("btn-cinema").setAttribute("aria-pressed", String(on));
+    try { localStorage.setItem("homecam.cinema", on ? "1" : "0"); } catch (_) { /* 저장 못 해도 동작 */ }
+  },
+  isFull() {
+    return this.pseudo || (document.fullscreenElement || document.webkitFullscreenElement) === playerEl;
+  },
+  async enterFull() {
+    const req = playerEl.requestFullscreen || playerEl.webkitRequestFullscreen;
+    if (!req) return this.enterPseudo();
+    // 앱 안 브라우저(웹뷰)는 요청에 답하지 않기도 한다. 1.5초 안에 안 되면 화면을 덮는 방식으로 대신한다
+    const wait = new Promise((res) => setTimeout(() => res("timeout"), 1500));
+    let r;
+    try { r = await Promise.race([Promise.resolve(req.call(playerEl, { navigationUI: "hide" })), wait]); }
+    catch (_) { r = "error"; }
+    if (r === "timeout" || r === "error") { if (!this.isFull()) this.enterPseudo(); return; }
+    this.lockOrientation();
+  },
+  async exitFull() {
+    if (this.pseudo) return this.exitPseudo(false);
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
+  },
+  toggleFull() { return this.isFull() ? this.exitFull() : this.enterFull(); },
+  enterPseudo() {
+    this.pseudo = true;
+    playerEl.classList.add("pseudo-full");
+    document.body.classList.add("pseudo-full-on");
+    history.pushState({ homecamFull: true }, "");   // 뒤로 가기로 나올 수 있게
+    this.sync();
+  },
+  exitPseudo(fromHistory) {
+    if (!this.pseudo) return;
+    this.pseudo = false;
+    playerEl.classList.remove("pseudo-full");
+    document.body.classList.remove("pseudo-full-on");
+    if (!fromHistory && history.state && history.state.homecamFull) history.back();
+    this.sync();
+  },
+  // 스마트폰: 영상 방향에 맞춰 화면 방향을 고정한다. 안 되면(데스크톱, 아이폰 등) 기기 회전에 맡긴다
+  lockOrientation() {
+    const o = screen.orientation;
+    if (o && o.lock) o.lock(viewRot.side ? "portrait" : "landscape").catch(() => {});
+  },
+  // Esc, 뒤로 가기, 시스템 버튼으로 나와도 버튼 상태를 맞춘다
+  sync() {
+    // 늦게라도 진짜 전체 보기가 되면 대신하던 방식은 걷는다
+    if (this.pseudo && (document.fullscreenElement || document.webkitFullscreenElement) === playerEl) {
+      this.pseudo = false;
+      playerEl.classList.remove("pseudo-full");
+      document.body.classList.remove("pseudo-full-on");
+    }
+    const full = this.isFull();
+    $("btn-full").setAttribute("aria-pressed", String(full));
+    const label = full ? "전체 보기 나가기 (f, Esc)" : "전체 보기 (f, 영상 두 번 누르기)";
+    $("btn-full").title = label;
+    $("btn-full").setAttribute("aria-label", label);
+    if (!full && screen.orientation && screen.orientation.unlock) {
+      try { screen.orientation.unlock(); } catch (_) { /* 잠그지 않았음 */ }
+    }
+  },
+};
+document.addEventListener("fullscreenchange", () => bigView.sync());
+document.addEventListener("webkitfullscreenchange", () => bigView.sync());
+window.addEventListener("popstate", () => bigView.exitPseudo(true));
+$("btn-cinema").addEventListener("click", () => bigView.setCinema(!bigView.isCinema()));
+$("btn-full").addEventListener("click", () => bigView.toggleFull());
+// 영상 두 번 누르기(마우스·터치 같이)
+let lastTap = { t: 0, x: 0, y: 0 };
+playerEl.addEventListener("pointerup", (e) => {
+  if (e.target.closest("button")) return;
+  const near = Math.abs(e.clientX - lastTap.x) < 40 && Math.abs(e.clientY - lastTap.y) < 40;
+  if (e.timeStamp - lastTap.t < 350 && near) { lastTap.t = 0; bigView.toggleFull(); }
+  else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+});
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.target.closest("input, select, textarea, [contenteditable]")) return;
+  if (!$("tab-view").classList.contains("on") || call.pc) return;
+  const k = e.key.toLowerCase();
+  if (k === "t" && !bigView.isFull()) { e.preventDefault(); bigView.setCinema(!bigView.isCinema()); }
+  else if (k === "f") { e.preventDefault(); bigView.toggleFull(); }
+  else if (k === "escape" && bigView.pseudo) bigView.exitPseudo(false);
+});
+// 시네마 뷰 높이 계산에 쓰는 위 막대·아래 탭 높이(영상이 그 사이에 다 보이게)
+function measureTop() {
+  const st = document.documentElement.style;
+  st.setProperty("--top-h", `${document.querySelector("header.top").offsetHeight}px`);
+  st.setProperty("--nav-h", `${document.querySelector("nav.tabs").offsetHeight}px`);
+}
+window.addEventListener("resize", measureTop);
+measureTop();
+try { if (localStorage.getItem("homecam.cinema") === "1") bigView.setCinema(true); } catch (_) { /* 기본값 */ }
 
 // ---------------- 시작 ----------------
 timeline.ensure();

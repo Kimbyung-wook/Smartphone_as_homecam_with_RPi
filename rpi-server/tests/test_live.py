@@ -56,6 +56,28 @@ class RelayIdleTest(unittest.TestCase):
         self.assertIsNone(r.thread)
         self.assertEqual(Cam.calls, 0)
 
+    def test_byte_limit_and_take(self):
+        v = live.Viewer()
+        chunk = b"x" * (1024 * 1024)
+        for _ in range(8):
+            self.assertTrue(v.push(chunk))
+        # 밀린 조각은 WRITE_MAX_BYTES 까지 모아서 나온다
+        out = v.take(timeout=1)
+        self.assertEqual(len(out), live.WRITE_MAX_BYTES)
+        self.assertEqual(v.qbytes, 7 * 1024 * 1024)
+        self.assertTrue(v.push(chunk))           # 꺼낸 만큼 다시 들어간다
+        self.assertFalse(v.push(chunk))          # 8MB 를 넘으면 끊는다
+        self.assertEqual(v.reason, "따라오지 못함(대기열 넘침)")
+        self.assertIsNone(v.take(timeout=1))
+
+    def test_take_joins_small_fragments(self):
+        v = live.Viewer()
+        for i in range(10):
+            v.push(bytes([i]) * 10)
+        self.assertEqual(len(v.take(timeout=1)), 100)
+        v.close("서버가 끊음")
+        self.assertIsNone(v.take(timeout=1))
+
     def test_leave_keeps_first_reason(self):
         r = self.relay()
         v = r.join()

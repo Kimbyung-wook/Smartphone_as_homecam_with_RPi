@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,9 @@ class Config:
     # [server]
     host: str = "0.0.0.0"
     port: int = 8080
+    # 웹 보기 설정(VIEW-10) 등 RPi가 저장하는 작은 값. 기본은 systemd StateDirectory(/var/lib/homecam)가
+    # 알려 주는 $STATE_DIRECTORY. 비어 있으면(이 PC 시험) 메모리에만 둔다
+    state_dir: str = ""
     # [web]
     password_hash: str = ""
     session_days: int = 30
@@ -67,6 +71,7 @@ def load(path: str | Path) -> Config:
     cfg = Config(
         host=str(s.get("host", "0.0.0.0")),
         port=int(s.get("port", 8080)),
+        state_dir=str(s.get("state_dir") or os.environ.get("STATE_DIRECTORY", "")),
         password_hash=str(w.get("password_hash", "")),
         session_days=int(w.get("session_days", 30)),
         tls_enabled=bool(tls.get("enabled", False)),

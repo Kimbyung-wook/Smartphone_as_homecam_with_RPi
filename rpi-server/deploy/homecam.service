@@ -21,6 +21,9 @@ RestartSec=5
 RestartPreventExitStatus=2
 
 UMask=0077
+# 웹 보기 설정(화면 회전, VIEW-10)을 /var/lib/homecam 에 둔다. ProtectSystem=strict 에서 쓸 수 있는 유일한 곳
+StateDirectory=homecam
+StateDirectoryMode=0750
 MemoryMax=96M
 
 # 집 안 네트워크와 자기 자신하고만 통신한다(세 겹 제한 중 두 번째, SEC-04).

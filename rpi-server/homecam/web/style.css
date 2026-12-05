@@ -47,7 +47,47 @@ section.tab { display: none; }
 section.tab.on { display: block; }
 
 .player { position: relative; background: var(--video-bg); aspect-ratio: 16 / 9; width: 100%; }
-.player video { width: 100%; height: 100%; display: block; object-fit: contain; background: var(--video-bg); }
+.player video { display: block; object-fit: contain; background: var(--video-bg); }
+
+/* 화면 회전(VIEW-10): 영상만 돌린다. 90°·270°이면 영상 상자의 가로세로를 바꿔 틀에 꽉 차게 한다 */
+.rotatable { container-type: size; overflow: hidden; }
+.rotatable > video.rot-target {
+  position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; margin: 0;
+  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+}
+.rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
+/* 세로로 돌린 영상은 틀도 세로(9:16). 화면 높이를 넘지 않게 */
+.player.rot-side { aspect-ratio: 9 / 16; width: auto; max-width: 100%; height: min(75dvh, 960px); margin: 0 auto; }
+
+/* 크게 보기(VIEW-09) 버튼: 영상 오른쪽 위 */
+.player { touch-action: manipulation; }   /* 두 번 누르기가 확대로 가지 않게 */
+.player .vbtns { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; z-index: 2; }
+.player .vbtn {
+  width: 40px; min-height: 36px; padding: 0; display: grid; place-items: center;
+  background: rgba(0,0,0,.55); color: #fff; border-color: transparent;
+}
+.player .vbtn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.player .vbtn[aria-pressed="true"] { background: rgba(255,255,255,.85); color: #000; }
+
+/* 시네마 뷰: 영상이 화면 폭(가능하면 높이까지)을 채우고, 주변은 어둡게 */
+body.cinema {
+  --bg: #0e0f11; --panel: #1a1c1f; --ink: #e6e4df; --muted: #9aa0a6; --line: #2c3035;
+  overflow-x: clip;
+}
+body.cinema .player {
+  width: 100vw; max-width: none; margin-left: calc(50% - 50vw); aspect-ratio: auto;
+  height: min(56.25vw, calc(100dvh - var(--top-h, 57px) - var(--nav-h, 64px))); background: #000;
+}
+body.cinema .player.rot-side { height: calc(100dvh - var(--top-h, 57px) - var(--nav-h, 64px)); }
+
+/* 전체 보기: Fullscreen API. 지원하지 않는 브라우저(아이폰 Safari 등)는 화면을 덮는 방식으로 대신한다 */
+.player:fullscreen, body.cinema .player:fullscreen, .player.rot-side:fullscreen {
+  width: 100%; height: 100%; max-width: none; margin: 0; aspect-ratio: auto; background: #000;
+}
+.player.pseudo-full, body.cinema .player.pseudo-full, .player.rot-side.pseudo-full {
+  position: fixed; inset: 0; z-index: 30; width: 100vw; height: 100dvh; max-width: none; margin: 0; aspect-ratio: auto; background: #000;
+}
+body.pseudo-full-on { overflow: hidden; }
 .player .label {
   position: absolute; left: 10px; top: 10px; font-size: 12px; color: #fff;
   background: rgba(0,0,0,.55); padding: 3px 8px; border-radius: 6px;
@@ -132,6 +172,12 @@ nav.tabs button.on { color: var(--accent); font-weight: 600; }
   transform: scaleX(-1); background: #222;
 }
 .call #call-local[hidden] { display: none; }
+/* 영상통화 상대 화면(공기계 카메라)도 화면 회전을 따른다(VIEW-10). id 규칙보다 앞서야 해서 따로 둔다 */
+.call.rotatable > #call-remote {
+  inset: auto; left: 50%; top: 50%; width: 100cqw; height: 100cqh;
+  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+}
+.call.rotatable.rot-side > #call-remote { width: 100cqh; height: 100cqw; }
 .call-top {
   position: absolute; left: 12px; top: calc(12px + env(safe-area-inset-top)); display: flex; gap: 10px;
   background: rgba(0,0,0,.55); padding: 6px 10px; border-radius: 8px; font-size: 14px;

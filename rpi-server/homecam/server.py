@@ -27,6 +27,7 @@ from . import sysinfo, version
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
+from .viewprefs import ViewPrefs
 from .config import Config
 from .state import State
 
@@ -92,6 +93,7 @@ class App:
         self.state.on_call_change(self.cam.push_call_enabled)
         self.events = CameraEvents(self.cam, self.state)
         self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
+        self.view = ViewPrefs(Path(cfg.state_dir) / "view.json" if cfg.state_dir else None)
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
@@ -313,7 +315,20 @@ class Handler(BaseHTTPRequestHandler):
             app.sessions.revoke(self.session_token())
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie("", 0)})
         if path == "/api/state" and method in ("GET", "HEAD"):
-            return self.send_json(200, app.state.web_status())
+            # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
+            return self.send_json(200, {**app.state.web_status(), "view": app.view.get()})
+        if path == "/api/view":
+            if method == "GET":
+                return self.send_json(200, app.view.get())
+            if method == "PUT":
+                body = self.read_json(1024)
+                if body is None:
+                    return
+                out = app.view.set(body.get("rotation") if isinstance(body, dict) else None)
+                if out is None:
+                    return self.send_json(400, {"ok": False, "error": "회전은 0, 90, 180, 270 중 하나입니다"})
+                log.info("화면 회전 %d°", out["rotation"])
+                return self.send_json(200, out)
         if path == "/api/system" and method == "GET":
             return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})
         if path == "/api/ca.crt" and method == "GET":
@@ -471,7 +486,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             while True:
                 try:
-                    item = viewer.q.get(timeout=15)
+                    item = viewer.take(timeout=15)
                 except Exception:
                     reason = "15초 동안 영상 조각 없음"
                     break

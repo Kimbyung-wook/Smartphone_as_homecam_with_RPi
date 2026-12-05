@@ -22,8 +22,12 @@ from .camclient import CameraUnavailable
 log = logging.getLogger(__name__)
 
 IDLE_CLOSE_S = 10
-VIEWER_QUEUE = 120          # 조각 수(0.5초 조각이면 약 1분)
-GOP_LIMIT = 64              # 키프레임이 안 오면 쌓아 두는 조각 수 한도
+# 시청자 대기열 한도. 조각 길이는 공기계가 정한다(0.1~0.5초)므로 개수가 아니라 바이트로 잡는다.
+# 8MB = 고화질(약 4.7Mbps) 약 14초, 저화질 약 50초. 이보다 밀린 시청자는 어차피 실시간이 아니다
+VIEWER_MAX_BYTES = 8 * 1024 * 1024
+VIEWER_QUEUE = 2000         # 조각 수 상한(0.1초 조각이면 약 3분, 바이트 한도가 먼저 걸린다)
+WRITE_MAX_BYTES = 1024 * 1024   # 밀린 조각을 한 번에 모아 쓰는 양(쓰기 횟수를 줄인다)
+GOP_LIMIT = 300             # 키프레임이 안 오면 쌓아 두는 조각 수 한도(0.1초 조각이면 30초)
 CONTAINER = {b"moov", b"trak", b"mdia", b"minf", b"stbl", b"moof", b"traf", b"mvex", b"edts", b"dinf"}
 
 
@@ -137,6 +141,8 @@ class Viewer:
         self.sent = 0                  # 브라우저로 보낸 바이트(디버그 로그용)
         self.reason: str | None = None  # 끝난 이유(처음 정한 것만 남김)
         self.q: queue.Queue = queue.Queue(VIEWER_QUEUE)
+        self.qbytes = 0                # 대기열에 있는 바이트
+        self.qlock = threading.Lock()
         self.mime: str | None = None
         self.closed = False
         self.started = False   # 키프레임 조각을 받았는지(그 전 조각은 보내지 않음)
@@ -145,12 +151,41 @@ class Viewer:
     def push(self, item) -> bool:
         if self.closed:
             return False
+        with self.qlock:
+            over = self.qbytes + len(item) > VIEWER_MAX_BYTES
+            if not over:
+                self.qbytes += len(item)
+        if over:
+            self.close("따라오지 못함(대기열 넘침)")
+            return False
         try:
             self.q.put_nowait(item)
             return True
         except queue.Full:
             self.close("따라오지 못함(대기열 넘침)")
             return False
+
+    def take(self, timeout: float) -> bytes | None:
+        """보낼 데이터. 밀린 조각은 WRITE_MAX_BYTES 까지 모아 한 번에 준다.
+        끝났으면 None. timeout 동안 아무것도 없으면 queue.Empty."""
+        item = self.q.get(timeout=timeout)
+        if item is None:
+            return None
+        parts = [item]
+        size = len(item)
+        while size < WRITE_MAX_BYTES:
+            try:
+                nxt = self.q.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is None:
+                self.q.put_nowait(None)   # 끝 표시는 다음 take 에서 돌려준다
+                break
+            parts.append(nxt)
+            size += len(nxt)
+        with self.qlock:
+            self.qbytes -= size
+        return parts[0] if len(parts) == 1 else b"".join(parts)
 
     def close(self, reason: str | None = None):
         if self.reason is None and reason:

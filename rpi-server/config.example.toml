@@ -6,6 +6,8 @@
 host = "0.0.0.0"
 # 허브 HTTP 포트(/hub/ 만). 다른 서비스가 8080 을 쓰는 RPi 에 같이 올리면 8081(README 5.11)
 port = 8080
+# RPi가 저장하는 작은 값(화면 회전 등)을 두는 폴더. 비워 두면 systemd 가 만든 /var/lib/homecam 을 쓴다
+# state_dir = "/var/lib/homecam"
 
 [web]
 # python3 -m homecam hash-password 로 만든 값
