@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d121)
+# 공기계 홈캠 설계 (d122)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -339,7 +339,7 @@ flowchart LR
   - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
   - 허브 서명 실패(`hub_sig_bad`, IFH-07)
   - 앱 업데이트: 게시, 승인, 제공, APK 전송(결과), 실패(`error`), 설치됨
-  - 서버: 시작(버전, 설정 파일 해시 앞 16자리, 설정 바뀜 여부, 시계 동기 여부, 문제 있을 때만 `hub_allow_self`·`hub_allow_empty` = true. 이 둘은 커밋 전), 종료
+  - 서버: 시작(버전, 설정 파일 해시 앞 16자리, 설정 바뀜 여부, 시계 동기 여부, 문제 있을 때만 `hub_allow_self`·`hub_allow_empty` = true. 이 둘은 3ba7025), 종료
 - API: `GET /api/audit?limit=N[&verify=1]`(IFW-03, 로그인 필요). 응답 `items`(최신순, `h` 제외), `stored`(파일 저장 여부), `write_ok`, `tail`(`seq`, `h`), `chain`(`ok`, `checked`, `broken`). `GET /api/audit/days`: 날짜별 `day`, `bytes`, `last_seq`, `last_h`와 `tail`. `GET /api/audit/download[?day=YYYY-MM-DD]`: 전체나 그날 기록을 jsonl 첨부 파일로 내려받음(SEC-09). 그날 파일이면 응답 헤더 `X-Audit-Last-Seq`·`X-Audit-Last-Hash`. 형식이 틀리면 400, 그날 파일이 없으면 404. 내려받은 일도 `audit_download`(`day`, `files`)로 남긴다
 - 웹: 상태 탭 "최근 접속 기록" 카드
   - 분류 필터: 전체, 로그인, 시청, 변경, 거부, 기기
@@ -349,7 +349,7 @@ flowchart LR
   - 체인 끝 표시, 내려받기 날짜 선택(전체 또는 날짜별)과 "기록 내려받기" 버튼. 고른 날의 "마지막 N번 · 해시 앞 16자 · 크기"를 보인다
   - 목적: 파일을 통째로 지우거나 끝을 잘라 내는 것은 해시 체인으로 막지 못한다. 사용자가 사본을 따로 보관하고 날짜별 마지막 해시와 대조한다
 - 공기계 거절 경고: 공기계가 RPi를 거절하면 상태 탭 "RPi 허용" 줄에 경고를 보인다(예: 공기계가 RPi 주소를 허용하지 않음, 공기계 화면에서 허용 목록 확인). 성공 응답이 오면 지운다. `/api/state`의 `cam_reject`(`status`, `code`, `since_s`) 또는 null
-- 허브 403 예방(PM 결정, RPi 담당, 커밋 전). 배경: 운영 설정 `[hub] allow`에 허브 대신 RPi 자신의 주소가 들어가 허브 요청이 모두 403이 됨(OPS-07)
+- 허브 403 예방(PM 결정, RPi 담당, 3ba7025, 배포됨. 배포 뒤 재시작에서 점검 WARN 없음 = 운영 설정 정상). 배경: 운영 설정 `[hub] allow`에 허브 대신 RPi 자신의 주소가 들어가 허브 요청이 모두 403이 됨(OPS-07)
   - 시작 점검: `hub.allow`가 비었거나 RPi 자신의 주소(루프백, 호스트 이름 주소, 공기계 쪽으로 나가는 주소, `server.host`)가 있으면 WARN을 남긴다. 로그에 주소는 쓰지 않는다. 감사 로그 서버 시작에 `hub_allow_self`·`hub_allow_empty`
   - 허브 거절 기억: 최근 거절한 허브 요청의 이유, IP, 시작 시각, 횟수를 메모리에만 둔다
     - 이유: `ip_not_allowed`(허용 목록 밖), `token_bad`(토큰 틀림), `sig_bad`(서명 틀림), `unsigned`(`require_sig`일 때 서명 없는 옛 방식)
@@ -1083,7 +1083,8 @@ flowchart LR
 - 허브 드라이버 `rpiAddress`는 `<RPi 주소>:8081`
 - RPi 설정 `[hub] allow`에는 SmartThings 허브의 IP를 적는다. RPi 자신의 IP가 아니다(PRT-03)
   - 잘못 적으면 허브 조회가 모두 403으로 거부되고 SmartThings에 연결 이상이 열린다(DRV-08)
-  - RPi가 시작할 때 이 실수를 점검해 경고하고, 웹 상태 탭에 허브 거절을 보인다(SRV-11 "허브 403 예방", 커밋 전)
+  - RPi가 시작할 때 이 실수를 점검해 경고하고, 웹 상태 탭에 허브 거절을 보인다(SRV-11 "허브 403 예방", 3ba7025). 서버 시작 WARN("`[hub] allow`에 RPi 자신의 주소")이 나오면 허브 IP로 고친다
+  - 설정 예시의 값은 "<허브 IP>" 자리표시다. 루프백은 이 PC에서 허브 경로를 직접 시험할 때만 넣는다(원문 `rpi-server/README.md`, `config.example.toml`, 51b5e2f)
   - 2026-12-05 드라이버 설치 뒤 연결 이상이 열린 원인이 이것이었다(PM 확인). 허브 IP로 고친 뒤 허브 조회가 회복되고 연결 이상이 닫힘으로 돌아왔다
 - 로그는 홈캠 전용 journald 네임스페이스(STO-13)
 - Nice·CPUWeight는 두지 않는다. RT-31 1차에서 여유가 충분했다(PM 결정)
@@ -1428,6 +1429,7 @@ flowchart LR
 | d119 | 2026-12-05 | v50 | fd7e0ec 배포됨. IFH-07·6.1·SECR-08: 기기 설정됨, 실제 허브 서명 조회 성공(`require_sig` 꺼짐). OPS-07 허브 허용 주소를 고친 뒤 회복 |
 | d120 | 2026-12-05 | v50 | IFH-07·6.1·SECR-08: 실제 허브에서 서명 쓰기(영상통화 허용 켜기)도 성공. 순수 Lua HMAC 시간 확인(명령부터 RPi 켜짐 기록까지 약 80ms) |
 | d121 | 2026-12-05 | v50 | 허브 403 예방(PM 결정, RPi 커밋 전): 시작 점검 WARN과 감사 로그 `hub_allow_self`·`hub_allow_empty`, 허브 거절 기억, `/api/state` `hub_reject`, 상태 탭 "허브 요청"·"허브 마지막 조회" 줄. OPS-07 |
+| d122 | 2026-12-05 | v50 | 허브 403 예방 3ba7025 배포됨(점검 WARN 없음). OPS-07: 시작 WARN이 나오면 허브 IP로 고침, 설정 예시는 자리표시·루프백은 로컬 시험만(51b5e2f) |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
