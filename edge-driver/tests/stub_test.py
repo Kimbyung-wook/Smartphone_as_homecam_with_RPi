@@ -260,6 +260,74 @@ T.lifecycle_handlers.infoChanged(D, dev4, None, lua.table_from({"old_st_store": 
 live = [t.interval for t in dev4.timers.values() if t.interval and not t.cancelled]
 check("주기 변경 → 새 타이머 10초", live, [10])
 
+# 응답 크기 상한과 필드 검사 (SECR-08)
+dev5 = mkdev()
+T.lifecycle_handlers.added(D, dev5)
+T.lifecycle_handlers.init(D, dev5)
+events(dev5)
+responses.append(status())
+poll(dev5)
+events(dev5)
+
+def warns(text):
+    return [m for lv, m in logs if lv == "warn" and text in m]
+
+logs.clear()
+responses.append(status(pad="x" * 10000))
+poll(dev5)
+check("16KB 안의 응답(모르는 필드 포함) → 받음", (dev5.fields.fails, events(dev5)), (0, []))
+responses.append(status(motion="active", motion_seq=1, pad="x" * 20000))
+poll(dev5)
+check("16KB 넘는 응답 → 버림, 실패 1회, 이벤트 없음",
+      (dev5.fields.fails, events(dev5), len(warns("응답이 너무 커서 버림(16384바이트 초과)"))), (1, [], 1))
+responses.append(status())
+poll(dev5)
+events(dev5)
+
+bad_cases = [
+    ("motion", {"motion": "moving"}),
+    ("motion_seq", {"motion_seq": -1}),
+    ("motion_seq", {"motion_seq": 1.5}),
+    ("motion_seq", {"motion_seq": "3"}),
+    ("sound", {"sound": 1}),
+    ("sound_seq", {"sound_seq": 2 ** 40}),
+    ("call_enabled", {"call_enabled": "true"}),
+    ("call_allow_remaining_s", {"call_allow_remaining_s": -5}),
+    ("camera_ok", {"camera_ok": "yes"}),
+]
+got = []
+for field, kw in bad_cases:
+    logs.clear()
+    kw = dict(kw)
+    if field != "motion":
+        kw.setdefault("motion", "active")  # 검사가 없으면 감지 이벤트가 나갈 값
+    kw.setdefault("motion_seq", 9) if field != "motion_seq" else None
+    responses.append(status(**kw))
+    poll(dev5)
+    evs = [e for e in events(dev5) if e[0] != "contact"]
+    got.append((field, dev5.fields.fails, len(warns("응답 값 오류: " + field)), evs))
+    responses.append(status())  # 실패 횟수를 되돌려 다음 경우의 로그도 보이게(3회 넘으면 로그를 줄임)
+    poll(dev5)
+    events(dev5)
+check("형식·범위가 틀린 필드 → 응답을 버리고(실패 1회) 필드 이름만 로그", got, [(f, 1, 1, []) for f, _ in bad_cases])
+for _ in range(3):
+    responses.append(status(motion="moving"))
+    poll(dev5)
+check("틀린 응답이 3회 이어짐 → 연결 이상 열림", events(dev5), [("contact", "open", False)])
+responses.append(status(camera_ok=None, motion=None, motion_seq=None))
+poll(dev5)
+check("null 필드는 통과(값 없음), 조회 성공으로 셈", dev5.fields.fails, 0)
+responses.append(status())
+poll(dev5)
+check("정상 응답 → 닫힘", events(dev5), [("contact", "closed", False)])
+
+responses.append((True, 200, '{"ok":true,"enabled":true,"call_allow_remaining_s":"60"}'))
+logs.clear()
+cmd(dev5, "switch", "on")
+exp = [t.delay for t in dev5.timers.values() if t.name == "homecam-call-expiry" and not t.cancelled]
+check("POST 응답 남은 시간 형식 오류 → on, 기본 60초로 만료 조회, 경고",
+      (events(dev5), exp, len(warns("call_allow_remaining_s 형식 오류"))), ([("switch", "on", True)], [61], 1))
+
 # persist 확인
 check("보낸 값·seq persist", all(dev.persisted[k] for k in ["sent_motion", "sent_switch", "seq_motion", "sent_contact"]), True)
 

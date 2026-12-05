@@ -41,6 +41,10 @@ local MAX_POLL_S = 600
 local FAILS_BEFORE_ALERT = 3      -- 연속 조회 실패가 이 횟수에 이르면 contact 열림 (DRV-08)
 local CMD_RETRY_DELAY_S = 1       -- 스위치 명령 재시도 전 대기 (DRV-07)
 local FORCE_MIN_INTERVAL_S = 3    -- 새로고침을 이 간격 안에 다시 누르면 다시 읽지 않음
+-- RPi 응답 검사 (SECR-08). /hub 응답은 200바이트 안팎이다.
+local MAX_RESPONSE_BYTES = 16384  -- 넘으면 받기를 멈추고 응답을 버린다
+local MAX_SEQ = 2147483647
+local MAX_REMAINING_S = 86400     -- RPi call.allow_s 상한(3600)보다 넉넉히
 -- 영상통화 허용은 켠 뒤 RPi가 정한 시간(기본 60초)이 지나면 RPi가 스스로 끈다.
 -- 드라이버는 만료 시각 + 여유만큼 지나면 한 번 더 조회해 꺼짐을 바로 보인다(표시용, 기준은 RPi 값).
 local CALL_ALLOW_DEFAULT_S = 60   -- RPi가 남은 시간을 주지 않을 때 가정
@@ -96,12 +100,32 @@ local function new_socket()
   return sock
 end
 
+-- 응답 본문을 chunks에 모으되 limit 바이트를 넘으면 받기를 멈춘다(SECR-08).
+-- sink가 nil, 오류를 돌려주면 socket.http는 요청을 끊고 nil, 오류를 돌려준다.
+local function limited_sink(chunks, limit, state)
+  local size = 0
+  return function(chunk)
+    if chunk then
+      size = size + #chunk
+      if size > limit then
+        state.too_big = true
+        return nil, "too big"
+      end
+      chunks[#chunks + 1] = chunk
+    end
+    return 1
+  end
+end
+
 -- 응답을 JSON으로 풀어 돌려준다. 실패하면 nil, 이유, HTTP 코드.
 local function request_json(req)
-  local chunks = {}
-  req.sink = ltn12.sink.table(chunks)
+  local chunks, state = {}, {}
+  req.sink = limited_sink(chunks, MAX_RESPONSE_BYTES, state)
   req.create = new_socket
   local ok, code = http.request(req)
+  if state.too_big then
+    return nil, string.format("응답이 너무 커서 버림(%d바이트 초과)", MAX_RESPONSE_BYTES)
+  end
   if not ok then
     return nil, "연결 실패: " .. tostring(code)
   end
@@ -115,11 +139,43 @@ local function request_json(req)
   return decoded
 end
 
+-- 정수이고 lo..hi 안인지. JSON 숫자는 실수로 풀릴 수 있어 값으로 본다.
+local function int_in(v, lo, hi)
+  return type(v) == "number" and v == math.floor(v) and v >= lo and v <= hi
+end
+
+-- IFH-01 필드 형식과 범위 검사(SECR-08). 값이 없으면(null) 통과, 틀리면 필드 이름을 돌려준다.
+local STATUS_FIELDS = {
+  motion = function(v) return v == "active" or v == "inactive" end,
+  sound = function(v) return v == "detected" or v == "not detected" end,
+  motion_seq = function(v) return int_in(v, 0, MAX_SEQ) end,
+  sound_seq = function(v) return int_in(v, 0, MAX_SEQ) end,
+  call_enabled = function(v) return type(v) == "boolean" end,
+  call_allow_remaining_s = function(v) return int_in(v, 0, MAX_REMAINING_S) end,
+  camera_ok = function(v) return type(v) == "boolean" end,
+}
+local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok" }
+
+local function invalid_status_field(data)
+  for _, name in ipairs(STATUS_ORDER) do
+    local v = data[name]
+    if v ~= nil and not STATUS_FIELDS[name](v) then
+      return name
+    end
+  end
+  return nil
+end
+
 local function fetch_status(addr)
   local data, err = request_json({ url = "http://" .. addr .. STATUS_PATH, method = "GET" })
   if not data then return nil, err end
   if data.ok ~= true then
     return nil, "RPi가 ok=false로 응답"
+  end
+  -- 형식이 틀린 응답은 통째로 버린다(조회 실패로 셈). 값은 로그에 넣지 않고 필드 이름만 남긴다.
+  local bad = invalid_status_field(data)
+  if bad then
+    return nil, "응답 값 오류: " .. bad
   end
   return data
 end
@@ -146,7 +202,12 @@ local function post_call_enable(addr, token, enabled)
   if type(data.enabled) ~= "boolean" then
     return nil, "응답에 enabled 없음"
   end
-  return data.enabled, data.call_allow_remaining_s
+  local remaining = data.call_allow_remaining_s
+  if remaining ~= nil and not int_in(remaining, 0, MAX_REMAINING_S) then
+    log.warn("POST 응답의 call_allow_remaining_s 형식 오류, 기본 시간으로 만료 조회")
+    remaining = nil
+  end
+  return data.enabled, remaining
 end
 
 ---------------------------------------------------------------------------

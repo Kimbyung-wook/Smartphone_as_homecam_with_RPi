@@ -42,7 +42,13 @@ sequenceDiagram
 
 ### 조회 (DRV-05, DRV-06, DRV-08)
 - `GET /hub/status`를 `pollSeconds`마다 읽는다. timeout 5초.
-- 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, JSON이 아님, `ok`가 `true`가 아님
+- 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, JSON이 아님, `ok`가 `true`가 아님, 응답이 16KB를 넘음, 필드 형식·범위가 틀림
+- 응답 검사(SECR-08)
+  - 응답 본문은 16KB(16384바이트)까지만 받는다. 넘으면 받기를 멈추고 응답을 버린다. 실제 응답은 200바이트 안팎이다
+  - 필드 검사: `motion`은 active/inactive, `sound`는 detected/not detected, `*_seq`는 0 이상 정수, `call_enabled`·`camera_ok`는 true/false, `call_allow_remaining_s`는 0~86400 정수. null은 통과한다(값 없음)
+  - 하나라도 틀리면 응답을 통째로 버리고 필드 이름만 로그에 남긴다(값은 남기지 않음). 모르는 필드는 무시한다
+  - 스위치 POST 응답의 `call_allow_remaining_s`가 틀리면 그 값만 버리고 기본 60초로 만료 조회를 잡는다
+  - 남은 위험: `/hub`는 평문 HTTP이고 조회에 토큰이 없다. 같은 LAN에서 RPi를 위장하면 형식이 맞는 가짜 감지를 보낼 수 있다. 검사는 이것을 막지 못한다
 - 움직임·소리
   - 값이 바뀌면 이벤트를 보낸다.
   - `*_seq`가 오르면 값이 그대로여도 감지 이벤트를 `state_change`로 한 번 더 보낸다. 루틴 알림이 다시 울린다(ST-10).
@@ -215,6 +221,8 @@ smartthings edge:drivers:logcat
 | `HTTP 403`, `HTTP 404` | RPi 앱 단 허용 목록에 허브 IP 없음, 또는 RPi가 아직 `/hub/` 경로가 없는 버전 |
 | `RPi가 ok=false로 응답` | RPi 서버 내부 상태 이상. RPi 로그 확인 |
 | `응답 형식 오류` | JSON이 아닌 응답. RPi 버전 확인, 또는 주소에 웹 HTTPS 포트를 넣음 |
+| `응답 값 오류: <필드>` | RPi 응답의 그 필드가 IFH-01 형식과 다름. RPi 버전 확인. 주소가 RPi가 아닌 다른 기기일 수도 있다 |
+| `응답이 너무 커서 버림(16384바이트 초과)` | 주소가 RPi `/hub`가 아닌 다른 서비스를 가리킴, 또는 RPi 이상 |
 | `연결 실패: closed` 등 연결 직후 끊김 | 주소에 웹 HTTPS 포트를 넣음. `[server] port`(이 RPi는 8081)로 바꾼다 |
 | `HTTP 404` (`/hub/status`) | 주소에 웹 HTTPS 포트를 넣었을 때도 나올 수 있다. `[server] port`로 바꾼다 |
 | `HTTP 308` | `/hub/` 밖 경로를 부름(드라이버는 그러지 않음). RPi 버전 확인 |
@@ -253,7 +261,7 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령 |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(59개) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(66개) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
 ### PC 시험
@@ -270,7 +278,7 @@ python -m pip install lupa
 python -X utf8 edge-driver/tests/stub_test.py
 ```
 
-- 이벤트 순서와 값, `state_change`, POST 요청 모양, 실패·재시도·되돌림, 설정 처리를 확인한다.
+- 이벤트 순서와 값, `state_change`, POST 요청 모양, 실패·재시도·되돌림, 설정 처리, 응답 크기 상한과 필드 검사를 확인한다.
 
 **RPi 서버 연동 시험**
 
@@ -336,6 +344,7 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
   - PC 연동 시험으로 확인한 것: 드라이버가 만드는 URL·헤더·본문을 RPi 서버가 받고, 서버 응답을 드라이버가 읽는다.
   - RPi 서버는 `Content-Length`가 없으면(chunked) 411로 거절한다. 허브의 `socket.http`가 이 헤더를 그대로 보내는지는 logcat으로 본다.
 - `cosock.socket.sleep`이 허브 런타임에서 재시도 대기에 쓰이는지
+- 응답 크기 상한: 허브의 `socket.http`가 sink 오류(nil, 오류)에서 받기를 멈추는지. LuaSocket 표준 동작이며 PC에서는 스텁으로만 봤다. 멈추지 않아도 드라이버는 상한을 넘은 응답을 버린다
 - 설정의 `stringType: password`가 Edge 기기 설정에서 가려 보이는지
 - 같은 값 이벤트에 `state_change = true`를 붙였을 때 루틴이 다시 실행되는지(ST-10의 seq 증가 알림)
 - 스위치 명령 처리 중에 같은 기기의 조회 타이머가 동시에 도는지. 돌더라도 `cmd_gen`으로 오래된 값을 무시한다.

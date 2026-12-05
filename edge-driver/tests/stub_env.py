@@ -14,6 +14,15 @@ responses = []
 requests = []
 logs = []
 
+def feed_sink(sink, body):
+    """socket.http처럼 본문을 조각으로 sink에 넣는다. sink가 nil, 오류를 주면 요청 실패로 돌려준다."""
+    for i in range(0, len(body), 4096):
+        r = sink(body[i:i + 4096])
+        if isinstance(r, tuple) and r[0] is None:
+            return (None, r[1])
+    sink(None)
+    return None
+
 def py_request(req):
     r = {"url": req["url"], "method": req["method"]}
     if req["headers"] is not None:
@@ -26,7 +35,9 @@ def py_request(req):
     ok, code, body = responses.pop(0)
     if not ok:
         return (None, code)
-    req["sink"](body)
+    fail = feed_sink(req["sink"], body)
+    if fail:
+        return fail
     return (1, code)
 
 def py_decode(s):
@@ -58,7 +69,9 @@ def set_transport(fn):
         ok, code, body = fn(r)
         if not ok:
             return (None, code)
-        req["sink"](body)
+        fail = feed_sink(req["sink"], body)
+        if fail:
+            return fail
         return (1, code)
     g.py_request = bridge
 
