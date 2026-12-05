@@ -13,7 +13,8 @@
 | `/api/*` | 스마트폰 웹 화면(IFW) | 로그인, 상태, 타임라인, 녹화 재생 중계, 설정, 실시간 영상, 영상통화 시그널링 전달 |
 | `/`, `/login` | 스마트폰 브라우저 | 웹 화면(보기·설정·상태 탭) |
 
-- `/hub/`는 설정의 `hub.allow` 목록 주소만 받는다. 루프백도 목록에 있어야 한다.
+- `/hub/`는 설정의 `hub.allow` 목록 주소만 받는다. 운영에서는 SmartThings 허브의 IP만 적는다(RPi 자신의 IP가 아님). 루프백은 이 PC 시험(3.2절)에서만 넣는다
+  - 서버가 시작할 때 `hub.allow`에 RPi 자신의 주소가 있거나 비어 있으면 WARN을 남긴다. 거절된 허브 요청은 웹 상태 탭 "허브 요청" 줄에 보인다
 - 포트 두 개(TBD-06, 6·7장)
   - HTTPS `tls.port`(기본 8443): 스마트폰 웹 화면과 `/api/*`. `/hub/`는 받지 않는다(404)
   - 같은 포트로 평문 HTTP가 오면(주소창에 `주소:8443`만 친 경우) 같은 호스트·경로의 `https://`로 308만 보내고 닫는다. 다른 내용·쿠키는 주지 않고, 요청 머리를 5초 안에 다 보내지 않으면 끊는다
@@ -67,7 +68,9 @@ Get-FileHash .tools\dl\ffmpeg-master-latest-win64-gpl.zip -Algorithm SHA256
 - `config.example.toml`을 `config.dev.toml`로 복사하고 아래만 바꾼다(이 파일은 저장소에 올리지 않는다)
   - `[server] host = "127.0.0.1"`
   - `[web] password_hash`: 아래 명령 결과
-  - `[hub] allow = ["127.0.0.1"]`, `token`: 아래 명령 결과
+  - `[hub] allow = ["<허브 IP>"]`, `token`: 아래 명령 결과
+    - 이 PC에서 허브 경로를 직접 시험(4.2절)할 때만 허브 IP 자리에 루프백 주소를 넣는다. 서버가 시작할 때 "RPi 자신의 주소" WARN이 나오는 것은 이 경우 정상이다
+    - RPi 운영 설정에는 루프백이나 RPi 자신의 IP를 넣지 않는다
   - `[camera] base_url = "http://127.0.0.1:8090"`, `token`: 아래 명령 결과
   - `[tls] enabled = false`(HTTPS는 4.4절에서 따로 시험)
 
@@ -96,7 +99,7 @@ python -m homecam serve --config config.dev.toml
   - SSE: heartbeat 5초, status 10초. `--auto 90`이면 평균 90초마다 무작위 감지
   - 창에 `m` = 움직임 감지, `s` = 소리 감지(같은 event_id로 1초 간격 3번 보냄), `q` = 끝
   - ffmpeg가 있으면 녹화 파일을 요청 때 만들어 `.sim-cache/`에 두고, `/live`는 0.5초 조각 fMP4를 낸다
-- 브라우저에서 `http://127.0.0.1:8080/` → 로그인
+- 브라우저에서 `http://127.0.0.1:8081/` → 로그인
 
 ## 4. 시험 방법
 
@@ -115,11 +118,11 @@ python -m unittest discover -s tests -t .
 - 서버와 시뮬레이터를 켠 상태에서(토큰은 설정 파일 값)
 
 ```powershell
-curl.exe -s http://127.0.0.1:8080/hub/status
+curl.exe -s http://127.0.0.1:8081/hub/status
 ```
 
 ```powershell
-curl.exe -s -X POST -H "X-Hub-Token: <hub.token>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://127.0.0.1:8080/hub/call-enable
+curl.exe -s -X POST -H "X-Hub-Token: <hub.token>" -H "Content-Type: application/json" -d '{\"enabled\": true}' http://127.0.0.1:8081/hub/call-enable
 ```
 
 - 확인할 것
@@ -335,7 +338,7 @@ sudo nano /etc/homecam/config.toml
 | 위치 | 넣을 값 |
 |---|---|
 | `[web] password_hash` | `hash-password` 결과 |
-| `[hub] allow` | 허브 고정 주소 하나. 예: `["<허브 주소>"]` |
+| `[hub] allow` | `["<SmartThings 허브 IP>"]`(5.2절에서 고정한 허브 주소 하나). [hub] allow에는 SmartThings 허브의 IP를 적는다(RPi 자신의 IP가 아님). 틀리면 허브 조회가 403으로 거부되고 연결 이상이 열린다 |
 | `[hub] token` | 허브용 토큰. SmartThings 드라이버 설정 `hubToken`에도 같은 값 |
 | `[camera] base_url` | `http://<공기계 주소>:8080` |
 | `[camera] token` | 공기계용 토큰. 공기계 앱 설치 화면에도 같은 값 |
@@ -367,18 +370,19 @@ systemctl status homecam --no-pager
 sudo journalctl --namespace=homecam -n 30 --no-pager
 ```
 
-- 로그에 "홈캠 서버 <버전> (빌드 <설치한 날>)"과 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8080"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
+- 로그에 "홈캠 서버 <버전> (빌드 <설치한 날>)"과 "웹 HTTPS 포트 8443, 허브 HTTP 포트 8081"이 보이면 된다. "설정 오류"가 나오면 그 줄의 항목을 고친다
+- "설정 점검: [hub] allow 에 RPi 자신의 주소" WARN이 나오면 `[hub] allow`를 허브 IP로 고친다
 - PC에서 허브 경로가 막혀 있는지 확인한다(PC는 `hub.allow`에 없으므로 403이 정상)
 
 ```powershell
-curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8080/hub/status
+curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8081/hub/status
 ```
 
 - 로그는 메모리에만 있고 재부팅하면 사라진다(SD카드 쓰기 줄이기)
 
 ### 5.8 연결
 - 공기계 앱: 설치 화면에 공기계용 토큰을 넣는다(`android-app/README.md`). 몇 초 뒤 웹 상단 "공기계"가 초록이 된다
-- SmartThings 허브 드라이버: 기기 설정 `rpiAddress` = `<RPi 주소>:8080`, `hubToken` = 허브용 토큰(`edge-driver/README.md`)
+- SmartThings 허브 드라이버: 기기 설정 `rpiAddress` = `<RPi 주소>:8081`, `hubToken` = 허브용 토큰(`edge-driver/README.md`)
 - 가족 스마트폰: 6장대로 CA를 설치하고 `https://<RPi 주소>:8443` 을 홈 화면에 추가한다
 - 끝난 뒤 확인
   - 웹 "상태" 탭: 공기계 "정상", 허브 마지막 조회가 몇 초 전, HTTPS 인증서 남은 기간, 맨 아래 "홈캠 <버전> · 빌드 <설치한 날>"
@@ -388,7 +392,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://<RPi 주소>:8080/hub/status
 ### 5.9 고치거나 다시 설치할 때
 - 코드만 바꿀 때: 5.4의 복사와 `install.sh`를 다시 한다. 설정과 인증서는 그대로 남는다
 - 설정을 바꾼 뒤: `sudo systemctl restart homecam`
-- 세 겹 제한(SEC-04): 앱 허용 목록(`hub.allow`) + systemd `IPAddressAllow`(집 대역) + ufw(집 대역에서만 8080·8443)
+- 세 겹 제한(SEC-04): 앱 허용 목록(`hub.allow`) + systemd `IPAddressAllow`(집 대역) + ufw(집 대역에서만 8081·8443)
 
 ### 5.10 토큰 바꾸기(새었을 때, PRT-10)
 - 비밀값 보관 규칙
@@ -458,6 +462,7 @@ sudo HOMECAM_LAN=<집 대역 CIDR> HOMECAM_HUB_PORT=8081 sh ~/rpi-server/deploy/
 ```
 
 - 설정 파일이 이미 있으면 `HOMECAM_HUB_PORT`가 `[server] port`를 바꾸지 않는다. 직접 `port = 8081`로 고친다. ufw 규칙은 설정 파일의 포트로 만들고, 설정이 8080이면 install.sh가 멈춘다(SECR-10)
+- [hub] allow에는 SmartThings 허브의 IP를 적는다(RPi 자신의 IP가 아님). 틀리면 허브 조회가 403으로 거부되고 연결 이상이 열린다
 - 확인: 로그에 "허브 HTTP 포트 8081", `sudo ss -ltnp`에 8080은 원래 서비스, 8081·8443은 `python3`
 
 ### 5.12 공기계 앱 업데이트 올리기(OTA)
@@ -561,7 +566,7 @@ flowchart TD
   3. 옛 CA를 지운 스마트폰은 옛 CA를 다시 설치해야 한다
 - 확인: `sudo sh /opt/homecam/make-certs.sh show` 에 `CA 이름 제약: 있음`
 
-## 8. 아직 안 된 것
+## 9. 아직 안 된 것
 - 음성만 듣기(WEB-06), 말 걸기(WEB-07), 감지 영역 편집, 썸네일 표시
 - 영상통화는 실제 공기계 앱과 아직 맞춰 보지 않았다(시뮬레이터는 가짜 answer)
 - 실제 Android 스마트폰에 CA를 설치해 보는 시험은 하지 않았다(이 PC에서는 머리 없는 Chrome으로 보안 출처와 마이크 허락을 확인)

@@ -34,7 +34,9 @@ ca_key_file = "/etc/homecam/ca/ca.key"
 san_ips = []
 
 [hub]
-# 허브 IP(공유기 DHCP 예약으로 고정한 값). 이 목록의 주소만 /hub/ 를 쓸 수 있다(SEC-04).
+# SmartThings 허브의 IP(공유기 DHCP 예약으로 고정한 값). RPi 자신의 IP가 아니다(SEC-04).
+# 이 목록의 주소만 /hub/ 를 쓸 수 있다. 틀리면 허브 조회가 403으로 거부되고 연결 이상이 열린다.
+# 서버가 시작할 때 RPi 자신의 주소가 있거나 비어 있으면 WARN을 남긴다. 예: allow = ["<허브 IP>"]
 allow = []
 # python3 -m homecam gen-token 으로 만든 홈캠 전용 값. 드라이버 설정 hubToken 과 같게(SEC-05).
 token = ""
