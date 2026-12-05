@@ -109,10 +109,17 @@ class CamService : Service(), CamBackend {
     /** 공기계 자세(자동 회전). 가속도 센서를 느리게(5Hz, 2초 묶어 받기) 읽는다 */
     private val orientation = OrientationFilter()
     @Volatile private var deviceOrientation: Int? = null
+    @Volatile private var orientationState = "waiting"
     private var lastRotation: Int? = null
     private val orientationListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
-            if (orientation.update(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())) {
+            val changed = orientation.update(e.values[0], e.values[1], e.values[2], SystemClock.elapsedRealtime())
+            val st = orientation.state
+            if (st != orientationState) {
+                Log.i(TAG, "orientation state $orientationState -> $st")
+                orientationState = st
+            }
+            if (changed) {
                 deviceOrientation = orientation.orientation
                 Log.i(TAG, "device orientation ${orientation.orientation}")
                 pushStatusIfRotationChanged()
@@ -221,9 +228,12 @@ class CamService : Service(), CamBackend {
         val acc = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (acc == null) {
             Log.w(TAG, "no accelerometer, rotation stays unknown")
+            orientationState = "no_sensor"
             return
         }
-        sm.registerListener(orientationListener, acc, ORIENTATION_PERIOD_US, ORIENTATION_BATCH_US, workHandler)
+        val ok = sm.registerListener(orientationListener, acc, ORIENTATION_PERIOD_US, ORIENTATION_BATCH_US, workHandler)
+        Log.i(TAG, "accelerometer ${acc.name} registered=$ok fifo=${acc.fifoMaxEventCount}")
+        if (!ok) orientationState = "no_sensor"
     }
 
     /** 자동 회전에 쓰는 값. 지금 렌즈의 센서 방향과 전면 여부를 반영한다 */
@@ -502,6 +512,7 @@ class CamService : Service(), CamBackend {
             put("fps", pp?.fps ?: JSONObject.NULL)
             put("device_orientation", deviceOrientation ?: JSONObject.NULL)
             put("upright_rotation", rotation() ?: JSONObject.NULL)
+            put("orientation_state", orientationState)
             val lc = lensChoice
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)

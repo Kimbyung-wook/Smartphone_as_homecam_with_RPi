@@ -148,7 +148,7 @@ flowchart LR
  "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": true,
  "hq_width": 1920, "hq_height": 1080, "lq_width": 720, "lq_height": 480, "fps": 30,
  "lens_id": "cam-0", "zoom": 1.0, "lens_missing": false,
- "device_orientation": 0, "upright_rotation": 90,
+ "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok",
  "update_state": "none", "update_version": null, "update_error": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
@@ -159,6 +159,11 @@ flowchart LR
 - `device_orientation`: 공기계 자세. 세로 정방향 0, 시계 방향으로 돌린 각도(90, 180, 270). 참고용
   - 가속도 센서를 5Hz로 읽어 흔들림을 걸러 낸다. 새 자세가 2초 이어져야 바뀐다. 바닥에 누우면 마지막 값을 유지한다
   - 앱이 켜진 뒤 아직 세워진 적이 없으면 둘 다 null(웹은 0으로 본다)
+- `orientation_state`: 자세 감지 진단. 값이 null이거나 이상할 때 원인을 가리는 데 쓴다
+  - `ok`: 세워져 있고 자세를 앎
+  - `flat`: 지금 누워 있음(수평에서 약 27° 안쪽. 바닥·천장을 향함). 앞서 알던 자세가 있으면 그 값을 유지한다. 아래를 내려다보게 단 경우는 원리상 계속 `flat`이므로 웹은 수동 회전을 쓴다
+  - `waiting`: 센서 값을 아직 못 받았거나, 새 자세가 2초 이어지기를 기다리는 중
+  - `no_sensor`: 가속도 센서가 없거나 등록하지 못함
   - `upright_rotation`이 바뀌면(자세나 렌즈가 바뀜) SSE `status`를 바로 보낸다
 - 녹화 파일과 실시간 fMP4에는 회전 정보를 넣지 않는다. 넣으면 브라우저가 스스로 돌려 웹의 수동 회전과 겹치기 때문이다. 녹화한 뒤 자세가 바뀌면 지난 녹화도 지금 `upright_rotation`으로 돌아간다
 - `lens_id`, `zoom`: 지금 실제로 쓰는 렌즈와 줌(CAM-11). 렌즈 시험이 끝나기 전에는 null
@@ -371,6 +376,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-01 새 연결이 붙으면 키프레임을 바로 요청(첫 화면 지연 개선) |
 | 2026-12-05 | IFC-01 영상·음성 시각 기준을 맞춤(공기계가 잠든 시간만큼 음성이 앞서던 문제). 새 연결 첫 조각의 음성 시작을 키프레임에 맞춤 |
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
+| 2026-12-05 | IFC-05에 `orientation_state` 추가(자세 감지 진단, PM 결정. 실기에서 자세가 null일 때 adb 없이 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `upright_rotation`, `device_orientation` 추가(PM 요청, 웹 화면 회전 "자동"). 녹화·실시간 파일에는 회전 정보를 넣지 않음 |
 | 2026-12-05 | IFC-07 저화질 기본 크기를 848×480에서 720×480으로 바꿈(PM 결정. 실제 공기계가 848×480을 지원하지 않음). 저장된 값은 그대로 |
 | 2026-12-05 | IFC-07 `GET /lenses`에 렌즈별 `hq_sizes`·`lq_sizes`(크기와 fps) 추가, IFC-05에 실제 `hq_width`·`hq_height`·`lq_width`·`lq_height`·`fps` 추가(PM 요청, 웹 설정 콤보박스). 렌즈 시험은 앱 업데이트마다 하지 않음 |

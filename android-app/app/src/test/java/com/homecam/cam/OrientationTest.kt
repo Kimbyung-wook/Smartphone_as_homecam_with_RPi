@@ -51,8 +51,18 @@ class OrientationTest {
 
     @Test fun unknownUntilFirstStableReading() {
         val f = OrientationFilter()
+        assertEquals("waiting", f.state)
         f.update(0f, 0f, g, 0)
         assertNull(f.orientation)
+        assertEquals("flat", f.state)
+        var t = 0L
+        repeat(3) { f.update(0f, g, 0f, t); t += 1_000 }
+        assertEquals("waiting", f.state)
+        repeat(20) { f.update(0f, g, 0f, t); t += 200 }
+        assertEquals("ok", f.state)
+        repeat(20) { f.update(0f, 0f, g, t); t += 200 }
+        assertEquals("flat", f.state)
+        assertEquals(0, f.orientation)
     }
 
     @Test fun rotationForBackAndFront() {

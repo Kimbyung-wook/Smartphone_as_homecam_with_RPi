@@ -19,18 +19,36 @@ class OrientationFilter(private val stableMs: Long = 2_000, private val alpha: F
     private var candidate: Int? = null
     private var candidateSinceMs = 0L
 
+    /** 받은 센서 값 개수 */
+    var samples = 0L
+        private set
+    /** 마지막 값이 누운 자세였는지 */
+    var flat = false
+        private set
+
+    /** 진단용 상태(IFC-05 `orientation_state`). 센서가 없는 경우(no_sensor)는 부르는 쪽이 정한다 */
+    val state: String get() = when {
+        samples == 0L -> "waiting"
+        flat -> "flat"
+        orientation == null -> "waiting"
+        else -> "ok"
+    }
+
     /** 지금 확정된 자세. 아직 모르면 null */
     var orientation: Int? = null
         private set
 
     /** 센서 값(m/s², 기기 좌표)을 넣는다. 자세가 바뀌면 true */
     fun update(x: Float, y: Float, z: Float, nowMs: Long): Boolean {
+        samples++
         if (!primed) {
             gx = x; gy = y; gz = z; primed = true
         } else {
             gx += alpha * (x - gx); gy += alpha * (y - gy); gz += alpha * (z - gz)
         }
-        val raw = rawDegrees(gx, gy, gz) ?: run { candidate = null; return false }
+        val raw = rawDegrees(gx, gy, gz)
+        flat = raw == null
+        if (raw == null) { candidate = null; return false }
         val next = quantize(raw, orientation)
         if (next == orientation) { candidate = null; return false }
         if (next != candidate) { candidate = next; candidateSinceMs = nowMs; return false }
