@@ -63,13 +63,10 @@ class VideoEncoder(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             // B프레임을 쓰지 않는다. 브라우저 MSE·WebRTC 재생이 안정적이고 지연이 준다.
             setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-            // 고정 비트레이트(CBR)를 지원하면 쓴다. 기본(VBR)은 Exynos 인코더에서 저화질 0.5Mbps 설정이
-            // 실제 약 1.35Mbps로 나왔다. 녹화 용량 계산(REC-08)이 설정 비트레이트를 기준으로 한다.
-            val enc = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).encoderCapabilities
-            if (enc?.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR) == true) {
-                setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                bitrateMode = "cbr"
-            }
+            // 고정 비트레이트(CBR)를 요청한다. 기본 방식에서 Exynos 인코더는 저화질 0.5Mbps 설정이 실제 약 1.24Mbps,
+            // 고화질 4Mbps가 약 4.8Mbps로 나왔다(대부분 P프레임). 녹화 용량 계산(REC-08)이 설정 비트레이트 기준이다.
+            // 이 인코더는 지원 목록에 CBR을 적지 않으므로, 지원 여부와 관계없이 넣어 보고 configure가 거절하면 빼고 다시 한다.
+            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
             val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).profileLevels
             for (want in profiles) {
                 val match = caps.filter { it.profile == want }.maxByOrNull { it.level } ?: continue
@@ -78,7 +75,16 @@ class VideoEncoder(
                 break
             }
         }
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        bitrateMode = try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            "cbr"
+        } catch (e: Exception) {
+            Log.w(TAG, "$label CBR refused, using default rate control")
+            codec.reset()
+            format.removeKey(MediaFormat.KEY_BITRATE_MODE)
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            "default"
+        }
         surface = codec.createInputSurface()
         codec.start()
         thread = Thread({ drain() }, "enc-$label").apply { start() }
