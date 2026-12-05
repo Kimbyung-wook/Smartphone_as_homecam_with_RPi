@@ -1,7 +1,7 @@
-# 공기계 홈캠 설계 (d108)
+# 공기계 홈캠 설계 (d109)
 
 - 작성일: 2026-12-04
-- 기준 문서: `docs/requirements.md` v48
+- 기준 문서: `docs/requirements.md` v49
 - 상태: 초안
   - 요구사항에 정해진 내용과 개발 세션이 알려 온 내용만 적었다.
   - 정해지지 않은 부분은 **미정**으로 두고 9장에 모았다.
@@ -302,7 +302,7 @@ flowchart LR
   - 이 PC에서 시뮬레이터로 실시간 지연 약 1초, 저화질·고화질 녹화 재생 확인, 서버 메모리 약 27MB. RPi 측정은 RT-31 1차 결과(8.1절)
   - 기술 선택과 이유: `rpi-server/TECH.md`(SRV-T1~T12. SRV-T10 = 영상통화는 시그널링만 전달, SRV-T11 = 영상통화 허용 시간은 RPi가 잼, SRV-T12 = 웹 HTTPS)
 
-**SRV-11 감사 로그** (사용자 요청, RPi 담당 구현. 커밋 6c0740b, 18e1a67. 실기 합격 2026-12-05)
+**SRV-11 감사 로그** (사용자 요청, RPi 담당 구현. 커밋 6c0740b, 18e1a67, cbbc0aa. 실기 합격 2026-12-05. 날짜별 내려받기·공기계 접속 기록 합치기는 cbbc0aa, pytest 83 passed, 실기 확인 전)
 - 목표: 누가, 언제, 어디서(IP, 브라우저 종류) 접속해 무엇을 봤고 무엇을 바꿨는지 남긴다. 토큰, 비밀번호, 쿠키 값은 남기지 않는다
 - 저장
   - 위치: 상태 폴더의 `audit/audit-YYYY-MM-DD.jsonl`. 하루에 파일 하나, 한 줄에 JSON 하나, 덧붙이기만 한다
@@ -327,15 +327,20 @@ flowchart LR
   - 조회: 실시간 시청 시작·끝(화질, 초, 바이트, 끝난 이유). 녹화 보기는 같은 세션의 같은 녹화를 30분에 한 번. 썸네일은 세션마다 30분에 한 번. 타임라인 조회는 기간(`frm`, `to`)을 세션·기간마다 10분에 한 번. CA 인증서 내려받기, 감사 로그 내려받기
   - 변경: 공기계 설정 변경(`changes`: 바뀐 키의 전·후 값. 이름에 token·pass·secret·key가 든 키는 `***`), 화면 회전 변경, 통화 시작·끊기, 통화 허용 만료로 꺼짐
   - 허브: 접근 거부(10분에 한 번), 토큰 틀림(1분에 한 번), 허브의 통화 켜기. 정상 조회는 남기지 않는다
-  - 공기계: 연결, 끊김(이유), 공기계가 RPi 인증을 거부함(401·403, 10분에 한 번), 공기계 쪽 접속 기록(`cam_access`, 이벤트 스트림 `access`를 받음. IFC 세부는 앱 담당과 협의 중)
+  - 공기계: 연결, 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
+  - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
+  - 허브 서명 실패(`hub_sig_bad`, IFH-07)
   - 앱 업데이트: 게시, 승인, 제공, APK 전송(결과), 실패(`error`), 설치됨
   - 서버: 시작(버전, 설정 파일 해시 앞 16자리, 설정 바뀜 여부, 시계 동기 여부), 종료
-- API: `GET /api/audit?limit=N[&verify=1]`(IFW-03, 로그인 필요). 응답 `items`(최신순, `h` 제외), `stored`(파일 저장 여부), `write_ok`, `tail`(`seq`, `h`), `chain`(`ok`, `checked`, `broken`). `GET /api/audit/download`: 기록 전체를 jsonl로 내려받음(SEC-09)
+- API: `GET /api/audit?limit=N[&verify=1]`(IFW-03, 로그인 필요). 응답 `items`(최신순, `h` 제외), `stored`(파일 저장 여부), `write_ok`, `tail`(`seq`, `h`), `chain`(`ok`, `checked`, `broken`). `GET /api/audit/days`: 날짜별 `day`, `bytes`, `last_seq`, `last_h`와 `tail`. `GET /api/audit/download[?day=YYYY-MM-DD]`: 전체나 그날 기록을 jsonl 첨부 파일로 내려받음(SEC-09). 그날 파일이면 응답 헤더 `X-Audit-Last-Seq`·`X-Audit-Last-Hash`. 형식이 틀리면 400, 그날 파일이 없으면 404. 내려받은 일도 `audit_download`(`day`, `files`)로 남긴다
 - 웹: 상태 탭 "최근 접속 기록" 카드
   - 분류 필터: 전체, 로그인, 시청, 변경, 거부, 기기
   - 거부와 실패는 빨간색으로 보인다
   - "위변조 확인" 버튼: "이상 없음(N줄)"이나 문제 위치를 보인다
-  - 체인 끝 표시, "기록 내려받기" 버튼
+  - 체인 끝 표시, 내려받기 날짜 선택(전체 또는 날짜별)과 "기록 내려받기" 버튼. 고른 날의 "마지막 N번 · 해시 앞 16자 · 크기"를 보인다
+  - 목적: 파일을 통째로 지우거나 끝을 잘라 내는 것은 해시 체인으로 막지 못한다. 사용자가 사본을 따로 보관하고 날짜별 마지막 해시와 대조한다
+- 공기계 거절 경고: 공기계가 RPi를 거절하면 상태 탭 "RPi 허용" 줄에 경고를 보인다(예: 공기계가 RPi 주소를 허용하지 않음, 공기계 화면에서 허용 목록 확인). 성공 응답이 오면 지운다. `/api/state`의 `cam_reject`(`status`, `code`, `since_s`) 또는 null
+- 시뮬레이터: camsim이 요청마다 `access` 이벤트를 보내고, `POST /sim/reject`로 거절을 흉내 낸다
 - 로컬 시험: pytest 66 passed. `test_audit.py`(체인 이어 쓰기, 고침·삭제 찾기, 보관, 메모리 모드, `sid`), `test_audit_trail`(이벤트 기록, 비밀값 미포함). 이 PC 브라우저에서 카드, 필터, 위변조 확인
 - 공기계 API에 직접 붙는 접근은 공기계 앱의 접속 기록을 받아 합친다(`cam_access`, SECR-02)
 - 관련: SECR-09. 로그인 실패 일반 로그에는 원격 IP를 남기고, 영구 보관은 감사 로그가 맡는다
@@ -606,7 +611,7 @@ flowchart LR
 - 메모리의 현재 상태만 평평한 JSON 하나로 응답한다. 디스크나 DB를 읽지 않는다(REL-05).
 - 응답 예:
   ```json
-  {"ok": true, "motion": "active", "motion_seq": 12, "sound": "not detected", "sound_seq": 3, "call_enabled": true, "call_allow_remaining_s": 42, "camera_ok": true}
+  {"ok": true, "motion": "active", "motion_seq": 12, "sound": "not detected", "sound_seq": 3, "call_enabled": true, "call_allow_remaining_s": 42, "camera_ok": true, "nonce": "<32자 hex>"}
   ```
 
 | 필드 | 값 | 의미 |
@@ -619,15 +624,27 @@ flowchart LR
 | `call_enabled` | true/false | RPi가 가진 영상통화 허용 상태(기준값) |
 | `call_allow_remaining_s` | 정수 | 남은 허용 시간(초, 올림). 꺼져 있으면 0 |
 | `camera_ok` | true/false | 공기계 연결 상태 |
+| `nonce` | 32자 hex | RPi가 낸 1회용 값. 쓰기 요청 서명에 쓴다(IFH-07) |
 
 - 값이 없으면 null. 이름, 오류 원문, 비밀값은 넣지 않는다.
 - 드라이버는 카운터가 오르면 상태가 그대로여도 이벤트를 한 번 보낸다(ST-10).
 
 **IFH-02 쓰기: `POST /hub/call-enable`**
-- 헤더 `X-Hub-Token` 필수. 쿼리 문자열로는 받지 않는다(SEC-05).
+- 서명 헤더 `X-Hub-Nonce`·`X-Hub-Sig` 필수(IFH-07). 넘어가는 동안(`require_sig` false)에는 `X-Hub-Token`도 받는다. 쿼리 문자열로는 받지 않는다(SEC-05).
 - 요청 본문: `{"enabled": true}` 또는 `{"enabled": false}`
 - 응답: `{"ok": true, "enabled": true, "call_allow_remaining_s": 60}` 형태로 RPi에 반영된 값과 남은 허용 시간
 - Lua 쪽은 `ltn12.source.string`, `Content-Type`, `Content-Length` 헤더 사용(미검증, RISK-05)
+
+**IFH-07 허브 서명** (SECR-08, 사용자 결정. RPi 구현 cbbc0aa, 드라이버 담당과 합의. 드라이버 쪽 구현은 드라이버 담당 몫. 실기 확인 전)
+- 키: 허브 토큰(`[hub] token`, 드라이버 `hubToken`). 설정 값은 하나 그대로
+- 서명 = HMAC-SHA256(토큰, `"homecam-hub-v1\n<메서드> <경로>\n<nonce>\n<본문 바이트>"`), 소문자 hex
+- 읽기(`GET /hub/status`): 드라이버가 요청 헤더 `X-Hub-Nonce`(드라이버가 만든 32자 hex)를 보내면 RPi가 응답 헤더 `X-Hub-Sig`를 붙인다. 응답 본문에는 다음 쓰기에 쓸 RPi nonce(`nonce`)를 넣는다
+- 쓰기(`POST /hub/call-enable`): 요청 헤더 `X-Hub-Nonce`(RPi nonce)와 `X-Hub-Sig`(요청 본문 서명)
+  - RPi 검사: 자기가 낸 nonce인지(최근 16개), 아직 쓰지 않았는지(1회용), 낸 지 120초 안인지
+  - 응답에도 같은 nonce로 `X-Hub-Sig`를 붙인다
+  - 실패하면 401. 감사 로그 `hub_sig_bad`
+- 넘어가는 동안: 설정 `[hub] require_sig`(기본 false). false면 예전 `X-Hub-Token` 방식도 받고, true면 서명만 받는다(토큰을 평문으로 보내지 않음)
+- 드라이버는 서명이 없거나 틀린 응답을 실패로 본다
 
 **IFH-06 사생활 모드** (구현은 실기기 시험 뒤)
 - 조회 응답에 사생활 모드 상태를 넣고, 드라이버 스위치 명령을 받는 쓰기 요청을 둔다(DRV-10, SRV-09).
@@ -639,7 +656,7 @@ flowchart LR
 - 앱 단 허용 목록, systemd, ufw로 세 겹 제한한다(SEC-04).
 
 **IFH-04 오류 응답** (RPi 구현)
-- IP 불허 403, 토큰 오류 401, 본문 오류 400, `Content-Length` 없음 411. 모두 본문은 `{"ok": false}`
+- IP 불허 403, 토큰·서명 오류 401, 본문 오류 400, `Content-Length` 없음 411. 모두 본문은 `{"ok": false}`
 - 쿼리 문자열의 토큰은 무시한다.
 - RPi가 재시작하면 `*_seq`는 0으로 돌아간다. 드라이버는 카운터가 줄면 이벤트 없이 기준만 새로 잡는다(DRV-05).
 - `camera_ok`는 RPi 시작 뒤 15초 동안 null이다. 드라이버는 null이면 contactSensor를 바꾸지 않는다. RPi가 꺼져 열림이었다가 켜지면 null인 15초 동안 열림을 유지하고, true가 되면 닫는다.
@@ -861,7 +878,7 @@ sequenceDiagram
 | PRT-02 | 웹 로그인 | 웹 화면과 영상 주소에 로그인 | SEC-02 |
 | PRT-03 | 허브 경로 제한 | `/hub/`는 허브 IP만. 앱 허용 목록, systemd, ufw 세 겹. `install.sh`는 ufw 규칙만 넣으므로 사용자가 SSH(22)를 집 대역에 먼저 열고 `ufw enable`을 해야 세 겹이 다 동작함 | SEC-04 |
 | PRT-04 | 고정 주소 | 허브, RPi, 공기계 주소를 공유기 DHCP 예약으로 고정. 공기계는 Android Wi-Fi 설정에서 무작위 MAC을 끈 뒤 예약 | SEC-04 |
-| PRT-05 | 쓰기 토큰 | `POST /hub/call-enable`은 `X-Hub-Token` 헤더로만. 평문 HTTP이므로 홈캠 전용 값, 재사용 금지 | SEC-05 |
+| PRT-05 | 쓰기 토큰 | `POST /hub/call-enable`은 토큰을 키로 한 HMAC 서명(1회용 nonce, IFH-07). 넘어가는 동안 `X-Hub-Token` 헤더도 받음. 평문 HTTP이므로 홈캠 전용 값, 재사용 금지 | SEC-05 |
 | PRT-06 | 데이터 범위 | 녹화는 집 안에만. SmartThings에는 상태값만 | SEC-03 |
 | PRT-07 | 응답 내용 | `/hub/status`에 이름, 오류 원문, 비밀값을 넣지 않음 | 요구사항 5장 |
 | PRT-08 | 운영 토큰 없음 | 운영 중 SmartThings CLI·클라우드 토큰을 쓰지 않음 | ST-09 |
@@ -902,7 +919,7 @@ sequenceDiagram
   - 모든 응답에 `X-Content-Type-Options: nosniff`(SECR-12)
   - 녹화 ID는 공기계 형식(`^(lq|hq)_숫자_숫자(_(m|s|ms)_숫자)?$`)만 받는다(SECR-15)
 - 자체 CA 교체 준비(SECR-04, PRT-11. 교체 실행은 TBD-19)
-  - `make-certs.sh`가 새로 만드는 CA에 이름 제약을 넣는다. 허용 IP는 설정 `[tls] ca_permitted`, 없으면 인증서 IP 각각 /32. 허용 DNS는 인증서 이름, 없으면 `homecam.invalid`만
+  - `make-certs.sh`가 새로 만드는 CA에 이름 제약을 넣는다. 허용 IP는 설정 `[tls] ca_permitted`(CIDR 목록), 없으면 인증서 IP 각각 /32. 허용 DNS는 `[tls] ca_permitted_names`, 없으면 인증서 이름, 그것도 없으면 쓰지 않는 이름 하나만. CA 이름에 만든 달을 붙인다(예: "Homecam Local CA 2026-12"). 교체 절차는 OPS-13
   - `rotate-ca` 명령: 예전 CA를 `.old-날짜`로 남기고 새로 만든다. `show`가 이름 제약 여부를 보인다
 - 설치 스크립트 ufw(SECR-10): 포트를 설정 파일의 `[server] port`와 `[tls] port`에서 읽는다. 8080(센서 포트)이면 멈춘다. 허브 포트 기본값은 설정과 설치 스크립트 모두 8081
 
@@ -936,7 +953,7 @@ flowchart LR
 - 받아들인 위험(설계 결정)
   - 허브 경로 평문 HTTP(PRT-12): 드라이버가 자체 CA를 검증하기 어려움. IP 제한과 쓰기 토큰으로 줄임
     - 남은 위험(PM 요청으로 적음): 상태 조회는 IP 제한만 있어서, 같은 LAN에서 RPi를 위장하면 형식이 맞는 가짜 움직임·소리 감지를 SmartThings로 보낼 수 있다. 그 감지에 걸린 자동화(알림, 조명)가 오작동할 수 있고, 드라이버의 응답 검사로는 막지 못한다
-    - 대책: 허브 응답에 HMAC 서명을 붙인다(사용자 결정). RPi 담당과 드라이버 담당이 IFH를 정하는 중
+    - 대책: 허브 응답·쓰기 요청에 HMAC 서명(사용자 결정, IFH-07). RPi는 구현했고 드라이버 쪽 구현 뒤 `require_sig`를 켜면 막힌다. 그 전까지는 위험이 남는다
   - RPi ↔ 공기계 평문 HTTP: 집 안 LAN 전제. SECR-02 조치(허용 목록, 바인드 제한, 접속 기록)로 줄이고, TLS나 요청 서명은 장기 검토
   - 집 밖 접속 없음(PRT-01): 원격 공격면을 없앰
   - 공기계 재부팅 뒤 잠금 해제 전 정지(사용자 결정): PIN을 켠 채 재부팅하면 사람이 잠금을 한 번 풀 때까지 홈캠이 동작하지 않는다. 직접 부팅 지원은 하지 않는다. OPS-10으로 알아채고 다시 켠다
@@ -952,11 +969,11 @@ flowchart LR
 | SECR-01 | 높음 | 저장소 루트의 git 추적 안 되는 임시 파일에 실제 비밀값(비밀번호 해시, 토큰)이 있었음. git 이력에는 없음 | 조치 완료: 사용자가 파일을 치움. 비밀번호·토큰 교체는 하지 않음 | 사용자 |
 | SECR-02 | 중간 | 공기계 API가 토큰 하나로 전부 열림. 평문, 접속 IP 제한 없음. RPi 로그인·감사 로그를 우회 | 앱 몫 구현(ed2b9f5), 실기 전(2.1절 "공기계 앱 보안 조치"): Wi-Fi 주소에만 바인드, 허용 IP, 토큰 실패 제한, 접속 기록과 SSE `access`. 감사 로그에 합치기는 RPi 구현 예정. TLS는 다음 판 이후 권장 | 앱, RPi |
 | SECR-03 | 중간 | 앱 업데이트로 배포하는 APK가 디버그 빌드 | 구현(ed2b9f5), 실기 전: 앱 업데이트 묶음을 release 빌드(같은 서명 키)로. 운영 중 USB 디버깅 끔(OPS-09) | 앱 |
-| SECR-04 | 중간 | 자체 CA에 이름 제약이 없음 | 교체하기로 함(사용자 결정): CA에 LAN 대역 이름 제약을 넣어 다시 만들고 스마트폰마다 CA 재설치. RPi 담당이 절차 준비(이름 제약, `rotate-ca`, 18e1a67), 실행 시점은 TBD-19. 앞으로 집 밖 접속은 VPN으로 인가된 사용자만 하는 방향(SEC-01, 집 안 LAN은 VPN 없이) | RPi, 사용자 |
+| SECR-04 | 중간 | 자체 CA에 이름 제약이 없음 | 교체하기로 함(사용자 결정). 절차 준비 완료(18e1a67, cbbc0aa, OPS-13). 실행 시점은 TBD-19. 앞으로 집 밖 접속은 VPN으로 인가된 사용자만 하는 방향(SEC-01, 집 안 LAN은 VPN 없이) | RPi, 사용자 |
 | SECR-05 | 중간 | 로그인 전 요청으로 RPi 자원 고갈(scrypt 동시 실행, 스레드 상한·유휴 시간 제한 없음) | 구현(18e1a67, 배포): PRT-14 | RPi |
 | SECR-06 | 중간 | RPi에서 비밀번호 없이 sudo가 통과함(점검 시점) | 조치하기로 함(사용자 결정). 원인 확인 중. 센서 프로젝트와 같이 쓰는 전역 설정이라 사용자가 직접 바꾸고, 홈캠 쪽은 바꾸지 않음 | 사용자 |
 | SECR-07 | 낮음 | 세션 서명 키가 비밀번호 해시에서 나옴. 로그아웃 기록이 재시작에 사라짐 | 구현(18e1a67, 배포): PRT-15. 다시 로그인 실기 확인. 기기별 목록은 보류 | RPi |
-| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 드라이버 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 응답에 HMAC 서명을 붙이기로 함(사용자 결정), RPi·드라이버 담당이 IFH를 정하는 중 | 드라이버, RPi |
+| SECR-08 | 낮음 | 허브 경로 평문 위장으로 가짜 감지, 드라이버가 응답 크기를 제한하지 않음 | 드라이버 응답 크기 상한 16KB와 필드 검사는 조치함(38de036, DRV-05). 허브 HMAC 서명은 RPi 구현(cbbc0aa, IFH-07), 드라이버 쪽 구현 대기. `require_sig`를 켜기 전까지는 예전 방식도 받음 | 드라이버, RPi |
 | SECR-09 | 낮음 | 로그인 실패 로그에 IP 없음, 로그가 재부팅에 사라짐 | 구현(18e1a67, 배포): 일반 로그에 IP, 영구 보관은 SRV-11 | RPi |
 | SECR-10 | 낮음 | 설치 스크립트의 ufw 허브 포트 기본값이 센서 포트 | 조치 완료(18e1a67): 설정 파일 포트를 읽고 8080이면 멈춤. RPi ufw 확인: 홈캠 규칙은 8443·8081만, 8080은 센서 수집기 규칙만 | RPi |
 | SECR-11 | 참고 | RPi 설정 파일 소유자가 서비스 계정 | 구현(18e1a67, 배포): `root:homecam 0640`(PRT-10) | RPi |
@@ -983,6 +1000,7 @@ flowchart LR
 | OPS-10 | 공기계 재부팅 뒤 확인 | 재부팅 뒤 사람이 공기계 잠금을 한 번 풀고 동작을 확인한다. Samsung 자동 재부팅은 끈다. 세부는 아래 | REL-01 |
 | OPS-11 | 공기계 분실 때 토큰 교체 | 공기계를 잃어버리면 공기계 토큰을 바꾸고 허용 주소를 다시 정한다. 세부는 아래 | SEC-05 |
 | OPS-12 | 웹 비밀번호 운영 권고 | 웹 비밀번호는 길게 정한다. 로그인 CAPTCHA는 넣지 않으므로(사용자 결정) 자동 대입은 비밀번호 길이와 로그인 실패 제한(PRT-14)으로 막는다. 세부는 아래 | SEC-02 |
+| OPS-13 | 자체 CA 교체 절차 | 백업 → 허용 범위 설정 → 설치 → `rotate-ca` → 재시작 → 스마트폰마다 새 CA 설치·옛 CA 삭제 → 옛 파일 삭제. 세부는 아래 | SEC-07 |
 
 **OPS-10 공기계 재부팅 뒤 확인** (사용자 결정, 앱 담당 검토 반영)
 - 언제: 정전, 시스템 업데이트 등으로 공기계가 다시 켜진 뒤
@@ -1002,6 +1020,17 @@ flowchart LR
 - 웹 비밀번호는 길게 정한다. 예: 서로 관계없는 단어 4개 이상을 이은 문장형 비밀번호. 다른 서비스에서 쓰는 비밀번호는 다시 쓰지 않는다
 - 비밀번호 관리자에 보관한다(PRT-10). 바꾸는 법은 `rpi-server/README.md` 5.10절. 바꾸면 모든 기기의 세션이 끊긴다(PRT-15)
 - 로그인 CAPTCHA는 넣지 않는다(사용자 결정). LAN 전용이고, IP별·전체 로그인 실패 제한과 scrypt가 자동 대입을 막는다(PRT-14). 자체 CAPTCHA는 OCR에 뚫릴 수 있고, Google reCAPTCHA는 외부로 정보를 보낸다
+
+**OPS-13 자체 CA 교체 절차** (SECR-04, RPi 담당 준비 cbbc0aa. 원문 `rpi-server/README.md` 8장. 실제 교체는 TBD-19)
+```mermaid
+flowchart LR
+  A[백업] --> B[ca_permitted 설정] --> C[install] --> D[rotate-ca] --> E[restart]
+  E --> F[스마트폰마다 새 CA 설치, 옛 CA 삭제] --> G[옛 파일 삭제]
+  E -. 문제 .-> R[백업 풀고 restart]
+```
+- `rotate-ca`는 예전 CA를 `.old-날짜`로 남기고 새 CA와 서버 인증서를 만든다. `show`가 이름 제약 여부를 보인다
+- 되돌리기: 백업을 풀고 서비스를 재시작한다
+- VPN 대비: 나중에 집 밖 접속을 VPN으로 할 계획이면(SEC-01) VPN 대역과 이름을 `ca_permitted`·`ca_permitted_names`에 미리 넣어 두면 CA를 다시 바꾸지 않아도 된다
 
 **OPS-08 구현 상황**
 - 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
@@ -1228,7 +1257,7 @@ flowchart LR
 | ID | 내용 | 관련 | 정할 때 |
 |---|---|---|---|
 | TBD-17 | 사생활 모드 스위치를 별도 컴포넌트로 둘지, 자식 기기로 만들지 | DRV-10, ST-03 | 실기기 시험(RT-70~RT-73) 뒤 |
-| TBD-19 | 자체 CA 교체(SECR-04, 사용자 결정) 실행 시점. 스마트폰마다 CA 재설치가 필요함. CA 키를 RPi 밖에 둘지도 함께 정함 | PRT-11, THR-03 | PM이 사용자와 정함 |
+| TBD-19 | 자체 CA 교체(SECR-04, 사용자 결정) 실행 시점. 스마트폰마다 CA 재설치가 필요함. CA 키를 RPi 밖에 둘지, VPN 대역을 허용 범위에 미리 넣을지도 함께 정함(OPS-13) | PRT-11, THR-03 | PM이 사용자와 정함 |
 
 ## 10. 변경 이력
 | 판 | 날짜 | 기준 요구사항 | 내용 |
@@ -1341,6 +1370,7 @@ flowchart LR
 | d106 | 2026-12-05 | v47 | 허브 포트 설정 기본값 8081(18e1a67, PM 결정 변경). CAM-08·REL-01 재부팅 뒤 잠금 해제 1회 필요(사용자 결정), OPS-10 재부팅 뒤 확인, OPS-11 공기계 분실 때 토큰 교체, 6.1절 받아들인 위험, 대응표 |
 | d107 | 2026-12-05 | v47 | SEC-09·SRV-11 감사 로그 실기 합격, RPi 보안 조치 18e1a67 배포, SECR-10 확인 완료, 8.3절 기록 |
 | d108 | 2026-12-05 | v48 | OPS-12 웹 비밀번호 운영 권고(길게 정함), 로그인 CAPTCHA 넣지 않음(사용자 결정), 대응표 SEC-02 |
+| d109 | 2026-12-05 | v49 | IFH-07 허브 HMAC 서명(1회용 nonce, `require_sig`), IFH-01 `nonce`, PRT-05. SRV-11 날짜별 내려받기·공기계 접속 기록 합치기·거절 경고. OPS-13 자체 CA 교체 절차. 6.1·6.2절 상태, TBD-19 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
@@ -1395,9 +1425,9 @@ flowchart LR
 | SEC-02 | SRV-02, IFW-04, PRT-02, PRT-14, PRT-15, PRT-16, OPS-12 | |
 | SEC-03 | 1.1절, STO-21, PRT-06 | |
 | SEC-04 | ARC-06, IFH-03, PRT-03, PRT-04 | |
-| SEC-05 | DRV-04, IFH-02, IFH-04, PRT-05, PRT-10, OPS-11 | |
+| SEC-05 | DRV-04, IFH-02, IFH-04, IFH-07, PRT-05, PRT-10, OPS-11 | |
 | SEC-06 | 1.1절, PRT-01 | |
-| SEC-07 | SRV-02, IFW-04, PRT-11, PRT-12, PRT-16 | |
+| SEC-07 | SRV-02, IFW-04, PRT-11, PRT-12, PRT-16, OPS-13 | |
 | SEC-08 | PRT-13, RT-36 | 권장. 허브 HTTP 포트는 그대로 |
 | SEC-09 | SRV-11, THR-01~THR-05 | 권장. 사용자 요청. 실기 합격 |
 | REL-01 | CAM-08, SRV-08, OPS-01, OPS-10 | 재부팅 뒤 잠금 해제 1회 필요 |

@@ -7,6 +7,11 @@
 
 ## 2026-12-05
 
+### 허브 서명, 감사 로그 보강, CA 교체 절차 (requirements v49, design d109, RPi 담당)
+- [RPi] 허브 HMAC 서명 IFH-07(1회용 nonce, `require_sig` 기본 false). 드라이버 쪽 구현 대기(cbbc0aa)
+- [RPi] 감사 로그 날짜별 내려받기, 공기계 접속 기록 합치기, 공기계 거절 경고. pytest 83 passed
+- [RPi] 자체 CA 교체 절차 OPS-13(실행은 TBD-19)
+
 ### 로그인 CAPTCHA 넣지 않음 (requirements v48, design d108)
 - [사용자] 로그인 CAPTCHA는 넣지 않음. 로그인 실패 제한과 scrypt로 충분하고, reCAPTCHA는 외부로 정보를 보냄. 웹 비밀번호를 길게 정하라는 운영 권고 OPS-12 추가
 
