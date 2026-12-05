@@ -162,6 +162,20 @@ class ServerTest(unittest.TestCase):
         s, j, _ = self.req("PUT", "/api/view", {"rotation": 0}, js)
         self.assertEqual(j, {"rotation": 0})
 
+    def test_web_diag_logged(self):
+        # 첫 화면 진단: 로그인한 화면만, INFO 한 줄(제어 문자 없음), 크기 제한
+        self.assertEqual(self.req("POST", "/api/diag", {"x": 1}, {"Content-Type": "application/json"})[0], 401)
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        with self.assertLogs("homecam.server", "INFO") as cm:
+            s, _, _ = self.req("POST", "/api/diag", {"ua": "시험\n브라우저", "timing": {"playing": 1.2}}, js)
+        self.assertEqual(s, 200)
+        line = [m for m in cm.output if "웹 진단" in m][0]
+        self.assertNotIn("\n", line)
+        self.assertIn('"playing":1.2', line)
+        s, _, _ = self.req("POST", "/api/diag", {"x": "a" * 20000}, js)
+        self.assertEqual(s, 413)
+
     def test_login_wrong_password(self):
         s, _, _ = self.req("POST", "/api/login", {"password": "nope"}, {"Content-Type": "application/json"})
         self.assertEqual(s, 401)

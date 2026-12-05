@@ -49,6 +49,10 @@ HOST_HEADER = re.compile(r"^[A-Za-z0-9.\-]{1,253}(:\d{1,5})?$|^\[[0-9A-Fa-f:.]{2
 TLS_HANDSHAKE_TIMEOUT_S = 10
 PLAIN_REDIRECT_TIMEOUT_S = 5     # HTTPS 포트에 온 평문 HTTP 요청의 머리를 읽는 시간 한도
 PLAIN_REDIRECT_MAX_HEAD = 8192
+DIAG_MAX_BYTES = 16 * 1024      # 웹 진단 본문 한도
+DIAG_LOG_CHARS = 6000
+DIAG_WINDOW_S = 600              # 10분에 DIAG_MAX_PER_WINDOW 번까지만 로그에 남긴다
+DIAG_MAX_PER_WINDOW = 20
 REQUEST_PATH = re.compile(r"^/[!-~]{0,2047}$")   # 공백·제어 문자 없는 경로
 
 
@@ -99,6 +103,8 @@ class App:
         self.events = CameraEvents(self.cam, self.state)
         self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
         self.view = ViewPrefs(Path(cfg.state_dir) / "view.json" if cfg.state_dir else None)
+        self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
+        self.diag_lock = threading.Lock()
         # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
         self.ota = Ota(self.cam, self.state, Path(cfg.state_dir) / "ota" if cfg.state_dir else None)
         self.events.on_connect = self.ota.on_connect
@@ -328,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
             # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
             return self.send_json(200, {**st, "view": app.view.get(), "ota": app.ota.web_status(st["camera"])})
+        if path == "/api/diag" and method == "POST":
+            return self.web_diag()
         if path == "/api/view":
             if method == "GET":
                 return self.send_json(200, app.view.get())
@@ -398,6 +406,25 @@ class Handler(BaseHTTPRequestHandler):
         relay = self.app.live.get("lq")
         if relay is not None:
             relay.warm()
+
+    def web_diag(self):
+        """웹 화면이 보낸 첫 화면 진단(단계별 시간, video 이벤트, 브라우저 종류)을 INFO 로그에 한 줄로 남긴다.
+        로그인한 화면만 보낸다. 크기·횟수를 제한하고, 제어 문자는 지운다."""
+        body = self.read_json(DIAG_MAX_BYTES)
+        if body is None:
+            return
+        now = time.monotonic()
+        with self.app.diag_lock:
+            times = [t for t in self.app.diag_times if now - t < DIAG_WINDOW_S]
+            ok = len(times) < DIAG_MAX_PER_WINDOW
+            if ok:
+                times.append(now)
+            self.app.diag_times = times
+        if ok:
+            text = json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+            text = re.sub(r"[\x00-\x1f\x7f]", " ", text)[:DIAG_LOG_CHARS]
+            log.info("웹 진단: %s", text)
+        self.send_json(200, {"ok": True})
 
     def cam_json(self, method: str, cam_path: str, body=None, params=None):
         try:

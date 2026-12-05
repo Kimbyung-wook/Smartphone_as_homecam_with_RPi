@@ -61,8 +61,61 @@ document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("
   if (b.dataset.tab === "status") refreshStatus();
 }));
 
+// ---------------- 첫 화면 진단 ----------------
+// 스마트폰 콘솔을 볼 수 없으므로, 페이지를 연 뒤 DIAG_SEND_S 초에 실시간 영상 단계·이벤트를 RPi 로그로 한 번 보낸다.
+// 비밀값·쿠키·주소는 담지 않는다(시각, 상태, 브라우저 종류만). 페이지마다 한 번
+const DIAG_SEND_S = 20, DIAG_MAX_EVENTS = 60;
+const diag = {
+  ev: [], info: {}, sent: false,
+  add(kind, detail) {
+    if (this.sent || this.ev.length >= DIAG_MAX_EVENTS) return;
+    const e = { t: +(performance.now() / 1000).toFixed(2), k: kind };
+    const v = document.getElementById("video");
+    if (v) {
+      e.rs = v.readyState; e.ct = +v.currentTime.toFixed(2);
+      const b = v.buffered;
+      if (b.length) e.buf = [+b.start(0).toFixed(2), +b.end(b.length - 1).toFixed(2), b.length];
+    }
+    if (player.ms) e.ms = player.ms.readyState;
+    if (detail) Object.assign(e, detail);
+    this.ev.push(e);
+  },
+  send() {
+    if (this.sent) return;
+    const nav = performance.getEntriesByType("navigation")[0];
+    const r2 = (x) => (x == null ? null : +(x / 1000).toFixed(3));
+    const res = performance.getEntriesByType("resource")
+      .filter((x) => /\/(app\.js|style\.css|theme\.js|api\/live|api\/state)/.test(x.name))
+      .slice(0, 12)
+      .map((x) => ({
+        n: new URL(x.name).pathname, start: r2(x.startTime), conn: r2(x.connectEnd - x.connectStart),
+        ttfb: r2(x.responseStart - x.startTime), dur: r2(x.duration), p: x.nextHopProtocol,
+      }));
+    const c = navigator.connection;
+    const body = {
+      ua: navigator.userAgent.slice(0, 200), vis: document.visibilityState,
+      timing: player.timing ? player.timing.T : null, info: this.info,
+      nav: nav ? { conn: r2(nav.connectEnd - nav.connectStart), ttfb: r2(nav.responseStart),
+        dcl: r2(nav.domContentLoadedEventEnd), p: nav.nextHopProtocol } : null,
+      net: c ? { type: c.effectiveType, down: c.downlink, rtt: c.rtt } : null,
+      res, ev: this.ev,
+    };
+    this.sent = true;
+    fetch("/api/diag", {
+      method: "POST", credentials: "same-origin", keepalive: true,
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }).catch(() => {});
+  },
+};
+setTimeout(() => diag.send(), DIAG_SEND_S * 1000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) diag.send(); });   // 그 전에 나가도 남긴다
+
 // ---------------- 플레이어 ----------------
 const video = $("video");
+for (const k of ["waiting", "stalled", "playing", "pause", "emptied", "abort", "seeking", "canplay", "loadeddata"]) {
+  video.addEventListener(k, () => diag.add(k));
+}
+video.addEventListener("error", () => diag.add("error", { code: video.error && video.error.code, msg: video.error && String(video.error.message).slice(0, 120) }));
 const player = {
   mode: "live",         // live | lq | hq
   liveQ: "lq",          // 실시간 화질. 기본 저화질, 웹 화면에서 고화질로 바꿀 수 있다
@@ -86,6 +139,7 @@ const player = {
   },
 
   async live() {
+    diag.add("live", { q: this.liveQ, vis: document.visibilityState });
     this.stopLive();
     this.mode = "live"; this.seg = null; this.ev = null;
     video.removeAttribute("src"); video.load();
@@ -113,18 +167,24 @@ const player = {
     }
     if (gen !== this.gen) { ctl.abort(); return; }
     mark("response");
+    diag.add("response", { status: r.status });
     if (r.status !== 200) {
       const j = await r.json().catch(() => ({}));
       return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
     }
     const mime = r.headers.get("X-Homecam-Mime") || "";
-    if (!MS.isTypeSupported(mime)) { ctl.abort(); this.setMsg(`이 브라우저가 재생할 수 없는 형식입니다 (${mime})`); return; }
+    const supported = MS.isTypeSupported(mime);
+    diag.info.mime = mime; diag.info.mse = MS === window.MediaSource ? "MediaSource" : "ManagedMediaSource";
+    diag.info.supported = supported;
+    if (!supported) { ctl.abort(); this.setMsg(`이 브라우저가 재생할 수 없는 형식입니다 (${mime})`); return; }
     const ms = new MS();
+    this.ms = ms;
     video.disableRemotePlayback = true;
     video.srcObject = null;
     this.objUrl = URL.createObjectURL(ms);
     video.src = this.objUrl;
     await new Promise((res) => ms.addEventListener("sourceopen", res, { once: true }));
+    diag.add("sourceopen", { gen: gen === this.gen });
     if (gen !== this.gen) return;
     const sb = ms.addSourceBuffer(mime);
     sb.mode = "segments";
@@ -162,11 +222,12 @@ const player = {
       const b = video.buffered;
       // 처음에는 받은 끝보다 버퍼 목표만큼 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
       const target = liveTarget(gaps);
-      if (b.length) mark("frame");
+      if (b.length && this.timing.T.frame == null) { mark("frame"); diag.add("frame"); }
       if (!started && b.length && b.end(b.length - 1) - b.start(0) >= Math.min(target, 0.5)) {
         started = true;
         video.currentTime = Math.max(b.start(0), b.end(b.length - 1) - target);
-        video.play().catch(() => {});
+        diag.add("start");
+        video.play().catch((e) => diag.add("play-fail", { name: e.name }));
       }
       pump();
     });
@@ -176,7 +237,9 @@ const player = {
         const { value, done } = await reader.read();
         if (done || gen !== this.gen) break;
         pending.push(value);
+        if (this.timing.T.data == null) diag.add("data", { bytes: value.byteLength });
         mark("data");
+        diag.info.bytes = (diag.info.bytes || 0) + value.byteLength;
         const now = performance.now() / 1000;
         if (lastAt) gaps.push({ t: now, d: now - lastAt });
         lastAt = now;
@@ -185,12 +248,13 @@ const player = {
         if (pending.length > 200) { this.scheduleRetry("실시간 영상이 밀려 다시 연결 중…"); break; }
         pump();
       }
-    } catch (_) { /* 끊김 */ }
+    } catch (e) { diag.add("read-end", { name: e && e.name }); }
     if (gen === this.gen) this.scheduleRetry("실시간 영상이 끊겼습니다. 다시 연결 중…");
   },
 
   scheduleRetry(msg) {
     if (this.mode !== "live") return;
+    diag.add("retry", { msg });
     this.setMsg(msg);
     this.gen++;
     if (this.abort) { this.abort.abort(); this.abort = null; }
