@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### 시작 이유 진단 값 구현 (design d114)
+- [앱] `start_reason` 구현 8847c57, 공기계 배포 전
+
 ### 시작 이유 진단 값 (design d113)
 - [PM·앱] IFC-05 status에 `start_reason` 추가 채택(다음 앱 판, 앱 커밋 전)
 
