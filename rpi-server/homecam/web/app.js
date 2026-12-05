@@ -62,13 +62,15 @@ document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("
 }));
 
 // ---------------- 첫 화면 진단 ----------------
-// 스마트폰 콘솔을 볼 수 없으므로, 페이지를 연 뒤 DIAG_SEND_S 초에 실시간 영상 단계·이벤트를 RPi 로그로 한 번 보낸다.
-// 비밀값·쿠키·주소는 담지 않는다(시각, 상태, 브라우저 종류만). 페이지마다 한 번
-const DIAG_SEND_S = 20, DIAG_MAX_EVENTS = 60;
+// 스마트폰 콘솔을 볼 수 없으므로 페이지 탐색·리소스·실시간 영상 단계를 RPi 로그로 보낸다(페이지마다 두 번).
+// 1) "load": 페이지를 불러온 직후(TLS 연결·페이지 로드가 오래 걸렸는지)
+// 2) "play": 첫 재생 1초 뒤. 첫 재생이 DIAG_NO_PLAY_S 초 안에 없으면 "timeout"으로 보낸다. 그 전에 화면을 떠나면 "leave"
+// 비밀값·쿠키·주소는 담지 않는다(시각, 상태, 브라우저 종류만)
+const DIAG_NO_PLAY_S = 15, DIAG_MAX_EVENTS = 60;
 const diag = {
-  ev: [], info: {}, sent: false,
+  ev: [], info: {}, done: false, loadSent: false, timer: null,
   add(kind, detail) {
-    if (this.sent || this.ev.length >= DIAG_MAX_EVENTS) return;
+    if (this.done || this.ev.length >= DIAG_MAX_EVENTS) return;
     const e = { t: +(performance.now() / 1000).toFixed(2), k: kind };
     const v = document.getElementById("video");
     if (v) {
@@ -80,35 +82,70 @@ const diag = {
     if (detail) Object.assign(e, detail);
     this.ev.push(e);
   },
-  send() {
-    if (this.sent) return;
+  // 탐색·리소스 시각은 페이지 시작(0)부터 초 단위. 연결을 다시 쓰면 connect·tls 는 0 이다
+  timings(x) {
+    const s = (v) => (v ? +(v / 1000).toFixed(3) : 0);
+    return {
+      start: s(x.startTime), dns: s(x.domainLookupEnd - x.domainLookupStart),
+      connect: s(x.connectEnd - x.connectStart),
+      tls: x.secureConnectionStart > 0 ? s(x.connectEnd - x.secureConnectionStart) : 0,
+      req: s(x.requestStart), ttfb: s(x.responseStart), end: s(x.responseEnd), p: x.nextHopProtocol,
+    };
+  },
+  body(stage) {
     const nav = performance.getEntriesByType("navigation")[0];
-    const r2 = (x) => (x == null ? null : +(x / 1000).toFixed(3));
     const res = performance.getEntriesByType("resource")
       .filter((x) => /\/(app\.js|style\.css|theme\.js|api\/live|api\/state)/.test(x.name))
       .slice(0, 12)
-      .map((x) => ({
-        n: new URL(x.name).pathname, start: r2(x.startTime), conn: r2(x.connectEnd - x.connectStart),
-        ttfb: r2(x.responseStart - x.startTime), dur: r2(x.duration), p: x.nextHopProtocol,
-      }));
+      .map((x) => ({ n: new URL(x.name).pathname + new URL(x.name).search, ...this.timings(x) }));
     const c = navigator.connection;
-    const body = {
-      ua: navigator.userAgent.slice(0, 200), vis: document.visibilityState,
+    let login = null;   // 바로 앞의 로그인 화면 연결 시간(login.js 가 남김)
+    try {
+      login = JSON.parse(sessionStorage.getItem("homecam.loginNav") || "null");
+      if (login && Date.now() - login.at > 10 * 60 * 1000) login = null;
+      if (login) delete login.at;
+    } catch (_) { login = null; }
+    return {
+      stage, ua: navigator.userAgent.slice(0, 200), vis: document.visibilityState, login,
       timing: player.timing ? player.timing.T : null, info: this.info,
-      nav: nav ? { conn: r2(nav.connectEnd - nav.connectStart), ttfb: r2(nav.responseStart),
-        dcl: r2(nav.domContentLoadedEventEnd), p: nav.nextHopProtocol } : null,
+      nav: nav ? { ...this.timings(nav), type: nav.type, redirects: nav.redirectCount,
+        dcl: +(nav.domContentLoadedEventEnd / 1000).toFixed(3), load: +(nav.loadEventEnd / 1000).toFixed(3) } : null,
       net: c ? { type: c.effectiveType, down: c.downlink, rtt: c.rtt } : null,
       res, ev: this.ev,
     };
-    this.sent = true;
-    fetch("/api/diag", {
-      method: "POST", credentials: "same-origin", keepalive: true,
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    }).catch(() => {});
+  },
+  post(stage) {
+    const data = JSON.stringify(this.body(stage));
+    const blob = new Blob([data], { type: "application/json" });
+    if (!(navigator.sendBeacon && navigator.sendBeacon("/api/diag", blob))) {
+      fetch("/api/diag", { method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "Content-Type": "application/json" }, body: data }).catch(() => {});
+    }
+  },
+  sendLoad() {
+    if (this.loadSent || this.done) return;
+    this.loadSent = true;
+    this.post("load");
+  },
+  finish(stage) {
+    if (this.done) return;
+    this.post(stage);
+    try { sessionStorage.removeItem("homecam.loginNav"); } catch (_) { /* 없음 */ }
+    this.done = true;
+    clearTimeout(this.timer);
+  },
+  played() {
+    if (this.done || this.timer === "play") return;
+    clearTimeout(this.timer);
+    this.timer = "play";
+    setTimeout(() => this.finish("play"), 1000);
   },
 };
-setTimeout(() => diag.send(), DIAG_SEND_S * 1000);
-document.addEventListener("visibilitychange", () => { if (document.hidden) diag.send(); });   // 그 전에 나가도 남긴다
+window.addEventListener("load", () => setTimeout(() => diag.sendLoad(), 100));
+diag.timer = setTimeout(() => diag.finish("timeout"), DIAG_NO_PLAY_S * 1000);
+document.addEventListener("visibilitychange", () => {   // 그 전에 화면을 떠나도 남긴다
+  if (document.hidden) { diag.sendLoad(); diag.finish("leave"); }
+});
 
 // ---------------- 플레이어 ----------------
 const video = $("video");
@@ -300,6 +337,7 @@ video.addEventListener("playing", () => {
   const tm = player.timing;
   if (player.mode !== "live" || !tm || tm.gen !== player.gen || tm.T.playing != null) return;
   tm.mark("playing");
+  diag.played();
   const T = tm.T;
   window.homecamLiveTiming = T;
   console.info(`실시간 첫 화면: 페이지 열고 ${(T.page + T.playing).toFixed(2)}초, 연결 요청부터 ${T.playing}초 ` +
