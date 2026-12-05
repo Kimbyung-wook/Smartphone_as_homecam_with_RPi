@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d112)
+# 공기계 홈캠 설계 (d113)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -584,7 +584,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 다음 앱 판, 앱 구현 커밋 전) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -1261,7 +1261,7 @@ flowchart LR
   - release 확인: debuggable 아님, RPi가 보낸 APK와 빌드 결과 해시 같음. debug에서 release로 바꿔도 설정·렌즈 목록·저장 자세 유지(SECR-03)
   - SECR-02: RPi가 허용 IP로 기억되고 RPi를 거친 요청 성공
   - 앱 업데이트 뒤 다시 붙기까지 약 2분(0.3.1 때 약 3초). RPi는 10초 간격으로 재시도했고, 공기계 서비스가 늦게 시작됨. 설치 직후 자동 재시작이 안 되고 사용자가 앱을 열 때 시작된 것으로 추정. 사용자 확인 대기
-    - 앱 담당 제안(PM 결정 전): status에 시작 이유 진단 필드(`start_reason`)를 넣어 다음 업데이트부터 원인을 가림
+    - 채택, 다음 앱 판(PM 결정): status에 시작 이유 진단 필드 `start_reason`(IFC-05)을 넣어 다음 업데이트부터 원인을 가림
   - 전면 렌즈(누운 상태, 저장 자세 0): `upright_rotation` 270(센서 방향 270 − 자세 0). 후면 광각은 90. 전면 영상이 실제로 똑바로 보이는지는 웹 화면으로 사람이 봐야 함(미확인)
   - 자세 90·180·270의 값은 사용자가 공기계를 세워 줘야 잴 수 있음(미측정)
   - 전력·온도(충전 중, 10분, 1분 간격): 과열 단계 1, 배터리 35.0~35.6℃로 오르지 않음, 저화질 24fps 안정, 고화질 켜짐. 충전 중이라 소비 전력은 알 수 없음. 완충 뒤 다시 재기 권장
@@ -1393,6 +1393,7 @@ flowchart LR
 | d110 | 2026-12-05 | v49 | PRT-04·OPS-11·SECR-02: RPi 주소 DHCP 예약 고정이 공기계 허용 IP의 전제(사용자 확인). 8.3절 cbbc0aa 배포 기록 |
 | d111 | 2026-12-05 | v49 | IFH-07 드라이버 쪽(1025572, 0.3.3): 토큰 평문 전송 제거, 서명 검증, 쓰기 nonce 사용, 토큰 불일치 때 조회부터 실패. DRV-04·DRV-07, 시험 78개, 6.1·6.2절 상태 |
 | d112 | 2026-12-05 | v49 | 앱 0.3.3 release 실기 측정(8.3절, SECR-02·03 실기 확인, 업데이트 뒤 재연결 약 2분, 전면 렌즈 회전 값, 온도). IFH-07·SECR-08 상태: 드라이버 허브 설치됨, 기기 설정 전 |
+| d113 | 2026-12-05 | v49 | IFC-05 `start_reason`(boot/update/restart/manual) 진단 값 채택(PM 결정, 다음 앱 판). 8.3절 제안 표시 정리 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
