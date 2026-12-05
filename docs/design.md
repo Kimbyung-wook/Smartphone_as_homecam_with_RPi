@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d116)
+# 공기계 홈캠 설계 (d117)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v49
@@ -291,11 +291,11 @@ flowchart LR
     - 진단 설정 `[log] live_debug`(기본 false): 켜면 시청 연결 하나하나의 시작·끝(끝 이유, 시간, 평균 Mbps)을 로그에 남긴다. 끊김 원인을 조사할 때만 켠다
   - 영상통화: RPi는 시그널링 중계, 로그인 확인, `call_enabled` 확인만 한다. 미디어는 스마트폰과 공기계가 직접 주고받는다
 - IFC 클라이언트(3.1절 합의안 기준): RPi가 공기계 `/events/stream`(SSE)에 붙는다. 공기계 주소는 설정 `camera.base_url`(DHCP 예약 고정)
-  - 다시 붙기(RPi 담당, 822f908, 배포 중): 끊기면 최대 10초 간격으로 다시 시도한다
+  - 다시 붙기(RPi 담당, 822f908, 배포됨): 끊기면 최대 10초 간격으로 다시 시도한다
     - 연결 시도 시간 한도는 `camera.request_timeout_s`(기본 4초). 연결 뒤 이벤트 스트림 읽기 한도 20초는 그대로
     - 다시 붙으면 일반 로그에 끊긴 시간, 실패 횟수, 마지막 실패 이유를 남기고, 감사 로그 공기계 연결 이벤트에 `down_s`, `tries`, `last_fail`을 넣는다
     - 30초 넘게 못 붙으면 1분에 한 번 "다시 붙는 중" 로그를 남긴다
-  - 앱 시작 이유(IFC-05 `start_reason`, PM 결정, RPi 커밋 전)
+  - 앱 시작 이유(IFC-05 `start_reason`, PM 결정, RPi fd7e0ec, 배포 전)
     - 공기계 상태에서 `start_reason`(boot/update/restart/manual)을 받는다
     - 웹 상태 탭 공기계 칸에 "앱 시작 이유" 줄: 공기계 부팅, 앱 업데이트, 앱 다시 시작, 직접 켬. 필드가 없는 옛 앱이면 줄을 숨긴다
 - 담당 결정
@@ -334,7 +334,7 @@ flowchart LR
   - 조회: 실시간 시청 시작·끝(화질, 초, 바이트, 끝난 이유). 녹화 보기는 같은 세션의 같은 녹화를 30분에 한 번. 썸네일은 세션마다 30분에 한 번. 타임라인 조회는 기간(`frm`, `to`)을 세션·기간마다 10분에 한 번. CA 인증서 내려받기, 감사 로그 내려받기
   - 변경: 공기계 설정 변경(`changes`: 바뀐 키의 전·후 값. 이름에 token·pass·secret·key가 든 키는 `***`), 화면 회전 변경, 통화 시작·끊기, 통화 허용 만료로 꺼짐
   - 허브: 접근 거부(10분에 한 번), 토큰 틀림(1분에 한 번), 허브의 통화 켜기. 정상 조회는 남기지 않는다
-  - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`(822f908). `start_reason`은 연결 직후 상태를 읽은 뒤 기록하고, 옛 앱이거나 못 읽으면 null(커밋 전)), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
+  - 공기계: 연결(`cam_connected`: `down_s`, `tries`, `last_fail`(822f908). `start_reason`은 연결 직후 상태를 읽은 뒤 기록하고, 옛 앱이거나 못 읽으면 null(fd7e0ec, 배포 전)), 끊김(이유), 공기계가 RPi를 거절함(`cam_auth_rejected`: 401 토큰, 403 `ip_not_allowed`, 429 `too_many_failures`. 10분에 한 번)
   - 공기계 쪽 접속 기록(SSE `access`의 `ts_ms`·`ip`·`method`·`path`·`status`·`result`, `port`=`cam`): 성공은 IP마다 하루 한 번(`cam_access_ok`), 실패는 `cam_access`(같은 IP·결과·경로는 1분에 한 번). 형식이 틀리면 버린다
   - 허브 서명 실패(`hub_sig_bad`, IFH-07)
   - 앱 업데이트: 게시, 승인, 제공, APK 전송(결과), 실패(`error`), 설치됨
@@ -343,7 +343,7 @@ flowchart LR
 - 웹: 상태 탭 "최근 접속 기록" 카드
   - 분류 필터: 전체, 로그인, 시청, 변경, 거부, 기기
   - 거부와 실패는 빨간색으로 보인다
-  - 공기계 연결 항목에 "끊긴 지 N초 · N번 실패(마지막 이유)"와 앱 시작 이유를 보인다(커밋 전)
+  - 공기계 연결 항목에 "끊긴 지 N초 · N번 실패(마지막 이유)"와 앱 시작 이유를 보인다(fd7e0ec, 배포 전)
   - "위변조 확인" 버튼: "이상 없음(N줄)"이나 문제 위치를 보인다
   - 체인 끝 표시, 내려받기 날짜 선택(전체 또는 날짜별)과 "기록 내려받기" 버튼. 고른 날의 "마지막 N번 · 해시 앞 16자 · 크기"를 보인다
   - 목적: 파일을 통째로 지우거나 끝을 잘라 내는 것은 해시 체인으로 막지 못한다. 사용자가 사본을 따로 보관하고 날짜별 마지막 해시와 대조한다
@@ -592,7 +592,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, 커밋 전) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 구현 8847c57, 공기계 배포 전. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포 전) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -893,7 +893,7 @@ sequenceDiagram
 |---|---|---|---|
 | PRT-01 | 외부 노출 없음 | 포트포워딩, 외부 웹훅 없음. 집 밖 접속은 보류(VPN 전용 예정) | SEC-06, SEC-01, VIEW-02 |
 | PRT-02 | 웹 로그인 | 웹 화면과 영상 주소에 로그인 | SEC-02 |
-| PRT-03 | 허브 경로 제한 | `/hub/`는 허브 IP만. 앱 허용 목록, systemd, ufw 세 겹. `install.sh`는 ufw 규칙만 넣으므로 사용자가 SSH(22)를 집 대역에 먼저 열고 `ufw enable`을 해야 세 겹이 다 동작함 | SEC-04 |
+| PRT-03 | 허브 경로 제한 | `/hub/`는 허브 IP만. RPi 설정 `[hub] allow`에는 SmartThings 허브의 IP를 적는다(RPi 자신의 IP가 아님). 앱 허용 목록, systemd, ufw 세 겹. `install.sh`는 ufw 규칙만 넣으므로 사용자가 SSH(22)를 집 대역에 먼저 열고 `ufw enable`을 해야 세 겹이 다 동작함 | SEC-04 |
 | PRT-04 | 고정 주소 | 허브, RPi, 공기계 주소를 공유기 DHCP 예약으로 고정(RPi는 사용자 확인 2026-12-05). 허브 IP 제한과 공기계 허용 IP(SECR-02)의 전제. 공기계는 Android Wi-Fi 설정에서 무작위 MAC을 끈 뒤 예약 | SEC-04 |
 | PRT-05 | 쓰기 토큰 | `POST /hub/call-enable`은 토큰을 키로 한 HMAC 서명(1회용 nonce, IFH-07). 넘어가는 동안 `X-Hub-Token` 헤더도 받음. 평문 HTTP이므로 홈캠 전용 값, 재사용 금지 | SEC-05 |
 | PRT-06 | 데이터 범위 | 녹화는 집 안에만. SmartThings에는 상태값만 | SEC-03 |
@@ -1067,6 +1067,9 @@ flowchart LR
   - PRT-03의 세 겹 제한 중 ufw 단이 이 RPi에서 실제로 동작한다
 - `apt full-upgrade`는 하지 않는다
 - 허브 드라이버 `rpiAddress`는 `<RPi 주소>:8081`
+- RPi 설정 `[hub] allow`에는 SmartThings 허브의 IP를 적는다. RPi 자신의 IP가 아니다(PRT-03)
+  - 잘못 적으면 허브 조회가 모두 403으로 거부되고 SmartThings에 연결 이상이 열린다(DRV-08)
+  - 2026-12-05 드라이버 설치 뒤 연결 이상이 열린 원인이 이것이었다(PM 확인)
 - 로그는 홈캠 전용 journald 네임스페이스(STO-13)
 - Nice·CPUWeight는 두지 않는다. RT-31 1차에서 여유가 충분했다(PM 결정)
 
@@ -1405,6 +1408,7 @@ flowchart LR
 | d114 | 2026-12-05 | v49 | IFC-05 `start_reason` 앱 구현 8847c57, 공기계 배포 전 |
 | d115 | 2026-12-05 | v49 | 2.2절 공기계 다시 붙기 진단(연결 시도 한도 `camera.request_timeout_s`, 일반·감사 로그 `down_s`·`tries`·`last_fail`, 30초 넘으면 1분마다 로그. RPi 커밋 전) |
 | d116 | 2026-12-05 | v49 | 공기계 다시 붙기 822f908(배포 중). RPi `start_reason` 반영: 상태 탭 "앱 시작 이유" 줄, 감사 로그 `cam_connected`, 최근 접속 기록 표시(RPi 커밋 전) |
+| d117 | 2026-12-05 | v49 | 822f908 배포됨, RPi `start_reason` 표시 fd7e0ec(배포 전). PRT-03·OPS-07: `[hub] allow`에는 허브 IP를 적음(RPi IP 아님) |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
