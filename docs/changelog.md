@@ -7,6 +7,9 @@
 
 ## 2026-12-05
 
+### CA 키 보관 (design d132)
+- [PM] CA 키는 RPi에 그대로, RPi 밖 보관은 보류. 스마트폰 재설치 뒤 옛 CA 키와 교체 전 백업을 지움
+
 ### 서명 전환, CA 교체, 앱 0.3.5 (requirements v51, design d131)
 - [PM] `require_sig` 켬. 운영은 서명한 허브 요청만 받음(SEC-05)
 - [PM] 자체 CA 교체(이름 제약: 집 대역 IP, `homecam.invalid`). 스마트폰 새 CA 재설치 남음. TBD-19 정리
