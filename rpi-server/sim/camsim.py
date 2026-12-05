@@ -92,6 +92,8 @@ def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]
 UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rotation 이 null 일 때 flat
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
+START_REASON = "manual"    # boot/update/restart/manual. HOMECAM_SIM_START_REASON 으로 바꾸고, 빈 값이면 옛 앱처럼 필드를 뺀다
+START_REASON = os.environ.get("HOMECAM_SIM_START_REASON", START_REASON) or None
 REJECT = None   # (상태, 오류 코드): 공기계가 RPi 를 거절하는 흉내. POST /sim/reject
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
@@ -232,6 +234,7 @@ class FakeCamera:
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
                 "app_version": self.app_version, "build_date": SIM_BUILD_DATE,
+                **({"start_reason": START_REASON} if START_REASON else {}),
                 "update_state": self.update["state"],
                 "update_version": (self.update["offer"] or {}).get("version"),
                 "update_error": self.update["error"],

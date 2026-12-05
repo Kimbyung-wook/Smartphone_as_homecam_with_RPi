@@ -92,6 +92,8 @@ CAMERA_INFO_KEYS = (
     "upright_rotation",
     # 자세 진단(앱 다음 판): ok/flat/waiting/no_sensor, 자세 값의 출처 sensor/saved
     "orientation_state", "orientation_source",
+    # 앱이 마지막으로 켜진 이유(앱 다음 판): boot/update/restart/manual. 재연결이 늦을 때 원인 구분에 씀
+    "start_reason",
 )
 
 

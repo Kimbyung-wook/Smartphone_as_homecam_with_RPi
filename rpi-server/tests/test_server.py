@@ -251,6 +251,11 @@ class ServerTest(unittest.TestCase):
         cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
         self.assertRegex(cam["app_version"], r"^\d+\.\d+\.\d+$")
         self.assertRegex(cam["build_date"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual(cam["start_reason"], "manual")   # 앱 시작 이유(IFC-05)
+        # 연결 기록에 앱 시작 이유를 남긴다(상태를 읽은 뒤에 쓰므로 값이 있다)
+        self.assertTrue(wait_for(lambda: any(x["ev"] == "cam_connected" for x in self.app.audit.recent(1000))))
+        conn = [x for x in self.app.audit.recent(1000) if x["ev"] == "cam_connected"][0]
+        self.assertEqual(conn.get("start_reason"), "manual")
 
     # ---- IFW ----
     def test_api_requires_login(self):

@@ -217,16 +217,19 @@ class CameraEvents:
             else:
                 log.info("공기계 이벤트 스트림 연결(끊긴 지 %d초, %d번 실패, 마지막 이유: %s)",
                          down, self._tries, self._last_fail)
-            if self._audit:
-                self._audit.write("cam_connected", down_s=down, tries=self._tries if down is not None else None,
-                                  last_fail=self._last_fail if down is not None else None)
+            fail = dict(down_s=down, tries=self._tries if down is not None else None,
+                        last_fail=self._last_fail if down is not None else None)
             self._down_since, self._tries, self._last_fail = None, 0, None
             self.state.camera.seen()
             if self.on_connect:
                 self.on_connect()
             # 연결 직후: RPi 기준값을 공기계에 맞추고(REL-03), 상태를 한 번 읽는다
             self.cam.push_call_enabled(self.state.call_enabled)
-            self._fetch_status()
+            fresh = self._fetch_status()
+            if self._audit:
+                # start_reason: 앱이 마지막으로 켜진 이유(boot/update/restart/manual). 옛 앱이거나 상태를 못 읽으면 없음
+                reason = self.state.camera.info.get("start_reason") if fresh else None
+                self._audit.write("cam_connected", **fail, start_reason=reason)
             event, data = "message", []
             while not self.stop.is_set():
                 line = resp.readline(64 * 1024)
@@ -246,14 +249,16 @@ class CameraEvents:
         finally:
             conn.close()
 
-    def _fetch_status(self):
+    def _fetch_status(self) -> bool:
         try:
             status, obj = self.cam.json("GET", "/status")
             if status == 200 and isinstance(obj, dict):
                 self.state.camera.update(obj)
                 self._status_changed()
+                return True
         except CameraUnavailable:
             pass
+        return False
 
     def _status_changed(self):
         if self.on_status:
