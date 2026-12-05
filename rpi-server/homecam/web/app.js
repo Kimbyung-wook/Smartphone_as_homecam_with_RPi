@@ -79,6 +79,10 @@ const diag = {
       if (b.length) e.buf = [+b.start(0).toFixed(2), +b.end(b.length - 1).toFixed(2), b.length];
     }
     if (player.ms) e.ms = player.ms.readyState;
+    try {
+      const sbuf = player.sb && player.sb.buffered;
+      if (sbuf && sbuf.length) e.sbuf = [+sbuf.start(0).toFixed(2), +sbuf.end(sbuf.length - 1).toFixed(2), sbuf.length];
+    } catch (_) { /* SourceBuffer 가 없어짐 */ }
     if (detail) Object.assign(e, detail);
     this.ev.push(e);
   },
@@ -214,9 +218,21 @@ const player = {
     diag.info.mime = mime; diag.info.mse = MS === window.MediaSource ? "MediaSource" : "ManagedMediaSource";
     diag.info.supported = supported;
     if (!supported) { ctl.abort(); this.setMsg(`이 브라우저가 재생할 수 없는 형식입니다 (${mime})`); return; }
+    if (navigator.mediaCapabilities && !diag.info.caps) {   // 진단: 이 기기가 이 코덱을 하드웨어로 부드럽게 푸는지
+      const cs = (/codecs="([^"]+)"/.exec(mime) || [, ""])[1].split(",");
+      const vc = cs.find((c) => c.startsWith("avc")), ac = cs.find((c) => c.startsWith("mp4a"));
+      diag.info.caps = "pending";
+      navigator.mediaCapabilities.decodingInfo({
+        type: "media-source",
+        video: { contentType: `video/mp4; codecs="${vc}"`, width: 720, height: 480, bitrate: 1000000, framerate: 30 },
+        ...(ac ? { audio: { contentType: `audio/mp4; codecs="${ac}"`, channels: "1", bitrate: 64000, samplerate: 48000 } } : {}),
+      }).then((x) => { diag.info.caps = { ok: x.supported, smooth: x.smooth, power: x.powerEfficient }; })
+        .catch((e) => { diag.info.caps = { err: e.name }; });
+    }
     const ms = new MS();
     this.ms = ms;
     video.disableRemotePlayback = true;
+    video.preload = "auto";   // Android Chrome 기본값(metadata)일 때 미디어 파이프라인을 늦게 여는 일을 막는다
     video.srcObject = null;
     this.objUrl = URL.createObjectURL(ms);
     video.src = this.objUrl;
@@ -225,13 +241,22 @@ const player = {
     if (gen !== this.gen) return;
     const sb = ms.addSourceBuffer(mime);
     sb.mode = "segments";
+    this.sb = sb;
+    // 받은 구간은 SourceBuffer 에서 읽는다. video.buffered 는 Android Chrome 에서 메타데이터 전(readyState 0)에는
+    // 비어 있을 수 있고, 그러면 재생 위치(0초)를 공기계 타임스탬프(앱 켠 뒤 시간, 수백~수천 초) 구간으로 옮기지 못한다
+    const ranges = () => { try { return sb.buffered; } catch (_) { return video.buffered; } };
+    let updates = 0;
+    sb.addEventListener("error", () => diag.add("sb-error"));
+    sb.addEventListener("abort", () => diag.add("sb-abort"));
+    ms.addEventListener("sourceended", () => diag.add("ms-ended"));
+    ms.addEventListener("sourceclose", () => diag.add("ms-close"));
     const pending = [];
     const gaps = [];   // 최근 10초 동안 데이터가 온 간격(초)
     let lastAt = 0;
     let started = false;
     const pump = () => {
       if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
-      const b = video.buffered;
+      const b = ranges();
       const target = liveTarget(gaps);
       // 재생 위치를 받은 끝보다 target 뒤에 둔다(VIEW-03: 1~2초).
       // 조금 밀리면 빨리 재생해 따라잡고, 많이 밀렸을 때만 건너뛴다
@@ -253,10 +278,19 @@ const player = {
       }
       if (!pending.length) return;
       const chunk = pending.length === 1 ? pending.shift() : concat(pending.splice(0));
-      try { sb.appendBuffer(chunk); } catch (e) { this.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…"); }
+      try { sb.appendBuffer(chunk); } catch (e) {
+        diag.add("append-fail", { name: e.name, msg: String(e.message).slice(0, 120) });
+        this.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
+      }
     };
     sb.addEventListener("updateend", () => {
-      const b = video.buffered;
+      updates++;
+      diag.info.updates = updates;
+      if (updates === 1 || updates === 2 || updates === 10) diag.add("updateend", { n: updates });
+      // 첫 데이터를 넣자마자 재생을 요청한다(음소거 자동 재생). 재생 시작 조건을 받은 구간에만 걸면
+      // 재생 요청이 있어야 메타데이터를 읽는 브라우저(일부 Android Chrome)에서 서로 기다리며 멈춘다
+      if (updates === 1) video.play().catch((e) => diag.add("play-fail", { name: e.name, early: true }));
+      const b = ranges();
       // 처음에는 받은 끝보다 버퍼 목표만큼 뒤에서 시작한다(처음 받는 것은 키프레임부터라 끝보다 앞선다)
       const target = liveTarget(gaps);
       if (b.length && this.timing.T.frame == null) { mark("frame"); diag.add("frame"); }
