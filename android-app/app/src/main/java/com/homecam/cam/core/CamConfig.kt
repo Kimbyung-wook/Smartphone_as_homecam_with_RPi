@@ -20,6 +20,10 @@ data class CamConfig(
     // 렌즈(CAM-11). lensId ""는 기본 렌즈. 렌즈를 바꾸면 파이프라인을 다시 시작하고, 줌만 바꾸면 다시 시작하지 않는다.
     val lensId: String = "",
     val zoom: Double = 1.0,
+    // 초점(CAM-12). auto | point | far. 지점은 저화질 프레임(회전 적용 전) 기준 0~1. 바꿔도 파이프라인을 다시 시작하지 않는다.
+    val focusMode: String = Focus.AUTO,
+    val focusX: Double = 0.5,
+    val focusY: Double = 0.5,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -47,6 +51,7 @@ data class CamConfig(
         put("lq_width", lqWidth); put("lq_height", lqHeight); put("lq_bitrate", lqBitrate)
         put("fps", fps)
         put("lens_id", lensId); put("zoom", zoom)
+        put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -57,6 +62,10 @@ data class CamConfig(
         put("sound_min_ms", soundMinMs)
         put("thermal_guard", thermalGuard)
     }
+
+    /** 초점 설정이 바뀌었는지(파이프라인은 그대로, 반복 요청만 다시 건다) */
+    fun focusChanged(other: CamConfig): Boolean =
+        focusMode != other.focusMode || focusX != other.focusX || focusY != other.focusY
 
     /** 촬영 파이프라인을 다시 만들어야 하는 항목이 바뀌었는지. */
     fun needsPipelineRestart(other: CamConfig): Boolean =
@@ -94,6 +103,10 @@ data class CamConfig(
                     "lens_id" -> c.copy(lensId = patch.lensId(key))
                     // 고른 렌즈의 범위 검사는 렌즈 목록을 아는 CamApi가 한다
                     "zoom" -> c.copy(zoom = patch.dbl(key, 0.1, 100.0))
+                    // 렌즈가 지원하는지는 렌즈 목록을 아는 CamApi가 검사한다
+                    "focus_mode" -> c.copy(focusMode = patch.focusMode(key))
+                    "focus_x" -> c.copy(focusX = patch.dbl(key, 0.0, 1.0))
+                    "focus_y" -> c.copy(focusY = patch.dbl(key, 0.0, 1.0))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))
@@ -148,6 +161,12 @@ data class CamConfig(
             if (s.length > 64 || !s.all { it in 'a'..'z' || it in '0'..'9' || it == '.' || it == '_' || it == '-' }) {
                 throw ConfigException("lens_unknown")
             }
+            return s
+        }
+
+        private fun JSONObject.focusMode(key: String): String {
+            val s = opt(key) as? String ?: throw ConfigException("not_string:$key")
+            if (s !in Focus.MODES) throw ConfigException("bad_focus_mode")
             return s
         }
 

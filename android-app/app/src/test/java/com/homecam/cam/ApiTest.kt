@@ -1,6 +1,7 @@
 package com.homecam.cam
 
 import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.FocusSupport
 import com.homecam.cam.core.LensInfo
 import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Quality
@@ -154,8 +155,21 @@ class ApiTest {
         assertEquals(10.0, r.getDouble("zoom"), 0.0)
         assertEquals(200, call("PUT", "/config", """{"lens_id":"","zoom":2.0}""").code)
         assertEquals(2.0, backend.cfg.zoom, 0.0)
+        // 초점(CAM-12): 지원하는 렌즈에서만 point·far. 렌즈를 바꿔 지원하지 않게 되면 auto로
+        backend.lensList = Lenses.build(LensTest.S21_LIKE).map {
+            it.copy(focus = if (it.id == "cam-0") FocusSupport(1, true, true) else FocusSupport(0, false, false))
+        }
+        assertEquals(200, call("PUT", "/config", """{"lens_id":"cam-0","focus_mode":"point","focus_x":0.2,"focus_y":0.8}""").code)
+        assertEquals("point", backend.cfg.focusMode)
+        assertEquals("focus_unsupported", JSONObject(call("PUT", "/config", """{"lens_id":"cam-52","focus_mode":"far"}""").body).getString("error"))
+        assertEquals("out_of_range:focus_x", JSONObject(call("PUT", "/config", """{"focus_x":2}""").body).getString("error"))
+        val moved = JSONObject(call("PUT", "/config", """{"lens_id":"cam-52"}""").body)
+        assertEquals("auto", moved.getString("focus_mode"))
+        assertEquals(0.2, moved.getDouble("focus_x"), 0.0)
         // 렌즈 시험 중
         backend.lensList = null
+        assertEquals(200, call("PUT", "/config", """{"focus_mode":"auto"}""").code)
+        assertEquals(503, call("PUT", "/config", """{"focus_mode":"point"}""").code)
         assertEquals(503, call("GET", "/lenses").code)
         assertEquals(503, call("PUT", "/config", """{"zoom":1.0}""").code)
         assertEquals(200, call("PUT", "/config", """{"fps":20}""").code)

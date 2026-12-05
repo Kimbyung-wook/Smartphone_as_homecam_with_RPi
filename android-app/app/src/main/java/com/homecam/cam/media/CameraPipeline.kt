@@ -9,6 +9,9 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -24,6 +27,9 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.Focus
+import com.homecam.cam.core.FocusSetting
+import com.homecam.cam.core.FocusSupport
 import com.homecam.cam.core.PacketSink
 import java.util.concurrent.Executor
 
@@ -50,8 +56,22 @@ class CameraPipeline(
     zoom: Double = 1.0,
     /** false면 마이크를 열지 않는다(렌즈 시험용) */
     private val withAudio: Boolean = true,
+    /** 초점(CAM-12). 렌즈가 지원하는 방식으로 맞춘 값 */
+    focus: FocusSetting = FocusSetting(),
 ) {
     @Volatile private var zoom = zoom
+    @Volatile private var focus = focus
+    /** 마지막 프레임의 AF 상태(CONTROL_AF_STATE)와 초점 거리(디옵터, 0=무한대). 진단용 */
+    @Volatile var afState: Int? = null
+        private set
+    @Volatile var focusDistance: Float? = null
+        private set
+    private val resultCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            afState = result.get(CaptureResult.CONTROL_AF_STATE)
+            focusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
+        }
+    }
     private var chars: CameraCharacteristics? = null
     private var device: CameraDevice? = null
     private var surfaces: List<android.view.Surface> = emptyList()
@@ -177,8 +197,9 @@ class CameraPipeline(
                 surfaces.forEach { addTarget(it) }
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
                 applyZoom(this)
+                applyFocus(this)
             }
-            s.setRepeatingRequest(req.build(), null, handler)
+            s.setRepeatingRequest(req.build(), resultCallback, handler)
             true
         } catch (e: Exception) {
             Log.w(TAG, "repeating request failed", e)
@@ -190,6 +211,79 @@ class CameraPipeline(
     fun setZoom(z: Double) {
         zoom = z
         handler.post { if (running) repeat() }
+    }
+
+    /**
+     * 초점만 바꾼다(파이프라인은 그대로). 연속 AF면 AF를 한 번 취소해 새 영역에서 바로 다시 맞추게 한다.
+     */
+    fun setFocus(f: FocusSetting) {
+        focus = f
+        handler.post {
+            if (!running || !repeat()) return@post
+            if (f.mode == Focus.FAR) return@post
+            try {
+                val s = session ?: return@post
+                val d = device ?: return@post
+                val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                    surfaces.forEach { addTarget(it) }
+                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
+                    applyZoom(this)
+                    applyFocus(this)
+                    set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL)
+                }
+                s.capture(req.build(), resultCallback, handler)
+            } catch (e: Exception) {
+                Log.w(TAG, "af retrigger failed", e)
+            }
+        }
+    }
+
+    /**
+     * 초점 방식을 요청에 넣는다.
+     * - auto: 손대지 않음(템플릿 기본, 연속 AF)
+     * - point: 연속 AF + AF 영역. 저화질 프레임 좌표를 화각 좌표로 바꾼다(스트림은 화각 가운데를 자기 가로세로비로 자른 것)
+     * - far: AF 끔 + 초점 거리 0(무한대)
+     */
+    private fun applyFocus(b: CaptureRequest.Builder) {
+        val c = chars ?: return
+        val f = focus
+        when (f.mode) {
+            Focus.POINT -> {
+                val lq = lqSize ?: return
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                val fov = fovRect(c)
+                val (fx, fy) = Focus.frameToFov(f.x, f.y, lq.width, lq.height, fov.width(), fov.height())
+                val r = Focus.region(fx, fy, fov.left, fov.top, fov.width(), fov.height())
+                b.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(MeteringRectangle(r[0], r[1], r[2] - r[0], r[3] - r[1], MeteringRectangle.METERING_WEIGHT_MAX)))
+            }
+            Focus.FAR -> {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+                b.set(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+            }
+            else -> {}
+        }
+    }
+
+    /**
+     * 3A 영역 좌표계에서 지금 화각이 차지하는 사각형.
+     * - CONTROL_ZOOM_RATIO를 쓰면(Android 11+) 배열 전체가 줌 뒤 화각이다
+     * - 아니면 SCALER_CROP_REGION(가운데 자르기)이 화각이다
+     * 배열은 왜곡 보정을 쓰면 activeArraySize, 아니면 preCorrectionActiveArraySize(원점 0,0 기준)
+     */
+    private fun fovRect(c: CameraCharacteristics): Rect {
+        val distortion = c.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
+            ?.any { it != CameraMetadata.DISTORTION_CORRECTION_MODE_OFF } == true
+        val arr = (if (distortion) null else c.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE))
+            ?: c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            ?: return Rect(0, 0, 1, 1)
+        val w = arr.width()
+        val h = arr.height()
+        val ratio = Build.VERSION.SDK_INT >= 30 && c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) != null
+        val z = zoom.coerceIn(zoomRange(c).first, zoomRange(c).second)
+        if (ratio || z <= 1.0) return Rect(0, 0, w, h)
+        val cw = (w / z).toInt()
+        val ch = (h / z).toInt()
+        return Rect((w - cw) / 2, (h - ch) / 2, (w - cw) / 2 + cw, (h - ch) / 2 + ch)
     }
 
     /** CONTROL_ZOOM_RATIO(Android 11+)를 우선 쓰고, 없으면 가운데를 잘라 낸다(SCALER_CROP_REGION). */
@@ -228,6 +322,21 @@ class CameraPipeline(
 
     companion object {
         private const val TAG = "HomecamCam"
+
+        /** 렌즈의 초점 지원(CAM-12) */
+        fun focusSupport(c: CameraCharacteristics): FocusSupport {
+            val afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.toSet() ?: emptySet()
+            val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet() ?: emptySet()
+            val minFocus = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+            val manual = minFocus > 0f && CameraMetadata.CONTROL_AF_MODE_OFF in afModes &&
+                (CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps ||
+                    CaptureRequest.LENS_FOCUS_DISTANCE in c.availableCaptureRequestKeys)
+            return FocusSupport(
+                afRegions = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0,
+                continuousAf = CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO in afModes,
+                manualFocus = manual,
+            )
+        }
 
         /** 렌즈가 지원하는 줌 배율 범위 */
         fun zoomRange(c: CameraCharacteristics): Pair<Double, Double> {

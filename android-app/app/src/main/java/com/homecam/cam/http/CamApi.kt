@@ -2,6 +2,7 @@ package com.homecam.cam.http
 
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.ConfigException
+import com.homecam.cam.core.Focus
 import com.homecam.cam.core.LensInfo
 import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Quality
@@ -180,6 +181,15 @@ class CamApi(
             } else if (next.lensId != cur.lensId) {
                 next.copy(zoom = lens.clampZoom(1.0))
             } else next
+        }
+        if ((patch.has("focus_mode") || patch.has("lens_id")) && next.focusMode != Focus.AUTO) {
+            // 고른 방식을 지금 렌즈가 지원하지 않으면 거절한다. 렌즈만 바꿨는데 새 렌즈가 지원하지 않으면 auto로 돌린다
+            val list = backend.lenses() ?: return Response.error(503, "lenses_not_ready")
+            val lens = Lenses.resolve(list, next.lensId, next.zoom)?.lens
+            if (Focus.applied(next.focusMode, lens?.focus) != next.focusMode) {
+                if (patch.has("focus_mode")) return Response.error(400, "focus_unsupported")
+                next = next.copy(focusMode = Focus.AUTO)
+            }
         }
         backend.applyConfig(next)
         Response.json(200, next.toJson().toString())

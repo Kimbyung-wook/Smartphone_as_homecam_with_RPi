@@ -62,6 +62,10 @@ import com.homecam.cam.media.LensProbe
 import com.homecam.cam.core.LensInfo
 import com.homecam.cam.core.OrientationFilter
 import com.homecam.cam.core.Lenses
+import com.homecam.cam.core.Focus
+import com.homecam.cam.core.FocusSetting
+import com.homecam.cam.core.FocusSupport
+import android.hardware.camera2.CameraManager
 import com.homecam.cam.media.LiveHub
 import com.homecam.cam.media.MuxerSegment
 import org.json.JSONObject
@@ -248,7 +252,7 @@ class CamService : Service(), CamBackend {
             index.scan()
             runRetention()
             startServer()
-            lensList = try { LensProbe(this).loadOrProbe(cfg) } catch (e: Exception) {
+            lensList = try { withFocusSupport(LensProbe(this).loadOrProbe(cfg)) } catch (e: Exception) {
                 Log.e(TAG, "lens probe failed", e)
                 null
             }
@@ -375,6 +379,19 @@ class CamService : Service(), CamBackend {
 
     // ---- 촬영 파이프라인 ----
 
+    /** 렌즈 목록에 초점 지원(CAM-12)을 붙인다. 카메라 특성만 읽으므로 빠르다 */
+    private fun withFocusSupport(list: List<LensInfo>): List<LensInfo> {
+        val mgr = getSystemService(CameraManager::class.java)
+        return list.map { l ->
+            val f = try { CameraPipeline.focusSupport(mgr.getCameraCharacteristics(l.cameraId)) } catch (_: Exception) { null }
+            l.copy(focus = f)
+        }
+    }
+
+    /** 설정과 렌즈 지원으로 실제 초점 방식을 정한다(지원하지 않으면 auto) */
+    private fun focusSetting(c: CamConfig, choice: Lenses.Choice?) =
+        FocusSetting(Focus.applied(c.focusMode, choice?.lens?.focus), c.focusX, c.focusY)
+
     private fun startPipeline() {
         val c = cfg
         val withHq = thermal.hqAllowed || !c.thermalGuard
@@ -390,6 +407,7 @@ class CamService : Service(), CamBackend {
             onError = { code -> workHandler.post { onPipelineError(code) } },
             cameraId = choice?.lens?.cameraId,
             zoom = choice?.zoom ?: 1.0,
+            focus = focusSetting(c, choice),
         )
         try {
             val changed = lensChoice != choice
@@ -622,6 +640,14 @@ class CamService : Service(), CamBackend {
             put("lens_id", lc?.lens?.id ?: JSONObject.NULL)
             put("zoom", lc?.zoom ?: JSONObject.NULL)
             put("lens_missing", lc?.missing ?: false)
+            // 초점(CAM-12): 실제 방식(렌즈가 지원하지 않으면 auto), 지점, 지금 렌즈가 지원하는 방식, AF 상태, 초점 거리
+            val fs = focusSetting(cfg, lc)
+            put("focus_mode", fs.mode)
+            put("focus_x", fs.x)
+            put("focus_y", fs.y)
+            put("focus_modes", org.json.JSONArray((lc?.lens?.focus ?: FocusSupport.NONE).modes))
+            put("focus_state", Focus.stateName(pp?.afState) ?: JSONObject.NULL)
+            put("focus_distance_dpt", pp?.focusDistance?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL)
             update.toStatus(this)
         }
     }
@@ -642,6 +668,13 @@ class CamService : Service(), CamBackend {
                 val z = if (lc.missing) lc.zoom else lc.lens.clampZoom(c.zoom)
                 pipeline?.setZoom(z)
                 lensChoice = lc.copy(zoom = z)
+                pushStatus()
+            }
+        }
+        if (!old.needsPipelineRestart(c) && old.thermalGuard == c.thermalGuard && old.focusChanged(c)) {
+            // 초점만 바뀌면 파이프라인을 다시 만들지 않는다(CAM-12)
+            workHandler.post {
+                pipeline?.setFocus(focusSetting(c, lensChoice))
                 pushStatus()
             }
         }
