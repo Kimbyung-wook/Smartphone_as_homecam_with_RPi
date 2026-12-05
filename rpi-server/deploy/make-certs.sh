@@ -13,7 +13,11 @@
 # - 새로 만드는 CA에는 이름 제약(nameConstraints)을 넣는다(SECR-04). CA 키가 새도 홈캠 주소 밖의
 #   인증서(은행·메일 사이트 등)는 스마트폰이 믿지 않는다
 #   - 허용 IP: [tls] ca_permitted(CIDR 목록, 예: 집 대역). 없으면 san_ips 각 주소 하나씩(/32)
-#   - 허용 이름: [tls] san_names. 없으면 쓰지 않는 이름 하나만 허용(다른 모든 도메인 차단)
+#   - 허용 이름: [tls] ca_permitted_names(도메인 목록, 그 아래 이름 모두 허용), 없으면 san_names.
+#     둘 다 없으면 쓰지 않는 이름 하나만 허용(다른 모든 도메인 차단)
+#   - 나중에 VPN 으로 접속할 계획이면 VPN 쪽 대역·이름도 미리 ca_permitted·ca_permitted_names 에 넣어 둔다
+#     (넣어 두지 않으면 그때 CA를 다시 바꾸고 스마트폰마다 다시 설치해야 함)
+#   - CA 이름에 만든 달을 붙인다(예: "Homecam Local CA 2026-12"). 스마트폰에서 옛 CA와 구분해 지울 수 있게
 #   - 이미 있는 CA는 init 이 바꾸지 않는다(교체는 rotate-ca)
 #
 # - 파일 경로와 서버 주소(SAN)는 설정 파일 [tls] 에서 읽는다. 이 스크립트에 IP를 적지 않는다.
@@ -57,7 +61,11 @@ cidrs = t.get("ca_permitted") or [s[3:] for s in sans if s.startswith("IP:")]
 for c in cidrs:
     net = ipaddress.ip_network(str(c).strip(), strict=False)
     nc.append(f"permitted;IP:{net.network_address}/{net.netmask}")
-names = [s[4:] for s in sans if s.startswith("DNS:")]
+names = [str(v).strip() for v in t.get("ca_permitted_names", [])]
+for v in names:
+    if not v.replace("-", "").replace(".", "").isalnum():
+        sys.exit("ca_permitted_names 형식 오류")
+names = names or [s[4:] for s in sans if s.startswith("DNS:")]
 for n in names or ["homecam.invalid"]:
     nc.append(f"permitted;DNS:{n}")
 for k in need:
@@ -95,7 +103,7 @@ make_ca() {
   openssl ecparam -name prime256v1 -genkey -noout -out "$CA_KEY"
   set_owner "$CA_KEY" 600 root
   openssl req -x509 -new -key "$CA_KEY" -sha256 -days "$CA_DAYS" \
-    -subj "/CN=Homecam Local CA" \
+    -subj "/CN=Homecam Local CA $(date +%Y-%m)" \
     -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" \
     -addext "subjectKeyIdentifier=hash" \

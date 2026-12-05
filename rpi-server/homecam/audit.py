@@ -198,15 +198,36 @@ class AuditLog:
         with self.lock:
             return {"seq": self.seq, "h": self.prev}
 
-    def files(self) -> list[Path]:
-        """내려받기용 파일 목록(오래된 날부터)."""
+    def files(self, day: str | None = None) -> list[Path]:
+        """내려받기용 파일 목록(오래된 날부터). day 를 주면 그날 파일만."""
         with self.lock:
             if self._fh:
                 try:
                     self._fh.flush()
                 except OSError:
                     pass
-        return self._files()
+        files = self._files()
+        if day is not None:
+            files = [p for p in files if FILE_RE.match(p.name).group(1) == day]
+        return files
+
+    def days(self) -> list[dict]:
+        """날짜별 파일: 크기와 그날 마지막 번호·해시(내려받은 사본과 나중에 대조할 값). 최근 날부터."""
+        out = []
+        for p in reversed(self.files()):
+            try:
+                size = p.stat().st_size
+                with open(p, "rb") as f:
+                    f.seek(max(0, size - 8192))
+                    tail = f.read().decode("utf-8", "replace").splitlines()
+                last = json.loads(tail[-1]) if tail else {}
+            except (OSError, ValueError):
+                last = {}
+                size = None
+            out.append({"day": FILE_RE.match(p.name).group(1), "bytes": size,
+                        "last_seq": last.get("seq") if isinstance(last, dict) else None,
+                        "last_h": last.get("h") if isinstance(last, dict) else None})
+        return out
 
     def verify(self) -> dict:
         """파일 체인을 처음부터 확인한다. 보관 기간으로 지운 앞부분은 첫 줄의 prev 를 그대로 믿는다."""

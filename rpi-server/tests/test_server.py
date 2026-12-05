@@ -1,5 +1,7 @@
 """서버 경로 시험. 실제 HTTP 서버와 공기계 시뮬레이터를 이 프로세스 안에서 띄운다."""
 
+import hashlib
+import hmac
 import http.client
 import json
 import sys
@@ -79,8 +81,68 @@ class ServerTest(unittest.TestCase):
     def test_hub_status_shape(self):
         s, j, _ = self.req("GET", "/hub/status")
         self.assertEqual(s, 200)
-        self.assertEqual(set(j), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok"})
+        self.assertEqual(set(j), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce"})
         self.assertTrue(j["camera_ok"])
+
+    @staticmethod
+    def hub_sig(what, nonce, body: bytes) -> str:
+        msg = f"homecam-hub-v1\n{what}\n{nonce}\n".encode() + body
+        return hmac.new(HUB_TOKEN.encode(), msg, hashlib.sha256).hexdigest()
+
+    def test_hub_signed_status_and_post(self):
+        """IFH 서명(SECR-08): 상태 응답은 드라이버 nonce 에 묶여 서명되고, POST 는 RPi nonce 로 한 번만 받는다."""
+        mine = "0123456789abcdef" * 2
+        s, raw, r = self.req("GET", "/hub/status", headers={"X-Hub-Nonce": mine})
+        # req 가 JSON 으로 풀었으므로 본문 바이트를 다시 받는다
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/hub/status", headers={"X-Hub-Nonce": mine})
+        r = c.getresponse()
+        body = r.read()
+        c.close()
+        self.assertEqual(r.getheader("X-Hub-Sig"), self.hub_sig("GET /hub/status", mine, body))
+        self.assertNotEqual(r.getheader("X-Hub-Sig"), self.hub_sig("GET /hub/status", "f" * 32, body))   # 다른 nonce 면 다름
+        self.assertIsNone(self.req("GET", "/hub/status")[2].getheader("X-Hub-Sig"))   # nonce 없으면 서명 없음
+        rn = json.loads(body)["nonce"]
+
+        def post(nonce, payload: bytes, sig=None, extra=None):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            h = {"Content-Type": "application/json", "X-Hub-Nonce": nonce,
+                 "X-Hub-Sig": sig or self.hub_sig("POST /hub/call-enable", nonce, payload), **(extra or {})}
+            c.request("POST", "/hub/call-enable", body=payload, headers=h)
+            r = c.getresponse()
+            data = r.read()
+            c.close()
+            return r, data
+
+        payload = b'{"enabled":false}'
+        r, data = post(rn, payload)
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("X-Hub-Sig"), self.hub_sig("POST /hub/call-enable", rn, data))
+        self.assertEqual(post(rn, payload)[0].status, 401)                       # 같은 nonce 다시: 재전송 거절
+        self.assertEqual(post("a" * 32, payload)[0].status, 401)                 # RPi 가 내지 않은 nonce
+        rn2 = self.req("GET", "/hub/status")[1]["nonce"]
+        self.assertEqual(post(rn2, payload, sig="0" * 64)[0].status, 401)        # 서명 틀림
+        self.assertEqual(post(rn2, b'{"enabled":true}', sig=self.hub_sig("POST /hub/call-enable", rn2, payload))[0].status, 401)
+        # 예전 방식(토큰 평문)은 require_sig 를 켜면 거절
+        self.app.cfg.hub_require_sig = True
+        try:
+            s, _, _ = self.req("POST", "/hub/call-enable", {"enabled": False},
+                               {"Content-Type": "application/json", "X-Hub-Token": HUB_TOKEN})
+            self.assertEqual(s, 401)
+        finally:
+            self.app.cfg.hub_require_sig = False
+
+    def test_hub_nonce_expiry_and_limit(self):
+        from homecam.server import HubNonces
+        t = [0.0]
+        n = HubNonces(clock=lambda: t[0])
+        a = n.issue()
+        t[0] = 121
+        self.assertFalse(n.use(a))                      # 120초 지남
+        first = n.issue()
+        for _ in range(16):
+            n.issue()
+        self.assertFalse(n.use(first))                  # 최근 16개만 기억
 
     def test_hub_ip_allowlist(self):
         self.app.cfg.hub_allow = ["192.0.2.1"]
@@ -129,16 +191,52 @@ class ServerTest(unittest.TestCase):
         """공기계 쪽 접속 기록(event: access)을 감사 로그에 합친다. 형식이 틀리면 버리고, 쿼리는 지운다."""
         ev = self.app.events
         self.app.audit._once.clear()
-        ev.handle("access", json.dumps({"ts_ms": 1, "ip": "192.0.2.77", "method": "GET",
-                                        "path": "/recordings?token=zzz", "status": 401, "reason": "token"}))
-        ev.handle("access", json.dumps({"ip": "not an ip", "method": "GET", "path": "/x", "status": 200}))
-        ev.handle("access", json.dumps({"ip": "192.0.2.78", "method": "GET", "path": "/x", "status": "200"}))
-        items = [x for x in self.app.audit.recent(50) if x["ev"] == "cam_access"]
+        for _ in range(3):   # 같은 실패는 1분에 한 번만
+            ev.handle("access", json.dumps({"ts_ms": 1, "ip": "192.0.2.77", "method": "GET",
+                                            "path": "/recordings?token=zzz", "status": 403, "result": "ip_not_allowed"}))
+        ev.handle("access", json.dumps({"ip": "not an ip", "method": "GET", "path": "/x", "status": 200, "result": "ok"}))
+        ev.handle("access", json.dumps({"ip": "192.0.2.78", "method": "GET", "path": "/x", "status": "200", "result": "ok"}))
+        ev.handle("access", json.dumps({"ip": "192.0.2.79", "method": "GET", "path": "/x", "status": 401}))   # result 없음
+        for _ in range(5):   # RPi 자신의 정상 요청: IP마다 하루 한 번
+            ev.handle("access", json.dumps({"ip": "192.0.2.10", "method": "GET", "path": "/status", "status": 200,
+                                            "result": "ok"}))
+        recent = self.app.audit.recent(100)
+        items = [x for x in recent if x["ev"] == "cam_access"]
         self.assertEqual(len(items), 1)
         it = items[0]
-        self.assertEqual((it["ip"], it["port"], it["path"], it["status"], it["reason"]),
-                         ("192.0.2.77", "cam", "/recordings", 401, "token"))
+        self.assertEqual((it["ip"], it["port"], it["path"], it["status"], it["result"]),
+                         ("192.0.2.77", "cam", "/recordings", 403, "ip_not_allowed"))
         self.assertNotIn("zzz", json.dumps(it))
+        self.assertEqual([x["ip"] for x in recent if x["ev"] == "cam_access_ok" and x["ip"].startswith("192.0.2.")],
+                         ["192.0.2.10"])
+
+    def test_camera_rejects_rpi(self):
+        """공기계가 RPi 를 거절하면(403 ip_not_allowed, 429) 웹 상태와 감사 로그에 보이고, 풀리면 지워진다."""
+        ck = self.login()
+        port = int(self.cfg.camera_base_url.rsplit(":", 1)[1])
+
+        def sim(body):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/sim/reject", body=json.dumps(body),
+                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            c.getresponse().read()
+            c.close()
+
+        self.app.audit._once.clear()
+        try:
+            sim({"status": 403, "error": "ip_not_allowed"})
+            s, j, _ = self.req("GET", "/api/config", headers=ck)
+            self.assertEqual((s, j.get("code")), (403, "ip_not_allowed"))   # 본문을 먼저 읽어도 코드가 그대로 간다
+            st = self.req("GET", "/api/state", headers=ck)[1]
+            self.assertEqual((st["cam_reject"]["status"], st["cam_reject"]["code"]), (403, "ip_not_allowed"))
+            evs = [x for x in self.app.audit.recent(50) if x["ev"] == "cam_auth_rejected"]
+            self.assertEqual(evs[0]["code"], "ip_not_allowed")
+            self.assertTrue(wait_for(lambda: any(x["ev"] == "cam_access" and x.get("result") == "ip_not_allowed"
+                                                 for x in self.app.audit.recent(50))))
+        finally:
+            sim({"status": None})
+        self.assertEqual(self.req("GET", "/api/config", headers=ck)[0], 200)
+        self.assertIsNone(self.req("GET", "/api/state", headers=ck)[1]["cam_reject"])
 
     def test_detect_via_sse_counts_events_not_messages(self):
         before = self.hub()["sound_seq"]
@@ -236,6 +334,11 @@ class ServerTest(unittest.TestCase):
         # 내려받기: 파일이 없는 시험(메모리 모드)에서도 200, 비어 있음
         s, body, r = self.req("GET", "/api/audit/download", headers=ck)
         self.assertEqual((s, r.getheader("Content-Type").split(";")[0]), (200, "application/x-ndjson"))
+        self.assertEqual(self.req("GET", "/api/audit/download?day=../x", headers=ck)[0], 400)
+        self.assertEqual(self.req("GET", "/api/audit/download?day=2001-01-01", headers=ck)[0], 404)
+        s, dj, _ = self.req("GET", "/api/audit/days", headers=ck)
+        self.assertEqual((s, dj["days"]), (200, []))      # 메모리 모드: 파일 없음
+        self.assertTrue(any(x["ev"] == "audit_download" for x in self.app.audit.recent(20)))
         raw = json.dumps(j)
         cookie = ck["Cookie"].split("=", 1)[1]
         for secret in ("wrong-pw-xyz", "pw-for-test", cookie, cookie.split(".")[1], HUB_TOKEN, CAM_TOKEN):

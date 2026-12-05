@@ -26,6 +26,10 @@ key_file = "/etc/homecam/tls/server.key"
 ca_file = "/etc/homecam/tls/ca.crt"
 # CA 개인키. make-certs.sh 만 쓴다(root 600). 서버는 읽지 않는다
 ca_key_file = "/etc/homecam/ca/ca.key"
+# 새로 만드는 CA의 이름 제약(SECR-04). CA가 인증서를 낼 수 있는 대역·이름. 비우면 san_ips 각 주소만
+# VPN 으로 접속할 계획이면 그 대역·이름도 미리 넣는다(README 8장)
+# ca_permitted = ["<집 대역 CIDR>"]
+# ca_permitted_names = ["<도메인>"]
 # 서버 인증서에 넣을 RPi 고정 IP(공유기 DHCP 예약 값). 예시 파일에는 적지 않는다
 san_ips = []
 
@@ -34,6 +38,9 @@ san_ips = []
 allow = []
 # python3 -m homecam gen-token 으로 만든 홈캠 전용 값. 드라이버 설정 hubToken 과 같게(SEC-05).
 token = ""
+# 허브 응답 서명(IFH, SECR-08). 드라이버를 서명 판으로 올린 뒤 true 로 바꾼다.
+# true 면 허브 쓰기 요청은 서명(X-Hub-Nonce·X-Hub-Sig)만 받고, 토큰을 평문으로 보내는 예전 방식(X-Hub-Token)은 거절한다
+require_sig = false
 
 [camera]
 # 공기계 앱의 HTTP 서버 주소. 공기계 IP는 공유기 DHCP 예약으로 고정한다. 예: "http://<공기계 IP>:<포트>"

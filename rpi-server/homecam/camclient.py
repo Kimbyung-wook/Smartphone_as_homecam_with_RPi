@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import logging
 import re
@@ -34,7 +35,10 @@ class CameraClient:
         self._push_cv = threading.Condition()
         self._push_pending = False
         self._push_thread: threading.Thread | None = None
-        self.audit = None   # 감사 로그(AuditLog). 공기계가 RPi 토큰을 거절하면 남긴다
+        self.audit = None   # 감사 로그(AuditLog). 공기계가 RPi 를 거절하면 남긴다
+        # 공기계가 RPi 를 거절하는 중이면 {status, code, since}(웹 상태에 보임). 성공 응답이 오면 지운다
+        self.reject: dict | None = None
+        self._reject_lock = threading.Lock()
 
     def request(self, method: str, path: str, params: dict | None = None, body=None,
                 headers: dict | None = None, timeout: float | None = None):
@@ -56,9 +60,46 @@ class CameraClient:
             conn.close()
             raise CameraUnavailable(f"공기계 연결 실패: {type(e).__name__}") from e
         resp._homecam_conn = conn
-        if resp.status in (401, 403) and self.audit and self.audit.once(("cam_auth", resp.status), 600):
-            self.audit.write("cam_auth_rejected", status=resp.status, path=path.split("?")[0])
+        if resp.status in (401, 403, 429):
+            self._rejected(resp, path.split("?")[0])
+        elif 200 <= resp.status < 300 and self.reject:
+            with self._reject_lock:
+                was, self.reject = self.reject, None
+            if was:
+                log.info("공기계가 다시 RPi 요청을 받습니다")
         return resp
+
+    def _rejected(self, resp, path: str):
+        """공기계가 RPi 를 거절함: 401 토큰 틀림, 403 ip_not_allowed(허용 IP 밖), 429 too_many_failures.
+        오류 코드를 보려고 작은 본문을 먼저 읽고, 호출한 쪽은 같은 본문을 그대로 읽게 한다."""
+        try:
+            raw = resp.read(4096)
+        except OSError:
+            raw = b""
+        buf = io.BytesIO(raw)
+        resp.read = lambda amt=None: buf.read() if amt is None else buf.read(amt)
+        code = None
+        try:
+            obj = json.loads(raw or b"null")
+            c = obj.get("error") if isinstance(obj, dict) else None
+            code = c if isinstance(c, str) and re.fullmatch(r"[a-z_:]{1,64}", c) else None
+        except ValueError:
+            pass
+        with self._reject_lock:
+            new = self.reject is None or self.reject["status"] != resp.status or self.reject["code"] != code
+            if new:
+                self.reject = {"status": resp.status, "code": code, "since": time.time()}
+        if new:
+            log.warning("공기계가 RPi 요청을 거절합니다: %s %s(%s)", resp.status, code or "-", path)
+        if self.audit and self.audit.once(("cam_auth", resp.status, code), 600):
+            self.audit.write("cam_auth_rejected", status=resp.status, code=code, path=path)
+
+    def reject_info(self) -> dict | None:
+        """웹 상태용: 공기계가 RPi 를 거절하는 중이면 상태·코드·지속 시간."""
+        r = self.reject
+        if not r:
+            return None
+        return {"status": r["status"], "code": r["code"], "since_s": int(time.time() - r["since"])}
 
     def json(self, method: str, path: str, params=None, body=None) -> tuple[int, object]:
         resp = self.request(method, path, params, body)
@@ -196,8 +237,10 @@ class CameraEvents:
                 log.exception("공기계 상태 처리 실패")
 
     def _access(self, obj: dict):
-        """공기계 쪽 접속 기록(공기계 API 에 RPi 가 아닌 곳이 붙었거나 거절한 요청)을 감사 로그에 합친다.
-        형식이 틀린 값은 버린다. 같은 출발지·경로·결과는 1분에 한 번만 남긴다."""
+        """공기계 쪽 접속 기록(IFC SSE "access")을 감사 로그에 합친다. 공기계는 모든 요청을 보낸다.
+        - 성공(result ok, 허용 IP = RPi): IP마다 하루에 한 번만(cam_access_ok). 새 IP가 보이면 바로 남는다
+        - 실패: cam_access. 같은 IP·결과·경로는 1분에 한 번
+        - 형식이 틀린 값은 버린다"""
         audit = self._audit
         if audit is None:
             return
@@ -211,11 +254,17 @@ class CameraEvents:
         if type(status) is not int or not 100 <= status <= 599:
             return
         path = path.split("?", 1)[0]          # 쿼리(토큰이 들어올 수 있음)는 버린다
-        reason = obj.get("reason") if isinstance(obj.get("reason"), str) else None
+        result = obj.get("result")
+        if not (isinstance(result, str) and re.fullmatch(r"[a-z_]{1,32}", result)):
+            return
         ts = obj.get("ts_ms") if type(obj.get("ts_ms")) is int else None
-        if audit.once(("cam_access", ip, method, path, status), 60):
+        if result == "ok":
+            if audit.once(("cam_access_ok", ip), 86400):
+                audit.write("cam_access_ok", ip, port="cam", method=method, path=path, status=status, cam_ms=ts)
+            return
+        if audit.once(("cam_access", ip, result, method, path), 60):
             audit.write("cam_access", ip, port="cam", method=method, path=path, status=status,
-                        reason=reason[:40] if reason else None, cam_ms=ts)
+                        result=result, cam_ms=ts)
 
     def handle(self, event: str, raw: str):
         """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""

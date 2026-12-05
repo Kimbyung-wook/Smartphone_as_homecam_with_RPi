@@ -33,6 +33,8 @@ class Config:
     # [hub]
     hub_allow: list[str] = field(default_factory=list)
     hub_token: str = ""
+    # true 면 허브 쓰기 요청은 서명(X-Hub-Sig)만 받는다. 드라이버를 서명 판으로 올린 뒤 켠다(SECR-08)
+    hub_require_sig: bool = False
     # [camera]
     camera_token: str = ""
     camera_base_url: str = ""
@@ -85,6 +87,7 @@ def load(path: str | Path) -> Config:
         tls_ca_file=str(tls.get("ca_file", "")),
         hub_allow=_ips(h.get("allow"), "hub.allow"),
         hub_token=str(h.get("token", "")),
+        hub_require_sig=bool(h.get("require_sig", False)),
         camera_token=str(c.get("token", "")),
         camera_base_url=str(c.get("base_url", "")).rstrip("/"),
         camera_timeout_s=float(c.get("offline_after_s", 15)),

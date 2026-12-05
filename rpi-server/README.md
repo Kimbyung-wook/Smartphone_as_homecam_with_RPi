@@ -496,7 +496,7 @@ sudo sh /opt/homecam/publish-apk.sh ~/homecam-app.apk <버전 예: 0.4.0>
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)
 - 순서
-  1. 스마트폰을 집 Wi-Fi에 연결하고 Chrome에서 `https://<RPi 고정 IP>:8443` 을 연다(`http://<RPi 고정 IP>:8080` 으로 들어가도 이 주소로 넘어간다)
+  1. 스마트폰을 집 Wi-Fi에 연결하고 Chrome에서 `https://<RPi 고정 IP>:8443` 을 연다(`http://<RPi 고정 IP>:8081` 으로 들어가도 이 주소로 넘어간다)
   2. "연결이 비공개로 설정되어 있지 않습니다"가 나오면 "고급" → "(안전하지 않음)으로 이동"을 누른다(처음 한 번만)
   3. 로그인 → "상태" 탭 → "HTTPS 인증서" 칸의 "CA 인증서 받기"를 누른다. `homecam-ca.crt`가 내려받아진다
   4. 같은 칸의 CA 지문이 RPi에서 `make-certs.sh` 가 보여 준 값과 같은지 본다. 다르면 설치하지 않는다
@@ -505,8 +505,8 @@ sudo sh /opt/homecam/publish-apk.sh ~/homecam-app.apk <버전 예: 0.4.0>
      - "CA 인증서를 설치하면…" 경고가 나오면 "그래도 설치"를 누른다
   6. `homecam-ca.crt`를 고르고, 화면 잠금(PIN 등)을 확인한다
   7. Chrome을 완전히 닫았다가 다시 열고 `https://<RPi 고정 IP>:8443` 에 들어가 경고 없이 열리는지 본다
-- 확인: 설정 → 보안 → 신뢰할 수 있는 자격 증명 → "사용자" 탭에 "Homecam Local CA"가 있다
-- 지우기: 같은 화면에서 "Homecam Local CA" → 삭제
+- 확인: 설정 → 보안 → 신뢰할 수 있는 자격 증명 → "사용자" 탭에 "Homecam Local CA"(새로 만든 CA는 "Homecam Local CA 2026-12"처럼 만든 달이 붙음)가 있다
+- 지우기: 같은 화면에서 그 CA → 삭제
 - 주의
   - CA 인증서 파일은 공개해도 되는 것이다. CA 개인키(`/etc/homecam/ca/ca.key`)는 RPi 밖으로 옮기지 않는다
   - 새 스마트폰마다 같은 순서로 설치한다
@@ -521,6 +521,45 @@ sudo sh /opt/homecam/publish-apk.sh ~/homecam-app.apk <버전 예: 0.4.0>
 - 확인 명령: `sudo sh /opt/homecam/make-certs.sh show`
 - RPi 고정 IP가 바뀌면 `[tls] san_ips`를 고치고 `renew` 한다
 - 공기계 ↔ RPi(`X-Cam-Token`)는 HTTP 그대로다(TECH.md SRV-T12)
+
+## 8. CA 교체(이름 제약 넣기, SECR-04)
+- 왜: 예전 CA에는 이름 제약이 없어, CA 키가 새면 가족 스마트폰에서 아무 사이트의 HTTPS나 위장할 수 있다. 새 CA는 집 대역 IP(와 정한 이름)에만 인증서를 낼 수 있다
+- 언제: PM·사용자가 정한 때. RPi에서 sudo가 필요하고, 스마트폰마다 새 CA를 다시 설치해야 한다
+- 교체 중에는 스마트폰 Chrome에 경고가 나온다(새 CA를 설치하기 전까지)
+
+```mermaid
+flowchart TD
+  A["1 백업: /etc/homecam/ca, /etc/homecam/tls"] --> B["2 설정: [tls] ca_permitted(집 대역), 필요하면 VPN 대역·이름"]
+  B --> C["3 install.sh 로 새 make-certs.sh 설치"]
+  C --> D["4 make-certs.sh rotate-ca"]
+  D --> E["5 systemctl restart homecam"]
+  E --> F["6 스마트폰마다: 경고 넘기고 로그인, 새 CA 받기·지문 확인·설치, 옛 CA 삭제"]
+  F --> G["7 확인 뒤 옛 CA 파일(.old-날짜) 지우기"]
+  D -. 문제가 생기면 .-> R["되돌리기: 백업을 풀고 restart"]
+```
+
+- 순서(RPi)
+  1. 백업: `sudo tar -C /etc/homecam -czf /root/homecam-certs-$(date +%F).tgz ca tls`
+  2. 설정: `/etc/homecam/config.toml` 의 `[tls]` 에 `ca_permitted = ["<집 대역 CIDR>"]`
+     - 나중에 VPN 으로 접속할 계획이면 VPN 대역도 같이 넣고, 이름으로 접속할 계획이면 `ca_permitted_names = ["<도메인>"]`
+     - 넣지 않으면 `san_ips` 각 주소 하나만 허용(RPi 주소가 바뀌면 CA를 다시 바꿔야 함)
+  3. 새 스크립트 설치: `sudo HOMECAM_LAN=<집 대역 CIDR> sh deploy/install.sh`(서비스도 다시 시작됨)
+  4. 교체: `sudo sh /opt/homecam/make-certs.sh rotate-ca`
+     - 예전 CA는 `ca.key.old-<날짜>`, `ca.crt.old-<날짜>` 로 남는다
+     - 끝에 나오는 새 CA 지문을 적어 둔다. `CA 이름 제약: 있음` 이 보여야 한다
+  5. 적용: `sudo systemctl restart homecam`
+- 순서(스마트폰마다)
+  1. Chrome 에서 홈캠 주소를 연다. 경고가 나오면 "고급" → "(안전하지 않음)으로 이동"
+  2. 로그인 → 상태 탭 → "CA 인증서 받기". 화면의 CA 지문이 4에서 적은 값과 같은지 본다
+  3. 6장 순서대로 새 CA를 설치한다
+  4. 신뢰할 수 있는 자격 증명 → 사용자 탭에서 옛 "Homecam Local CA"(달이 붙지 않은 것)를 지운다
+  5. Chrome 을 다시 열어 경고 없이 열리는지 본다
+- 마무리: 모든 스마트폰을 마치면 `sudo rm /etc/homecam/ca/ca.key.old-* /etc/homecam/tls/ca.crt.old-*`
+- 되돌리기(교체 뒤 문제가 생겼을 때)
+  1. `sudo tar -C /etc/homecam -xzf /root/homecam-certs-<날짜>.tgz`
+  2. `sudo systemctl restart homecam`
+  3. 옛 CA를 지운 스마트폰은 옛 CA를 다시 설치해야 한다
+- 확인: `sudo sh /opt/homecam/make-certs.sh show` 에 `CA 이름 제약: 있음`
 
 ## 8. 아직 안 된 것
 - 음성만 듣기(WEB-06), 말 걸기(WEB-07), 감지 영역 편집, 썸네일 표시

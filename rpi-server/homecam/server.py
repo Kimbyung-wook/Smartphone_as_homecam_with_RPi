@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import http.cookies
 import ipaddress
 import json
 import logging
 import re
+import secrets
 import socket
 import ssl
 import threading
@@ -65,6 +67,11 @@ BODY_DEADLINE_S = 15       # 본문을 다 보내야 하는 시간
 MAX_CONNECTIONS = 48       # 서버(포트)마다 동시 연결 상한
 MAX_CONNECTIONS_PER_IP = 16
 SECRET_KEY = re.compile(r"token|pass|secret|key$", re.I)   # 설정 변경 기록에서 값을 남기지 않을 키
+# 허브 응답 서명(IFH, SECR-08): HMAC-SHA256(hub.token, "homecam-hub-v1\n<메서드> <경로>\n<nonce>\n<본문>")
+HUB_SIG_VERSION = "homecam-hub-v1"
+HUB_NONCE = re.compile(r"^[0-9a-f]{32}$")
+HUB_NONCE_TTL_S = 120      # RPi 가 낸 nonce 를 POST 에 쓸 수 있는 시간
+HUB_NONCE_KEEP = 16        # 최근에 낸 nonce 몇 개만 기억(재시작하면 사라져도 됨)
 
 
 def tls_context(cfg: Config) -> ssl.SSLContext:
@@ -111,6 +118,7 @@ class App:
                                  state_dir=Path(cfg.state_dir) if cfg.state_dir else None)
         self.limiter = LoginLimiter()
         self.login_lock = threading.Lock()   # 차단 확인 → 비밀번호 확인 → 실패 기록을 한 번에 하나씩
+        self.hub_nonces = HubNonces()
         self.cam = CameraClient(self.state, cfg.camera_token, cfg.camera_base_url, cfg.camera_request_timeout_s)
         self.state.on_call_change(self.cam.push_call_enabled)
         self.events = CameraEvents(self.cam, self.state)
@@ -400,25 +408,66 @@ class Handler(BaseHTTPRequestHandler):
             self.audit_once(("hub403",), 600, "hub_denied", path=path, ua=self.ua)
             return self.send_json(403, {"ok": False})
         if path == "/hub/status" and method in ("GET", "HEAD"):
-            # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다
-            return self.send_json(200, app.state.hub_status())
+            # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다.
+            # nonce: POST 에 쓸 1회용 값. 드라이버가 X-Hub-Nonce 를 보내면 응답에 서명한다
+            obj = {**app.state.hub_status(), "nonce": app.hub_nonces.issue()}
+            return self.send_hub(200, obj, "GET /hub/status", self.headers.get("X-Hub-Nonce"))
         if path == "/hub/call-enable" and method == "POST":
-            # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05).
-            if not token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token):
-                self.read_body(1024)
-                self.audit_once(("hub401",), 60, "hub_token_bad", path=path)
-                return self.send_json(401, {"ok": False})
-            body = self.read_json(1024)
-            if body is None:
+            raw = self.read_body(1024)
+            if raw is None:
                 return
-            enabled = body.get("enabled")
+            nonce = self.hub_post_auth(path, raw)
+            if nonce is False:
+                return self.send_json(401, {"ok": False})
+            try:
+                body = json.loads(raw or b"null")
+            except ValueError:
+                body = None
+            enabled = body.get("enabled") if isinstance(body, dict) else None
             if not isinstance(enabled, bool):
                 return self.send_json(400, {"ok": False})
             app.state.set_call_enabled(enabled)
-            self.audit("hub_call_enable", enabled=enabled)
-            return self.send_json(200, {"ok": True, "enabled": app.state.call_enabled,
-                                        "call_allow_remaining_s": app.state.call_allow_remaining_s()})
+            self.audit("hub_call_enable", enabled=enabled, signed=nonce is not None)
+            return self.send_hub(200, {"ok": True, "enabled": app.state.call_enabled,
+                                       "call_allow_remaining_s": app.state.call_allow_remaining_s()},
+                                 "POST /hub/call-enable", nonce)
         self.send_json(404, {"ok": False})
+
+    def hub_sig(self, what: str, nonce: str, body: bytes) -> str:
+        msg = f"{HUB_SIG_VERSION}\n{what}\n{nonce}\n".encode() + body
+        return hmac.new(self.app.cfg.hub_token.encode(), msg, hashlib.sha256).hexdigest()
+
+    def send_hub(self, status: int, obj, what: str, nonce: str | None):
+        """허브 응답. nonce 가 형식에 맞으면 본문 바이트 그대로에 서명해 X-Hub-Sig 로 붙인다."""
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if nonce and HUB_NONCE.match(nonce) and self.app.cfg.hub_token:
+            self.send_header("X-Hub-Sig", self.hub_sig(what, nonce, body))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def hub_post_auth(self, path: str, raw: bytes):
+        """허브 쓰기 요청 확인. 서명(X-Hub-Nonce + X-Hub-Sig)이면 그 nonce, 예전 방식(X-Hub-Token)이면 None,
+        실패면 False. 예전 방식은 hub.require_sig = true 면 받지 않는다(토큰이 평문으로 오가므로)."""
+        app = self.app
+        nonce, sig = self.headers.get("X-Hub-Nonce"), self.headers.get("X-Hub-Sig")
+        if sig is not None:
+            ok = (isinstance(nonce, str) and HUB_NONCE.match(nonce) and bool(app.cfg.hub_token)
+                  and hmac.compare_digest(self.hub_sig(f"POST {path}", nonce, raw), sig.strip().lower())
+                  and app.hub_nonces.use(nonce))
+            if ok:
+                return nonce
+            self.audit_once(("hub_sig",), 60, "hub_sig_bad", path=path)
+            return False
+        # 토큰은 헤더로만 받는다. 쿼리 문자열의 토큰은 보지 않는다(SEC-05)
+        if not app.cfg.hub_require_sig and token_equal(self.headers.get("X-Hub-Token"), app.cfg.hub_token):
+            return None
+        self.audit_once(("hub401",), 60, "hub_token_bad", path=path)
+        return False
 
     # ---------- 웹 API (IFW) ----------
     def session_token(self) -> str | None:
@@ -466,6 +515,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
         if path == "/api/audit/download" and method == "GET":
             return self.audit_download()
+        if path == "/api/audit/days" and method == "GET":
+            return self.send_json(200, {"days": app.audit.days(), "tail": app.audit.tail()})
         if path == "/api/audit" and method == "GET":
             out = {"items": app.audit.recent(self._int_q("limit") or 100), "stored": app.audit.dir is not None,
                    "write_ok": app.audit.write_ok, "tail": app.audit.tail()}
@@ -476,7 +527,8 @@ class Handler(BaseHTTPRequestHandler):
             # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
             view = app.view.get(st["camera"].get("upright_rotation"))
-            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"])})
+            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]),
+                                        "cam_reject": app.cam.reject_info()})
         if path == "/api/diag" and method == "POST":
             return self.web_diag()
         if path == "/api/view":
@@ -610,9 +662,16 @@ class Handler(BaseHTTPRequestHandler):
         return obj if status == 200 and isinstance(obj, dict) else None
 
     def audit_download(self):
-        """감사 로그 파일을 이어 붙여 내려준다(사고 때 PC로 보관)."""
-        files = self.app.audit.files()
-        self.audit("audit_download", sid=self.sid, files=len(files))
+        """감사 로그를 jsonl 로 내려준다(사용자가 PC에 따로 보관, SEC-09). ?day=YYYY-MM-DD 면 그날만, 없으면 전부.
+        파일을 통째로 지우거나 끝을 잘라 낸 것은 해시 체인으로 못 막으므로 사본이 대조 기준이 된다."""
+        day = self.query.get("day", [None])[0]
+        if day is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            return self.send_json(400, {"ok": False})
+        files = self.app.audit.files(day)
+        if day is not None and not files:
+            return self.send_json(404, {"ok": False})
+        self.audit("audit_download", sid=self.sid, day=day, files=len(files))
+        last = next((d for d in self.app.audit.days() if d["day"] == day), None) if day else None
         sizes = []
         for f in files:
             try:
@@ -621,7 +680,12 @@ class Handler(BaseHTTPRequestHandler):
                 sizes.append(None)
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
-        self.send_header("Content-Disposition", f'attachment; filename="homecam-audit-{time.strftime("%Y%m%d")}.jsonl"')
+        name = f"homecam-audit-{day}" if day else f"homecam-audit-all-{time.strftime('%Y-%m-%d')}"
+        self.send_header("Content-Disposition", f'attachment; filename="{name}.jsonl"')
+        if last and last.get("last_h"):
+            # 그날 마지막 번호·해시. 사본의 마지막 줄과 같아야 한다(따로 적어 두면 나중에 대조)
+            self.send_header("X-Audit-Last-Seq", str(last.get("last_seq")))
+            self.send_header("X-Audit-Last-Hash", str(last["last_h"]))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
@@ -1010,6 +1074,28 @@ def make_tls_server(app: App, host: str | None = None, port: int | None = None) 
     srv.tls_ctx = app.tls_ctx
     srv.audit = app.audit
     return srv
+
+
+class HubNonces:
+    """RPi 가 /hub/status 응답에 넣어 준 1회용 nonce. POST 서명에 한 번만, 낸 지 120초 안에만 쓸 수 있다."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.items: dict[str, float] = {}
+
+    def issue(self) -> str:
+        n = secrets.token_hex(16)
+        with self.lock:
+            self.items[n] = self.clock()
+            while len(self.items) > HUB_NONCE_KEEP:
+                self.items.pop(next(iter(self.items)))
+        return n
+
+    def use(self, nonce: str) -> bool:
+        with self.lock:
+            t = self.items.pop(nonce, None)
+        return t is not None and self.clock() - t <= HUB_NONCE_TTL_S
 
 
 def config_changes(before: dict | None, body: dict) -> dict:

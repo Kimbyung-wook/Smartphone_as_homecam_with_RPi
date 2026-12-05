@@ -75,6 +75,21 @@ class AuditTest(unittest.TestCase):
             self.assertEqual([p.name for p in Path(d).glob("audit-*.jsonl")], ["audit-2026-01-11.jsonl"])
             b.close()
 
+    def test_days_list_last_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            clock = Clock(time.mktime((2026, 3, 1, 12, 0, 0, 0, 0, -1)))
+            a = AuditLog(Path(d), clock=clock)
+            a.write("login_ok", "192.0.2.10")
+            last1 = a.write("logout", "192.0.2.10")
+            clock.t += 86400
+            a.write("login_ok", "192.0.2.10")
+            days = a.days()
+            self.assertEqual([x["day"] for x in days], ["2026-03-02", "2026-03-01"])
+            self.assertEqual((days[1]["last_seq"], days[1]["last_h"]), (2, last1["h"]))
+            self.assertEqual([p.name for p in a.files("2026-03-01")], ["audit-2026-03-01.jsonl"])
+            self.assertEqual(a.files("2026-03-09"), [])
+            a.close()
+
     def test_memory_only_and_once(self):
         a = AuditLog(None)
         a.write("hub_seen", "192.0.2.5")

@@ -966,6 +966,7 @@ function renderStatus(s, sys) {
     const c = s.camera || {};
     kv($("st-camera"), [
       ["연결", c.ok === true ? "정상" : c.ok === false ? "끊김" : "확인 중"],
+      ["RPi 허용", camRejectText(s.cam_reject)],
       ["마지막 소식", fmtAgo(c.last_seen_s)],
       ["배터리 온도", c.battery_temp_c != null ? `${c.battery_temp_c}℃` : null],
       ["발열 단계", c.thermal_status],
@@ -1032,15 +1033,29 @@ const AUDIT_TEXT = {
   call_start: "영상통화 걸기", call_hangup: "영상통화 끊기", ca_download: "인증서 받기",
   hub_seen: "허브 조회", hub_denied: "허용 안 된 곳의 허브 요청", hub_token_bad: "허브 토큰 틀림",
   hub_call_enable: "허브: 영상통화 허용", cam_connected: "공기계 연결", cam_disconnected: "공기계 끊김",
-  cam_auth_rejected: "공기계가 RPi 토큰 거절", ota_published: "앱 업데이트 게시", ota_offered: "공기계에 앱 업데이트 알림",
+  cam_auth_rejected: "공기계가 RPi 요청 거절", ota_published: "앱 업데이트 게시", ota_offered: "공기계에 앱 업데이트 알림",
   ota_approved: "공기계에서 앱 업데이트 승인", ota_apk_sent: "공기계에 앱 파일 보냄",
   ota_failed: "앱 업데이트 실패", ota_installed: "앱 업데이트 설치됨", server_stop: "RPi 서버 종료",
   thumb_view: "녹화 썸네일 보기", timeline_view: "녹화 타임라인 보기", logout_others: "다른 기기 모두 로그아웃",
   conn_limit: "동시 연결이 너무 많아 끊음", call_allow_off: "영상통화 허용 꺼짐", audit_download: "접속 기록 내려받기",
-  cam_access: "공기계에 직접 접속",
+  cam_access: "공기계 접근 거절", cam_access_ok: "공기계 접근(정상, 하루 한 번)",
 };
+// 공기계 접근 결과(IFC SSE access.result, 공기계가 RPi 를 거절한 오류 코드)
+const CAM_RESULT = {
+  ip_not_allowed: "허용 IP 밖", token_bad: "토큰 틀림", too_many_failures: "실패가 많아 막음", token_not_set: "공기계 토큰 미설정",
+  token: "토큰 틀림",
+};
+function camRejectText(r) {
+  if (!r) return null;
+  const why = r.code === "ip_not_allowed" ? "공기계가 RPi 주소를 허용하지 않음(공기계 화면에서 허용 목록 확인)"
+    : r.code === "too_many_failures" ? "공기계가 실패가 많다며 RPi를 잠시 막음(토큰 설정 확인)"
+    : r.status === 401 ? "공기계가 RPi 토큰을 거절함(양쪽 토큰 설정 확인)"
+    : `공기계가 RPi 요청을 거절함(${r.status}${r.code ? ` ${r.code}` : ""})`;
+  return `⚠ ${why} · ${fmtAgo(r.since_s)}부터`;
+}
 const AUDIT_DENY = new Set(["login_fail", "login_blocked", "no_session", "session_expired", "session_bad",
-  "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected", "conn_limit", "ota_failed"]);
+  "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected", "conn_limit", "ota_failed",
+  "cam_access"]);
 const AUDIT_GROUP = {
   login: (e) => /^(login_|logout|session_|no_session)/.test(e),
   view: (e) => /^(live_|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
@@ -1067,6 +1082,8 @@ function auditDetail(it) {
     out.push(`${fmtDay(it.frm)} ${fmtTime(it.frm, false)} ~ ${fmtTime(it.to, false)}`);
   if (it.why === "global") out.push("여러 곳에서 실패가 많아 모두 막음");
   if (it.src === "timeout") out.push("허용 시간 끝");
+  if (typeof it.result === "string") out.push(CAM_RESULT[it.result] || it.result);
+  if (it.code) out.push(CAM_RESULT[it.code] || it.code);
   if (it.method && it.path) out.push(`${it.method} ${it.path}`);
   if (typeof it.status === "number") out.push(`응답 ${it.status}`);
   if (it.error) out.push(String(it.error));
@@ -1076,9 +1093,9 @@ function auditDetail(it) {
   if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
   if (it.id) out.push(it.id);
   if (it.version) out.push(it.version);
-  if (it.result !== undefined && it.result !== 200) out.push(`결과 ${it.result}`);
+  if (typeof it.result === "number" && it.result !== 200) out.push(`결과 ${it.result}`);
   if (it.reason) out.push(it.reason);
-  if (it.path && AUDIT_DENY.has(it.ev)) out.push(it.path);
+  if (it.path && !it.method && AUDIT_DENY.has(it.ev)) out.push(it.path);
   if (it.port === "hub") out.push("허브 포트");
   return out.join(" · ");
 }
@@ -1106,6 +1123,7 @@ async function refreshAudit() {
     auditItems = j.items || [];
     renderAudit();
     // 체인의 끝: 따로 적어 두면 나중에 기록이 통째로 다시 만들어졌는지 대조할 수 있다
+    if (document.activeElement !== $("audit-day")) refreshAuditDays();
     $("audit-tail").textContent = j.tail && j.tail.seq ? `마지막 기록 ${j.tail.seq}번 · 해시 ${String(j.tail.h).slice(0, 16)}` : "";
     if (!j.stored) $("audit-verify-note").textContent = "저장 폴더가 없어 메모리에만 있습니다(다시 켜면 사라짐)";
     else if (!j.write_ok) $("audit-verify-note").textContent = "⚠ 기록 파일을 쓰지 못하고 있습니다(SD 카드 확인)";
@@ -1121,7 +1139,30 @@ $("audit-verify").addEventListener("click", async () => {
   } catch (e) { n.textContent = `확인하지 못했습니다: ${e.message}`; }
 });
 setInterval(() => { if ($("tab-status").classList.contains("on")) refreshStatus(); }, 10000);
-$("audit-download").addEventListener("click", () => { location.href = "/api/audit/download"; });
+// 날짜별 내려받기: 그날 마지막 번호·해시를 같이 보여 준다(사본의 마지막 줄과 같아야 함)
+let auditDays = [];
+function renderAuditDay() {
+  const day = $("audit-day").value;
+  const d = auditDays.find((x) => x.day === day);
+  $("audit-day-hash").textContent = d && d.last_h
+    ? `${d.day} 마지막 ${d.last_seq}번 · 해시 ${d.last_h.slice(0, 16)}… · ${fmtBytes(d.bytes)}`
+    : day ? "" : `${auditDays.length}일치`;
+  $("audit-day-hash").title = d && d.last_h ? d.last_h : "";
+}
+async function refreshAuditDays() {
+  try {
+    auditDays = (await apiJson("/api/audit/days")).days || [];
+  } catch (_) { return; }
+  const sel = $("audit-day"), keep = sel.value;
+  sel.replaceChildren(new Option("전체", ""), ...auditDays.map((d) => new Option(d.day, d.day)));
+  sel.value = auditDays.some((d) => d.day === keep) ? keep : "";
+  renderAuditDay();
+}
+$("audit-day").addEventListener("change", renderAuditDay);
+$("audit-download").addEventListener("click", () => {
+  const day = $("audit-day").value;
+  location.href = day ? `/api/audit/download?day=${encodeURIComponent(day)}` : "/api/audit/download";
+});
 $("logout-others").addEventListener("click", async () => {
   const n = $("logout-others-note");
   if (!confirm("이 스마트폰만 남기고 다른 기기의 로그인을 모두 끊을까요? 다른 기기는 비밀번호를 다시 넣어야 합니다.")) return;

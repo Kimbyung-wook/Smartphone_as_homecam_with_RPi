@@ -13,6 +13,9 @@
 - POST /sim/orientation {"rotation", "state"?, "source"?} 시뮬레이터 전용: 공기계 자세 흉내
   (status upright_rotation(null 가능), orientation_state, orientation_source)
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
+- POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
+  (허용 IP 밖 403 ip_not_allowed, 실패 누적 429 too_many_failures). null 이면 풀림
+- 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -89,6 +92,7 @@ def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]
 UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rotation 이 null 일 때 flat
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
+REJECT = None   # (상태, 오류 코드): 공기계가 RPi 를 거절하는 흉내. POST /sim/reject
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
 
@@ -374,11 +378,25 @@ def make_handler(cam: FakeCamera, token: str):
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def access(self, status: int, result: str):
+            cam.publish("access", {"ts_ms": int(time.time() * 1000), "ip": self.client_address[0],
+                                   "method": self.command, "path": urllib.parse.urlsplit(self.path).path,
+                                   "status": status, "result": result})
+
         def authed(self) -> bool:
+            path = urllib.parse.urlsplit(self.path).path
+            if REJECT and not path.startswith("/sim/"):
+                self.read_json()
+                self.send_json(REJECT[0], {"ok": False, "error": REJECT[1]})
+                self.access(REJECT[0], REJECT[1])
+                return False
             if self.headers.get("X-Cam-Token") != token:
                 self.read_json()
                 self.send_json(401, {"ok": False, "error": "token"})
+                self.access(401, "token_bad")
                 return False
+            if not path.startswith("/sim/"):
+                self.access(200, "ok")
             return True
 
         def q(self, name, default=None):
@@ -423,8 +441,8 @@ def make_handler(cam: FakeCamera, token: str):
             self.do_GET()
 
         def do_PUT(self):
-            if self.headers.get("X-Cam-Token") != token:
-                return self.authed()
+            if not self.authed():
+                return
             path = urllib.parse.urlsplit(self.path).path
             if path == "/update/apk":
                 return self.update_apk()
@@ -507,6 +525,11 @@ def make_handler(cam: FakeCamera, token: str):
                 print(f"[sim] 공기계 자세: 똑바로 보려면 {UPRIGHT}° 돌림")
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"rotation": UPRIGHT})
+            if path == "/sim/reject" and isinstance(body, dict) and body.get("status") in (403, 429, None):
+                global REJECT
+                REJECT = (body["status"], str(body.get("error") or "ip_not_allowed")) if body["status"] else None
+                print(f"[sim] RPi 거절 흉내: {REJECT}")
+                return self.send_json(200, {"ok": True})
             if path == "/sim/lenses-ready" and isinstance(body, dict) and isinstance(body.get("ready"), bool):
                 global LENSES_READY
                 LENSES_READY = body["ready"]
