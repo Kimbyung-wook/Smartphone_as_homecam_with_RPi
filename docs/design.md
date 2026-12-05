@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d132)
+# 공기계 홈캠 설계 (d133)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v51
@@ -129,7 +129,7 @@ flowchart LR
 | CAM-09 | 사생활 모드 | 켜지면 카메라와 마이크를 실제로 놓음. 실시간 제공, 저화질 상시 녹화·이벤트 녹화, 움직임·소리 감지, 영상통화를 멈추고 진행 중 통화는 끊음. 상태 보고(온도, 저장 공간)와 하트비트는 계속. 공기계 화면에 "사생활 모드"를 크게 표시. 구현은 실기기 시험 뒤 | ST-03 |
 | CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
 | CAM-11 | 렌즈 선택 | 그 공기계에서 쓸 수 있는 렌즈(초광각, 일반, 망원 N배 등)와 디지털 줌 범위를 찾아 RPi에 알림(IFC-07). 숨겨진 렌즈는 실제로 열어 두 화질 동시 인코딩이 되는 것만 목록에 넣음. 고른 렌즈·줌 배율은 공기계 설정으로 저장(재부팅 뒤 유지). 렌즈를 바꾸면 카메라를 다시 시작(녹화 약 3초 이내 끊김 허용, 줌만 바꾸면 안 끊김). 고른 렌즈가 없어지면 기본 렌즈(일반 렌즈)로 돌아가고 상태(IFC-05)에 표시. 세부는 아래 | CAP-07 |
-| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185, 0.3.5(v0.3.5, 55d1e58) 배포됨. 지점 지정 실기 확인 전). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: 연속 AF에 AF 영역(화각의 10%×10%)을 함께 써서 장면이 바뀌면 그 영역에서 다시 맞춤(한 번 잡고 고정하는 방식은 지나가던 물체에 고정되거나 초점이 밀려도 회복하지 못해 고르지 않음). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
+| CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185·c6d0457, 0.3.6(v0.3.6, 75554d8) 배포됨, 지점 지정 실기 확인함). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: AF 영역(화각의 10%×10%)으로 초점을 맞춤. 방식은 설정 `focus_af`(once/video/picture, 기본 once). once는 그 영역에서 한 번 끝까지 훑어 맞춘 뒤 고정하고, 지점·방식·줌을 바꿀 때, 카메라를 다시 시작할 때, 30분마다 다시 훑음(훑는 1초 안팎은 녹화 초점이 흔들림). 0.3.5의 연속 AF + 영역 방식은 영역을 받고도 끝까지 훑지 않아 가까운 대상에 맞지 않아서 바꿈(PM 결정, 0.3.6). 상태(IFC-05)에 `focus_af`와 진단 `focus_diag`(실제 AF 방식, 요청한·실제 AF 영역, 화각, 크롭, 줌, 마지막 훑기 시각). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
 
 **CAM-11 렌즈 선택** (사용자 결정, 세부는 PM 결정, 앱 담당 구현. 원문 `android-app/IFC.md` IFC-07·IFC-05)
 - 고정 목록을 두지 않는다. 공기계 기종이 바뀌어도 앱이 찾은 목록을 쓴다
@@ -639,9 +639,9 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt` |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
-| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
+| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
@@ -1337,6 +1337,7 @@ flowchart LR
       - debuggable이 바뀌는 첫 업데이트에서만 Samsung이 업데이트 뒤 자동 시작을 막은 것으로 추정. 에뮬레이터에서는 재현 안 되고 실기 로그가 없어 확정 못 함
       - 0.3.5 업데이트에서 한 번 더 확인한다
     - 0.3.5 업데이트 결과(PM, 2026-12-05): 자동 시작 성공. `trigger` update, `launch` ok, 서비스 시작까지 0.28초, RPi 재연결 3초. release → release 두 번째 성공
+    - 0.3.6 업데이트 결과(앱 담당): 자동 시작 성공(`start_reason` update). 0.3.4, 0.3.5, 0.3.6 모두 release → release 업데이트에서 성공해, 0.3.3 실패가 debug → release 첫 업데이트 탓이라는 추정이 더 굳어짐
   - 전면 렌즈(누운 상태, 저장 자세 0): `upright_rotation` 270(센서 방향 270 − 자세 0). 후면 광각은 90. 전면 영상이 실제로 똑바로 보이는지는 웹 화면으로 사람이 봐야 함(미확인)
   - 자세 90·180·270의 값은 사용자가 공기계를 세워 줘야 잴 수 있음(미측정)
   - 남은 실기 측정(앱 담당): 자세 90·180·270, 전면 영상, 완충 뒤 온도, 초점 지정(0.3.5 배포 뒤)
@@ -1344,6 +1345,9 @@ flowchart LR
   - 허브 `require_sig` = true. 그 뒤 서명 조회가 실패 없이 계속 성공(IFH-07)
   - 자체 CA 교체(OPS-13). 스마트폰 새 CA 재설치는 남음
   - 앱 0.3.5 설치: 초점 `focus_modes` [auto, point, far], 지금 auto·`focus_state` focused. 지점 지정 실기 확인은 아직
+- 초점 지점 지정 실기(앱 담당, 2026-12-05, 실제 공기계)
+  - 0.3.5: 가까운 대상을 지정해도 초점이 1m 근처(0.91 dpt)에 머묾(사용자 보고). 연속 AF가 영역을 받고도 끝까지 훑지 않음
+  - 0.3.6(`focus_af` once): 사용자 지점이 2.2 dpt(약 45cm)로 사용자 실측(수십 cm)과 맞음. 격자 9곳의 거리 값이 위치에 따라 일관되게 바뀜. 요청한 AF 영역과 카메라가 쓴 영역이 같아 좌표 변환도 맞음
   - 전력·온도(충전 중, 10분, 1분 간격): 과열 단계 1, 배터리 35.0~35.6℃로 오르지 않음, 저화질 24fps 안정, 고화질 켜짐. 충전 중이라 소비 전력은 알 수 없음. 완충 뒤 다시 재기 권장
 - 남은 실기 확인: 정식 실기기 시험(RT-11~RT-73)은 아직 하지 않음
 - 발열 관찰(2026-12-05, 실제 공기계, USB 충전 중, 배터리 70%)
@@ -1492,6 +1496,7 @@ flowchart LR
 | d130 | 2026-12-05 | v50 | 초점 0.3.5(v0.3.5): 앱 74ee185, RPi 877b1e0, 게시 진행 중. WEB-11 고화질 → 저화질 좌표 보정(9513a1b, 식 fabb7f7) |
 | d131 | 2026-12-05 | v51 | 운영 반영(PM): `require_sig` 켬(IFH-07·IFH-02·PRT-05·6.1·SECR-08), 자체 CA 교체(OPS-13·SECR-04, TBD-19 정리), 앱 0.3.5 배포(CAM-12·WEB-11, 8.3절 자동 시작 두 번째 성공) |
 | d132 | 2026-12-05 | v51 | OPS-13: CA 키는 RPi에 그대로, RPi 밖 보관은 보류. 정리할 때 옛 CA 키와 교체 전 백업도 지움 |
+| d133 | 2026-12-05 | v51 | CAM-12 지점 초점을 한 번 훑어 고정(`focus_af` once/video/picture, PM 결정, 0.3.6), IFC-05 `focus_af`·`focus_diag`, IFC-07 `focus_af`. 8.3절 초점 실기와 0.3.6 자동 시작 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
