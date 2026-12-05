@@ -12,6 +12,8 @@
 - POST /sim/lens-remove {"id"}      시뮬레이터 전용: 렌즈 하나를 쓸 수 없게 됨(lens_missing 흉내)
 - POST /sim/orientation {"rotation", "state"?, "source"?} 시뮬레이터 전용: 공기계 자세 흉내
   (status upright_rotation(null 가능), orientation_state, orientation_source)
+- 초점(IFC-07): 설정 focus_mode(auto/point/far)·focus_x·focus_y, 렌즈 focus_modes·af_regions·manual_focus,
+  상태 focus_mode·focus_x·focus_y·focus_modes·focus_state·focus_distance_dpt. 초점만 바꾸면 촬영을 다시 시작하지 않음
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
@@ -63,7 +65,10 @@ CONFIG_FIELDS = {
     "sound_enabled": (True, None, None), "sound_threshold_dbfs": (-35, -90, 0), "sound_min_ms": (500, 100, 10000),
     "thermal_guard": (True, None, None),
     "lens_id": ("", None, None), "zoom": (1.0, 0.5, 10.0),
+    # 초점(IFC-07, CAP-08): auto/point/far, 지점은 저화질 프레임의 회전 적용 전 기준 0~1
+    "focus_mode": ("auto", None, None), "focus_x": (0.5, 0.0, 1.0), "focus_y": (0.5, 0.0, 1.0),
 }
+FOCUS_MODES = ("auto", "point", "far")
 # 렌즈 목록(GET /lenses). 실제 공기계는 기종마다 다르다. POST /sim/lens-remove 로 하나를 없앨 수 있다
 SIM_LENSES = [
     {"id": "cam-0", "facing": "back", "kind": "wide", "default": True, "optical_x": 1.0, "zoom_min": 1.0, "zoom_max": 8.0},
@@ -78,6 +83,20 @@ _LQ = [{"w": w, "h": h, "fps": _F} for w, h in ((1280, 720), (720, 480), (640, 4
 for _l in SIM_LENSES:
     _l["hq_sizes"] = _HQ if _l["id"] == "cam-0" else _HQ[1:]
     _l["lq_sizes"] = _LQ
+    # 초점: 광각·망원(후면)은 셋 다, 초광각·전면은 고정 초점이라 auto 만(실제 기종에서 흔한 경우)
+    _af = _l["kind"] in ("wide", "tele") and _l["facing"] == "back"
+    _l["focus_modes"] = list(FOCUS_MODES) if _af else ["auto"]
+    _l["af_regions"] = 1 if _af else 0
+    _l["manual_focus"] = _af
+
+
+def sim_lens(lens_id: str) -> dict | None:
+    """설정 lens_id("" 이면 기본)로 실제 쓰는 렌즈."""
+    if lens_id:
+        hit = next((l for l in SIM_LENSES if l["id"] == lens_id), None)
+        if hit:
+            return hit
+    return next((l for l in SIM_LENSES if l.get("default")), SIM_LENSES[0] if SIM_LENSES else None)
 
 
 def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]:
@@ -115,6 +134,9 @@ def config_error(body: dict) -> str | None:
         elif k == "lens_id":
             if v != "" and not any(l["id"] == v for l in SIM_LENSES):
                 return "lens_unknown"
+        elif k == "focus_mode":
+            if v not in FOCUS_MODES:
+                return "bad_focus_mode"
         elif isinstance(default, str):
             if not (isinstance(v, str) and re.fullmatch(r"[01]{48}", v)):
                 return f"out_of_range:{k}"
@@ -256,7 +278,18 @@ class FakeCamera:
                 "upright_rotation": UPRIGHT,
                 "orientation_state": ORIENT_STATE, "orientation_source": ORIENT_SOURCE,
                 "lens_id": want if have and want else default,
-                "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have}
+                "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have,
+                **self.focus_status(lens)}
+
+    def focus_status(self, lens: dict | None) -> dict:
+        """IFC-05 초점: 실제로 쓰는 방식(렌즈가 지원하지 않으면 auto), 지점, 지원 방식, 상태, 거리(디옵터)."""
+        modes = (lens or {}).get("focus_modes") or ["auto"]
+        mode = self.config.get("focus_mode", "auto")
+        mode = mode if mode in modes else "auto"
+        x, y = self.config.get("focus_x", 0.5), self.config.get("focus_y", 0.5)
+        dpt = 0.0 if mode == "far" else round(0.5 + 2.5 * y, 2) if mode == "point" else 1.2
+        return {"focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
+                "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt}
 
     def set_update(self, state: str, error=None):
         self.update["state"], self.update["error"] = state, error
@@ -490,9 +523,19 @@ def make_handler(cam: FakeCamera, token: str):
                 z = body.get("zoom", cam.config.get("zoom", 1.0))
                 if lens and not lens["zoom_min"] <= z <= lens["zoom_max"]:
                     return self.send_json(400, {"ok": False, "error": "out_of_range:zoom"})
+                if "focus_mode" in body:
+                    if body["focus_mode"] != "auto" and not LENSES_READY:
+                        return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})
+                    if lens and body["focus_mode"] not in lens["focus_modes"]:
+                        return self.send_json(400, {"ok": False, "error": "focus_unsupported"})
+                elif "lens_id" in body and lens and cam.config.get("focus_mode") not in lens["focus_modes"]:
+                    body = {**body, "focus_mode": "auto"}   # 렌즈만 바꿔 새 렌즈가 지원하지 않으면 auto(좌표는 그대로)
                 for k, v in body.items():
                     if k != "version":
                         cam.config[k] = v
+                if any(k.startswith("focus_") for k in body):
+                    print(f"[sim] 초점 = {cam.config['focus_mode']} ({cam.config['focus_x']:.3f}, {cam.config['focus_y']:.3f})")
+                    cam.publish("status", cam.status())
                 if "lens_id" in body or "zoom" in body:
                     print(f"[sim] 렌즈 = {cam.config.get('lens_id') or '기본'}, 줌 {cam.config.get('zoom')}")
                     cam.publish("status", cam.status())

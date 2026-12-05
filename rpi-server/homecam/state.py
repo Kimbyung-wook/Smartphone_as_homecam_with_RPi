@@ -97,6 +97,9 @@ CAMERA_INFO_KEYS = (
     # 자동 시작 단계 기록(trigger/received_ms/launch/notified/activity_ms/service_ms/service_reason)과
     # 마지막 비정상 종료(ts_ms/type/where). 없으면 null
     "last_auto_start", "last_crash",
+    # 초점(CAP-08): 실제로 쓰는 방식 auto/point/far, 지점(저화질 프레임 회전 전 0~1), 지금 렌즈가 지원하는 방식,
+    # 초점 상태, 초점 거리(디옵터, 0 = 무한대)
+    "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
 )
 
 

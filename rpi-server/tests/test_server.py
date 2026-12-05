@@ -567,6 +567,29 @@ class ServerTest(unittest.TestCase):
             camsim.SIM_LENSES[:] = saved
             self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0}, js)
 
+    def test_focus_point(self):
+        """초점(WEB-11, CAP-08): 설정을 공기계에 그대로 넘기고, 오류 코드를 넘기고, 변경을 감사 로그에 남긴다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        try:
+            s, j, _ = self.req("PUT", "/api/config", {"focus_mode": "point", "focus_x": 0.25, "focus_y": 0.75}, js)
+            self.assertEqual((s, j["focus_mode"], j["focus_x"], j["focus_y"]), (200, "point", 0.25, 0.75))
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("focus_mode") == "point"))
+            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+            self.assertEqual((cam["focus_x"], cam["focus_y"], cam["focus_modes"]), (0.25, 0.75, ["auto", "point", "far"]))
+            self.assertIn(cam["focus_state"], ("focused", "locked"))
+            ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
+            self.assertEqual((ch["focus_mode"], ch["focus_x"], ch["focus_y"]), (["auto", "point"], [0.5, 0.25], [0.5, 0.75]))
+            for body, code in (({"focus_mode": "macro"}, "bad_focus_mode"), ({"focus_x": 1.5}, "out_of_range:focus_x"),
+                               ({"lens_id": "cam-2", "focus_mode": "point"}, "focus_unsupported")):
+                s, j, _ = self.req("PUT", "/api/config", body, js)
+                self.assertEqual((s, j.get("code")), (400, code))
+            # 렌즈만 바꿔 새 렌즈가 지원하지 않으면 auto, 좌표는 그대로
+            s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-2"}, js)
+            self.assertEqual((s, j["focus_mode"], j["focus_x"]), (200, "auto", 0.25))
+        finally:
+            self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0, "focus_mode": "auto", "focus_x": 0.5, "focus_y": 0.5}, js)
+
     def test_web_diag_logged(self):
         # 첫 화면 진단: 로그인한 화면만, INFO 한 줄(제어 문자 없음), 크기 제한
         self.assertEqual(self.req("POST", "/api/diag", {"x": 1}, {"Content-Type": "application/json"})[0], 401)

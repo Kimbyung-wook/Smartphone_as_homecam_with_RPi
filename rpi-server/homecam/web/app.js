@@ -707,6 +707,7 @@ async function pollState() {
     const s = await apiJson("/api/state");
     lastState = s;
     if (s.view) viewRot.apply(s.view);
+    focusPick.sync(s.camera || {});
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
     setDot("dot-motion", s.motion === "active" ? "motion" : "ok");
     setDot("dot-sound", s.sound === "detected" ? "sound" : "ok");
@@ -1005,6 +1006,22 @@ function crashText(c) {
   const when = typeof x.ts_ms === "number" ? `${fmtDay(x.ts_ms)} ${fmtTime(x.ts_ms, false)}` : "-";
   return `⚠ ${when} · ${x.type || "-"}${x.where ? ` (${x.where})` : ""}`;
 }
+// 초점(IFC-05 focus_*). 필드가 없는 옛 앱이면 줄을 감춘다
+const FOCUS_MODE = { auto: "자동", point: "지점 지정", far: "먼 곳" };
+const FOCUS_STATE = {
+  inactive: "쉬는 중", scanning: "맞추는 중", focused: "맞음", unfocused: "못 맞춤",
+  locked: "고정", not_focused: "고정(맞지 않음)", unknown: "알 수 없음",
+};
+function focusText(c) {
+  if (c.focus_mode == null) return null;
+  let t = FOCUS_MODE[c.focus_mode] || c.focus_mode;
+  if (c.focus_mode === "point" && typeof c.focus_x === "number" && typeof c.focus_y === "number")
+    t += ` (${Math.round(c.focus_x * 100)}%, ${Math.round(c.focus_y * 100)}%)`;
+  if (c.focus_state) t += ` · ${FOCUS_STATE[c.focus_state] || c.focus_state}`;
+  if (typeof c.focus_distance_dpt === "number")
+    t += ` · ${c.focus_distance_dpt <= 0 ? "무한대" : `약 ${(1 / c.focus_distance_dpt).toFixed(1)}m`}`;
+  return t;
+}
 function renderStatus(s, sys) {
   if (s) {
     const c = s.camera || {};
@@ -1021,6 +1038,7 @@ function renderStatus(s, sys) {
       ["고화질 사용량", fmtBytes(c.hq_used_bytes)],
       ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
       ["렌즈", lensStatusText(c)],
+      opt("초점", focusText(c)),
       opt("공기계 자세", orientText(c, s.view)),
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
@@ -1427,12 +1445,36 @@ async function lensCard() {
     onLensChange(l);
   });
   fill(Number(settingsData.zoom ?? 1));
-  for (const [label, input] of [["렌즈", sel], ["줌 배율", zoom]]) {
+  const rows = [["렌즈", sel], ["줌 배율", zoom]];
+  // 초점(IFC-07 focus_mode). 고른 렌즈가 지원하지 않는 방식은 고를 수 없다. 지점은 보기 탭에서 영상을 눌러 정한다
+  let focus = null;
+  if (settingsData.focus_mode !== undefined) {
+    focus = document.createElement("select");
+    focus.dataset.path = "focus_mode"; focus.dataset.kind = "str";
+    for (const [v, text] of Object.entries(FOCUS_MODE)) {
+      const o = document.createElement("option"); o.value = v; o.textContent = text; focus.append(o);
+    }
+    focus.value = settingsData.focus_mode;
+    rows.push(["초점", focus]);
+  }
+  const fillFocus = () => {
+    if (!focus) return;
+    const l = lensOf(), modes = Array.isArray(l?.focus_modes) ? l.focus_modes : ["auto"];
+    for (const o of focus.options) {
+      o.disabled = !modes.includes(o.value);
+      o.textContent = FOCUS_MODE[o.value] + (o.disabled ? " (이 렌즈는 지원 안 함)" : "");
+    }
+    if (focus.selectedOptions[0]?.disabled) focus.value = "auto";   // 공기계 앱도 auto 로 바꾼다
+  };
+  sel.addEventListener("change", fillFocus);
+  fillFocus();
+  for (const [label, input] of rows) {
     const row = document.createElement("label"); row.className = "field";
     const span = document.createElement("span"); span.textContent = label;
     row.append(span, input); fs.append(row);
   }
-  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. \"기본\"은 공기계 앱이 고르는 렌즈입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 3초쯤 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다";
+  note.textContent = "공기계가 실제로 쓸 수 있는 렌즈만 보입니다. \"기본\"은 공기계 앱이 고르는 렌즈입니다. 렌즈를 바꾸면 공기계가 촬영을 다시 시작해 녹화가 3초쯤 끊기고 실시간 영상이 잠깐 끊깁니다. 줌만 바꾸면 끊기지 않습니다" +
+    (focus ? ". 초점: \"자동\"은 공기계가 알아서 맞추고, \"먼 곳\"은 멀리(무한대)에 고정합니다. \"지점 지정\"은 보기 탭 영상 오른쪽 위 초점 버튼을 누른 뒤 영상에서 맞출 곳을 누르면 바로 적용됩니다(촬영은 끊기지 않음)" : "");
   fs.append(note);
   return wrap;
 }
@@ -1725,10 +1767,103 @@ $("btn-full").addEventListener("click", () => bigView.toggleFull());
 let lastTap = { t: 0, x: 0, y: 0 };
 playerEl.addEventListener("pointerup", (e) => {
   if (e.target.closest("button")) return;
+  if (focusPick.on) { focusPick.pick(e); return; }   // 초점 지점 고르기 중에는 두 번 누르기를 쓰지 않는다
   const near = Math.abs(e.clientX - lastTap.x) < 40 && Math.abs(e.clientY - lastTap.y) < 40;
   if (e.timeStamp - lastTap.t < 350 && near) { lastTap.t = 0; bigView.toggleFull(); }
   else lastTap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
 });
+// ---------------- 초점 지점 고르기(WEB-11, CAP-08) ----------------
+// 실수로 바뀌지 않게 버튼을 누른 뒤에만 영상을 눌러 정한다. 실시간 영상일 때만, 공기계가 지점 지정을 지원할 때만 버튼이 보인다.
+// 좌표 기준(IFC-07): 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위 (0,0) ~ 오른쪽 아래 (1,1).
+// 화면은 영상을 CSS 로 돌려 보여 주므로, 누른 점을 영상 가운데 기준으로 표시 회전만큼 거꾸로 돌리고
+// object-fit: contain 의 검은 띠를 빼서 프레임 좌표를 얻는다(회전 90°면 (u,v) → (v, 1−u) 와 같다)
+const focusPick = {
+  on: false, cam: {}, markTimer: null,
+  supported() { return Array.isArray(this.cam.focus_modes) && this.cam.focus_modes.includes("point"); },
+  sync(cam) {
+    this.cam = cam;
+    const ok = this.supported() && player.mode === "live" && !call.pc;
+    $("btn-focus").hidden = !ok;
+    if (!ok && this.on) this.stop();
+  },
+  start() {
+    this.on = true;
+    playerEl.classList.add("focus-pick"); $("btn-focus").setAttribute("aria-pressed", "true");
+    this.hint("초점을 맞출 곳을 영상에서 누르세요 (버튼을 다시 누르면 취소)");
+    // 지금 지점이 있으면 점선으로 보여 준다
+    if (this.cam.focus_mode === "point") this.mark(this.toScreen(this.cam.focus_x, this.cam.focus_y), true);
+  },
+  stop() {
+    this.on = false;
+    playerEl.classList.remove("focus-pick"); $("btn-focus").setAttribute("aria-pressed", "false");
+    this.hint("");
+  },
+  hint(text, ms) {
+    const h = $("focus-hint");
+    clearTimeout(this.hintTimer);
+    h.textContent = text || ""; h.hidden = !text;
+    if (text && ms) this.hintTimer = setTimeout(() => { h.hidden = true; }, ms);
+  },
+  // 화면 점(clientX, clientY) → 프레임 좌표(0~1). 영상 밖(검은 띠)이면 null
+  toFrame(cx, cy) {
+    const vw = video.videoWidth, vh = video.videoHeight, W = video.offsetWidth, H = video.offsetHeight;
+    if (!vw || !vh || !W || !H) return null;
+    const r = video.getBoundingClientRect();   // 돌린 뒤의 상자. 가운데는 돌려도 같다
+    const dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
+    const a = (-viewRot.rot * Math.PI) / 180;
+    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
+    const s = Math.min(W / vw, H / vh);
+    const x = lx / (vw * s) + 0.5, y = ly / (vh * s) + 0.5;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return null;
+    return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
+  },
+  // 프레임 좌표 → 화면 점(표시용, toFrame 의 거꾸로)
+  toScreen(x, y) {
+    const vw = video.videoWidth, vh = video.videoHeight, W = video.offsetWidth, H = video.offsetHeight;
+    if (typeof x !== "number" || typeof y !== "number" || !vw || !vh || !W || !H) return null;
+    const s = Math.min(W / vw, H / vh), lx = (x - 0.5) * vw * s, ly = (y - 0.5) * vh * s;
+    const a = (viewRot.rot * Math.PI) / 180, r = video.getBoundingClientRect();
+    return { cx: r.left + r.width / 2 + lx * Math.cos(a) - ly * Math.sin(a),
+             cy: r.top + r.height / 2 + lx * Math.sin(a) + ly * Math.cos(a) };
+  },
+  mark(p, now) {
+    const m = $("focus-mark");
+    clearTimeout(this.markTimer);
+    if (!p) { m.hidden = true; return; }
+    const pr = playerEl.getBoundingClientRect();
+    m.style.left = `${p.cx - pr.left}px`; m.style.top = `${p.cy - pr.top}px`;
+    m.classList.toggle("now", !!now); m.classList.remove("fade"); m.hidden = false;
+    if (!now) this.markTimer = setTimeout(() => {
+      m.classList.add("fade");
+      this.markTimer = setTimeout(() => { m.hidden = true; m.classList.remove("fade"); }, 400);
+    }, 1500);
+  },
+  async pick(e) {
+    if (player.mode !== "live") { this.stop(); return; }   // 녹화 재생 중에는 고르지 않는다
+    const f = this.toFrame(e.clientX, e.clientY);
+    if (!f) { this.hint("영상 안을 누르세요 (버튼을 다시 누르면 취소)"); return; }
+    this.stop();
+    this.mark({ cx: e.clientX, cy: e.clientY }, false);
+    this.hint("초점 지점을 보내는 중…");
+    const send = async () => {
+      const cfg = await apiJson("/api/config");   // 버전을 맞추려고 바로 전에 읽는다
+      return apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: cfg.version, focus_mode: "point", focus_x: f.x, focus_y: f.y }) });
+    };
+    try {
+      let out;
+      try { out = await send(); } catch (err) { if (err.status !== 409) throw err; out = await send(); }   // 동시에 바뀌었으면 한 번 더
+      this.hint("초점 지점을 바꿨습니다", 2500);
+    } catch (err) {
+      if (err.message === "login") return;
+      const c = err.code || err.message;
+      this.hint(c === "focus_unsupported" ? "지금 렌즈는 지점 지정을 지원하지 않습니다"
+        : c === "lenses_not_ready" ? "공기계가 렌즈를 시험하는 중입니다. 잠시 뒤 다시 하세요"
+        : `바꾸지 못했습니다: ${c}`, 5000);
+    }
+  },
+};
+$("btn-focus").addEventListener("click", () => (focusPick.on ? focusPick.stop() : focusPick.start()));
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
   if (e.target.closest("input, select, textarea, [contenteditable]")) return;
