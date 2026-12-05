@@ -1,6 +1,6 @@
 # 공기계 홈캠 앱 (android-app)
 
-공기계(Galaxy S20 Ultra, Android 13)에서 돌아가는 홈캠 앱이다. 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장, RPi용 IFC 서버, WebRTC 영상통화를 맡는다.
+공기계(Galaxy S21 Ultra, Android 14)에서 돌아가는 홈캠 앱이다. 촬영, 두 화질 동시 인코딩, 감지, 녹화 저장, RPi용 IFC 서버, WebRTC 영상통화를 맡는다.
 
 - 관련 설계: `docs/design.md` 2.1절 CAM, 3.1절 IFC, 3.4절 IFV
 - 공기계↔RPi 인터페이스(유일한 기준, PM 확정): [IFC.md](IFC.md)
@@ -107,7 +107,7 @@ flowchart LR
 
 | ID | 요청 | 응답 |
 |---|---|---|
-| IFC-01 | `GET /live?q=lq\|hq` | fMP4 스트림(chunked). init 세그먼트 뒤, 키프레임으로 시작하는 조각부터 보낸다. 조각은 0.5초 이하(키프레임 1초 간격은 그대로). 코덱 문자열은 `X-Codecs` 헤더 |
+| IFC-01 | `GET /live?q=lq\|hq` | fMP4 스트림(chunked). init 세그먼트 뒤, 키프레임으로 시작하는 조각부터 보낸다. 조각은 0.1초 이하(키프레임 1초 간격은 그대로). 코덱 문자열은 `X-Codecs` 헤더 |
 | IFC-02, 05, 08 | `GET /events/stream` | SSE. `status`(연결 직후, 10초마다), `detect`(감지마다, 종류별 1초에 한 번까지), `heartbeat`(5초 동안 보낸 것이 없을 때) |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `{"ok":true,"q":"hq","items":[{"id","start_ms","end_ms","bytes","triggers","event_id"}]}` (`triggers`, `event_id`는 hq만) |
 | IFC-04 | `GET /recordings/{id}.mp4` | MP4 파일. `Range` 지원(206, 416) |
@@ -152,13 +152,13 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat asse
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 36개 모두 통과한다.
+- 현재 37개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
 | `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리 |
 | `RecorderTest.kt` | 저화질 60초 분할, 고화질 이벤트가 감지 5초 전 키프레임부터 시작, 이벤트 ID, 사전 버퍼가 없을 때, 영상 없는 이벤트 |
-| `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 0.5초 이하 조각과 키프레임 표시 |
+| `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 조각 길이 상한(0.5초 설정, 기본 0.1초)과 키프레임 표시 |
 | `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 실시간 스트림이 키프레임 조각부터 시작 |
 
 ## 공기계에 설치하기

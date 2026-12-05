@@ -84,7 +84,7 @@ class Fmp4Test {
 
     @Test fun liveFragmenterEmitsPerGopStartingWithKeyframe() {
         val out = ArrayList<Pair<ByteArray, Boolean>>()
-        val lf = LiveFragmenter(writer) { d, k -> out += d to k }
+        val lf = LiveFragmenter(writer, maxFragmentUs = 500_000) { d, k -> out += d to k }
         val start = byteArrayOf(0, 0, 0, 1, 0x65)
         // 첫 키프레임 전의 프레임과 음성은 버린다.
         lf.onPacket(Packet(true, 0, start + 1, false))
@@ -106,5 +106,25 @@ class Fmp4Test {
         var total = 0L
         repeat(n) { total += bb.int; bb.int; bb.int }
         assertTrue(total <= 45_000)
+    }
+
+    @Test fun liveFragmenterDefaultIsShortForLowLatency() {
+        val out = ArrayList<Pair<ByteArray, Boolean>>()
+        val lf = LiveFragmenter(writer) { d, k -> out += d to k }
+        val start = byteArrayOf(0, 0, 0, 1, 0x65)
+        for (f in 0..30) lf.onPacket(Packet(true, f * 33_333L, start + 2, f % 30 == 0))
+        // 기본 0.1초: 3프레임씩 끊는다. 0~29가 10조각, 키프레임 조각은 첫 번째만.
+        assertEquals(10, out.size)
+        assertEquals(listOf(true) + List(9) { false }, out.map { it.second })
+        for ((data, _) in out) {
+            val top = boxes(data)
+            val traf = child(data, top[0]).single { it.first == "traf" }
+            val trun = child(data, traf).single { it.first == "trun" }
+            val bb = ByteBuffer.wrap(data, trun.second + 12, trun.third - 12)
+            val n = bb.int; bb.int
+            var total = 0L
+            repeat(n) { total += bb.int; bb.int; bb.int }
+            assertTrue("fragment ${total}", total <= 9_000)
+        }
     }
 }

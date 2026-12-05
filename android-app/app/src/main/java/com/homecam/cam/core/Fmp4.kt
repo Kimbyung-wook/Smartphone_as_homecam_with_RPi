@@ -261,7 +261,8 @@ class Fmp4Writer(
  */
 class LiveFragmenter(
     private val writer: Fmp4Writer,
-    private val maxFragmentUs: Long = 500_000,
+    /** 조각 최대 길이. 짧을수록 실시간 지연이 준다(조각이 다 차야 보내므로). 기본 0.1초(30fps에서 3프레임). */
+    private val maxFragmentUs: Long = 100_000,
     private val onFragment: (ByteArray, Boolean) -> Unit,
 ) {
     private val video = ArrayList<Packet>()

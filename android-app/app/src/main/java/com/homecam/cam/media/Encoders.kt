@@ -181,13 +181,15 @@ class AudioCapture(
 
     /** 입력 버퍼를 채우고 채운 바이트 수를 돌려준다. */
     private fun fill(inBuf: ByteBuffer, recording: Boolean): Int {
-        val want = minOf(inBuf.capacity(), sampleRate / 10 * 2) // 약 100ms
+        // AAC 프레임 하나(1024샘플, 48kHz에서 약 21ms)씩 넣는다. 크게 넣으면 음성이 덩어리로 늦게 나와
+        // 실시간 조각(0.1초)에서 음성이 영상보다 뒤처진다.
+        val want = minOf(inBuf.capacity(), AAC_FRAME_SAMPLES * 2)
         if (recording) {
             val n = record.read(inBuf, want)
             return if (n > 0) n else 0
         }
-        // 외부 모드: 큐에 쌓인 만큼 붙인다. 100ms 동안 아무것도 없으면 무음 100ms.
-        val first = extQueue.poll(100, TimeUnit.MILLISECONDS)
+        // 외부 모드: 큐에 쌓인 만큼 붙인다. 한 블록 시간 동안 아무것도 없으면 그만큼 무음.
+        val first = extQueue.poll(AAC_FRAME_SAMPLES * 1000L / sampleRate, TimeUnit.MILLISECONDS)
         if (first == null) {
             repeat(want) { inBuf.put(0) }
             return want
@@ -278,5 +280,6 @@ class AudioCapture(
 
     companion object {
         const val SAMPLE_RATE = 48_000
+        private const val AAC_FRAME_SAMPLES = 1024
     }
 }

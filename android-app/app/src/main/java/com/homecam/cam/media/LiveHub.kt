@@ -21,8 +21,8 @@ class LiveHub(videoFormat: MediaFormat, audioFormat: MediaFormat) : LiveSource {
         sampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE),
         channels = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
     )
-    // 조각 하나가 약 0.5초. 8초 넘게 밀리는 시청자는 끊는다.
-    override val fragments = Broadcast(queueSize = 16)
+    // 조각 하나가 약 0.1초(LiveFragmenter 기본값). 8초 넘게 밀리는 시청자는 끊는다.
+    override val fragments = Broadcast(queueSize = 80)
     private val fragmenter = LiveFragmenter(writer) { data, key -> fragments.publish(data, key) }
 
     override val mime: String get() = writer.mime
