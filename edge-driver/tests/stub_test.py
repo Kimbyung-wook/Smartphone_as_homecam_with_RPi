@@ -5,7 +5,7 @@
 """
 import json, sys
 from stub_env import *  # noqa: F401,F403
-from stub_env import lua, g, D, T, responses, requests, logs, failures
+from stub_env import lua, g, D, T, responses, requests, logs, failures, for_post
 
 # 버전 표기: 저장소 루트 VERSION과 init.lua 상수가 맞는지, 시작 로그와 기기 정보에 나오는지
 import os, re
@@ -133,32 +133,34 @@ check("call_enabled=true → 스위치 켜짐(REL-03)", events(dev), [("switch",
 
 # 스위치 명령 성공
 requests.clear()
-responses.append((True, 200, json.dumps({"enabled": False})))
+responses.extend(for_post((True, 200, json.dumps({"enabled": False}))))
 cmd(dev, "switch", "off")
 check("off 명령 → off(state_change)", events(dev), [("switch", "off", True)])
 r = requests[-1]
-check("POST 요청 모양", (r["url"], r["method"], r["body"], r["headers"]["X-Hub-Token"],
-                       r["headers"]["Content-Type"], r["headers"]["Content-Length"]),
-      ("http://10.0.0.2:8080/hub/call-enable", "POST", '{"enabled":false}', "tok", "application/json", "17"))
-check("토큰이 URL에 없음", "tok" in r["url"], False)
+check("POST 요청 모양: 서명·nonce 헤더, 토큰은 보내지 않음",
+      (r["url"], r["method"], r["body"], "X-Hub-Token" in r["headers"], len(r["headers"]["X-Hub-Nonce"]), r.get("sig_ok"),
+       r["headers"]["Content-Type"], r["headers"]["Content-Length"]),
+      ("http://10.0.0.2:8080/hub/call-enable", "POST", '{"enabled":false}', False, 32, True, "application/json", "17"))
+check("토큰이 URL·헤더 값에 없음", "tok" in r["url"] or "tok" in "".join(r["headers"].values()), False)
 
 # 첫 시도 실패, 재시도 성공
-responses.extend([(False, "timeout", None), (True, 200, json.dumps({"enabled": True}))])
+responses.extend(for_post((False, "timeout", None), (True, 200, json.dumps({"enabled": True}))))
 g.SLEEPS = 0
 cmd(dev, "switch", "on")
 check("재시도 성공 → on", (events(dev), g.SLEEPS), ([("switch", "on", True)], 1))
 
 # 두 번 다 실패 → 되돌림
-responses.extend([(True, 500, "x"), (True, 500, "x")])
+responses.extend(for_post((True, 500, "x"), (True, 500, "x")))
 requests.clear()
 cmd(dev, "switch", "off")
-check("2회 실패 → 이전(on)으로 되돌림", (events(dev), len(requests)), ([("switch", "on", True)], 2))
+check("2회 실패 → 이전(on)으로 되돌림, POST 2번", (events(dev), [q["method"] for q in requests if q["method"] == "POST"]),
+      ([("switch", "on", True)], ["POST", "POST"]))
 
 # 401
 logs.clear()
-responses.extend([(True, 401, ""), (True, 401, "")])
+responses.extend(for_post((True, 401, ""), (True, 401, "")))
 cmd(dev, "switch", "off")
-check("401 → 되돌림 + 토큰 확인 로그", (events(dev), any("토큰 확인" in m for _, m in logs)),
+check("401 → 되돌림 + 토큰·서명 확인 로그", (events(dev), any("토큰·서명 확인" in m for _, m in logs)),
       ([("switch", "on", True)], True))
 check("로그에 토큰 값 없음", any("tok" in m.replace("토큰", "") for _, m in logs), False)
 
@@ -170,7 +172,7 @@ cmd(dev2, "switch", "on")
 check("토큰 없음 → 요청 없이 되돌림", (events(dev2), len(requests)), ([("switch", "off", True)], 0))
 
 # 응답에 enabled 없음
-responses.extend([(True, 200, "{}"), (True, 200, "{}")])
+responses.extend(for_post((True, 200, "{}"), (True, 200, "{}")))
 cmd(dev, "switch", "off")
 check("enabled 없는 응답 → 실패로 보고 되돌림", events(dev), [("switch", "on", True)])
 
@@ -185,7 +187,7 @@ def fire_expiry(d):
     ts[0].fn()
 
 ON = dict(motion="active", motion_seq=1, sound="detected", sound_seq=1)
-responses.append((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60})))
+responses.extend(for_post((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60}))))
 cmd(dev, "switch", "on")
 check("켜기 → on, 61초 뒤 만료 조회 타이머 1개", (events(dev), [t.delay for t in expiry_timers(dev)]),
       ([("switch", "on", True)], [61]))
@@ -195,7 +197,7 @@ check("조회 남은 시간이 예정과 맞음 → 타이머 그대로", [t.del
 responses.append(status(**ON, call_enabled=True, call_allow_remaining_s=30))
 poll(dev)
 check("남은 시간이 예정과 다름 → 31초로 다시 잡음", [t.delay for t in expiry_timers(dev)], [31])
-responses.append((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60})))
+responses.extend(for_post((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60}))))
 cmd(dev, "switch", "on")
 check("켜진 상태에서 다시 켜기(연장) → POST, 타이머 61초로 새로", (events(dev), requests[-1]["body"], [t.delay for t in expiry_timers(dev)]),
       ([("switch", "on", True)], '{"enabled":true}', [61]))
@@ -203,13 +205,13 @@ responses.append(status(**ON, call_enabled=False, call_allow_remaining_s=0))
 fire_expiry(dev)
 check("만료 조회 → RPi가 끔 → off, 타이머 없음", (events(dev), expiry_timers(dev)), ([("switch", "off", False)], []))
 
-responses.append((True, 200, json.dumps({"enabled": True})))
+responses.extend(for_post((True, 200, json.dumps({"enabled": True}))))
 cmd(dev, "switch", "on")
 check("응답에 남은 시간 없음 → 기본 60초 가정", (events(dev), [t.delay for t in expiry_timers(dev)]), ([("switch", "on", True)], [61]))
 responses.append(status(**ON, call_enabled=True, call_allow_remaining_s=0))
 fire_expiry(dev)
 check("만료 조회 때 RPi가 아직 켬(시계 차이) → on 유지, 1초 뒤 다시", (events(dev), [t.delay for t in expiry_timers(dev)]), ([], [1]))
-responses.append((True, 200, json.dumps({"enabled": False, "call_allow_remaining_s": 0})))
+responses.extend(for_post((True, 200, json.dumps({"enabled": False, "call_allow_remaining_s": 0}))))
 cmd(dev, "switch", "off")
 check("끄기 → 타이머 취소", (events(dev), expiry_timers(dev)), ([("switch", "off", True)], []))
 
@@ -321,12 +323,108 @@ responses.append(status())
 poll(dev5)
 check("정상 응답 → 닫힘", events(dev5), [("contact", "closed", False)])
 
-responses.append((True, 200, '{"ok":true,"enabled":true,"call_allow_remaining_s":"60"}'))
+responses.extend(for_post((True, 200, '{"ok":true,"enabled":true,"call_allow_remaining_s":"60"}')))
 logs.clear()
 cmd(dev5, "switch", "on")
 exp = [t.delay for t in dev5.timers.values() if t.name == "homecam-call-expiry" and not t.cancelled]
 check("POST 응답 남은 시간 형식 오류 → on, 기본 60초로 만료 조회, 경고",
       (events(dev5), exp, len(warns("call_allow_remaining_s 형식 오류"))), ([("switch", "on", True)], [61], 1))
+
+# 서명과 재전송 방지 (IFH 서명, SECR-08)
+from stub_env import sign, HUB_KEY
+dev7 = mkdev()
+T.lifecycle_handlers.added(D, dev7)
+T.lifecycle_handlers.init(D, dev7)
+events(dev7)
+requests.clear()
+responses.append(status()); poll(dev7)
+responses.append(status()); poll(dev7)
+n1, n2 = (q["headers"]["X-Hub-Nonce"] for q in requests[-2:])
+check("조회: 32자 hex nonce를 매번 새로, 토큰은 보내지 않음",
+      (len(n1), all(c in "0123456789abcdef" for c in n1), n1 != n2, "X-Hub-Token" in requests[-1]["headers"]),
+      (32, True, True, False))
+events(dev7)
+
+def last_warn():
+    w = [m for lv, m in logs if lv == "warn"]
+    return w[-1] if w else None
+
+logs.clear()
+responses.append(status(motion="active", motion_seq=1, _sig="none"))
+poll(dev7)
+check("서명 없는 응답 → 버림(실패 1회), 이벤트 없음", (dev7.fields.fails, events(dev7), "서명 없음" in last_warn()), (1, [], True))
+responses.append(status(motion="active", motion_seq=1, _sig="bad"))
+poll(dev7)
+check("틀린 서명 → 버림(실패 2회)", (dev7.fields.fails, events(dev7), "서명 불일치" in last_warn()), (2, [], True))
+responses.append(status())
+poll(dev7)
+events(dev7)
+
+# 재전송: 지난 조회의 진짜 응답(본문+서명)을 그대로 다시 보냄 → 이번 nonce와 맞지 않아 버림
+old = status(motion="active", motion_seq=1)
+responses.append(old)
+poll(dev7)
+old_sig = sign(HUB_KEY["value"], "GET", "/hub/status", requests[-1]["headers"]["X-Hub-Nonce"], old[2])
+check("진짜 응답 → 받음", events(dev7), [("motion", "active", True)])
+responses.append((True, 200, old[2], {"sig": old_sig}))
+logs.clear()
+poll(dev7)
+check("녹화한 옛 응답 재전송 → 버림, 이벤트 없음", (dev7.fields.fails, events(dev7), "서명 불일치" in last_warn()), (1, [], True))
+responses.append(status(motion="active", motion_seq=1))
+poll(dev7)
+events(dev7)
+
+# 토큰이 RPi와 다름 → 조회 서명이 맞지 않음
+dev8 = mkdev(hubToken="wrong")
+T.lifecycle_handlers.added(D, dev8); T.lifecycle_handlers.init(D, dev8); events(dev8)
+for _ in range(3):
+    responses.append(status())
+    poll(dev8)
+check("기기 토큰이 RPi와 다름 → 조회 3회 실패, 연결 이상 열림", (dev8.fields.fails, events(dev8)), (3, [("contact", "open", False)]))
+dev9 = mkdev(hubToken="")
+T.lifecycle_handlers.added(D, dev9); T.lifecycle_handlers.init(D, dev9); events(dev9)
+requests.clear(); logs.clear()
+poll(dev9)
+check("토큰 설정 없음 → 요청 없이 조회 실패", (len(requests), dev9.fields.fails, "허브 토큰 설정 없음" in last_warn()), (0, 1, True))
+
+responses.append(status(nonce="xyz"))
+poll(dev7)
+check("nonce 형식 오류 → 응답 값 오류: nonce", "응답 값 오류: nonce" in last_warn(), True)
+responses.append(status(motion="active", motion_seq=1))
+poll(dev7)
+events(dev7)
+
+# 쓰기: 마지막 조회의 RPi nonce를 쓴다(추가 조회 없음)
+srv = "ab" * 16
+responses.append(status(motion="active", motion_seq=1, nonce=srv))
+poll(dev7)
+requests.clear()
+responses.extend(for_post((True, 200, json.dumps({"enabled": True, "call_allow_remaining_s": 60}))))
+cmd(dev7, "switch", "on")
+check("쓰기: 마지막 조회의 RPi nonce로 서명, 추가 조회 없음",
+      ([(q["method"], q["headers"].get("X-Hub-Nonce")) for q in requests], requests[-1].get("sig_ok"), events(dev7)),
+      ([("POST", srv)], True, [("switch", "on", True)]))
+requests.clear()
+responses.extend(for_post((True, 200, json.dumps({"enabled": False, "call_allow_remaining_s": 0}))))
+cmd(dev7, "switch", "off")
+check("바로 다음 쓰기: nonce는 1회용 → 먼저 조회해 새 nonce를 받음",
+      ([q["method"] for q in requests], requests[-1]["headers"]["X-Hub-Nonce"] != srv, requests[-1].get("sig_ok"), events(dev7)),
+      (["GET", "POST"], True, True, [("switch", "off", True)]))
+responses.append(status(motion="active", motion_seq=1, nonce=srv))
+poll(dev7)
+dev7.fields.srv_nonce_at = dev7.fields.srv_nonce_at - 61
+requests.clear()
+responses.extend(for_post((True, 200, json.dumps({"enabled": False}))))
+cmd(dev7, "switch", "off")
+check("마지막 조회 nonce가 60초 넘음 → 먼저 조회", [q["method"] for q in requests], ["GET", "POST"])
+events(dev7)
+
+logs.clear()
+responses.extend(for_post((True, 200, json.dumps({"enabled": True}), {"sig": "bad"}),
+                          (True, 200, json.dumps({"enabled": True}), {"sig": "none"})))
+cmd(dev7, "switch", "on")
+check("쓰기 응답 서명이 틀림·없음 → 2회 실패, off로 되돌림", (events(dev7), sum("서명" in m for lv, m in logs if lv == "warn")),
+      ([("switch", "off", True)], 2))
 
 # persist 확인
 check("보낸 값·seq persist", all(dev.persisted[k] for k in ["sent_motion", "sent_switch", "seq_motion", "sent_contact"]), True)

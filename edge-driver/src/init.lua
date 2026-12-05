@@ -11,6 +11,7 @@ local log = require "log"
 local cosock = require "cosock"
 local http = cosock.asyncify "socket.http"
 local ltn12 = require "ltn12"
+local hmac = require "hmac_sha256"
 
 -- JSON 모듈 경로는 공식 문서에 없다. st.json을 먼저 쓰고, 없으면 dkjson을 쓴다(수집기 드라이버와 같음).
 local json
@@ -25,7 +26,7 @@ end
 
 -- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
 -- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
-local DRIVER_VERSION = "0.3.2"
+local DRIVER_VERSION = "0.3.3"
 local BUILD_DATE = "2026-12-05"
 local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
 local MODEL = "homecam-rpi"
@@ -45,6 +46,9 @@ local FORCE_MIN_INTERVAL_S = 3    -- 새로고침을 이 간격 안에 다시 �
 local MAX_RESPONSE_BYTES = 16384  -- 넘으면 받기를 멈추고 응답을 버린다
 local MAX_SEQ = 2147483647
 local MAX_REMAINING_S = 86400     -- RPi call.allow_s 상한(3600)보다 넉넉히
+-- 서명 (IFH 서명). 서명 문자열 형식을 바꾸면 v2로 올린다.
+local SIGN_VERSION = "homecam-hub-v1"
+local NONCE_REUSE_MAX_S = 60      -- 마지막 조회의 RPi nonce를 쓰기에 쓸 수 있는 시간(RPi 유효 시간 120초보다 짧게)
 -- 영상통화 허용은 켠 뒤 RPi가 정한 시간(기본 60초)이 지나면 RPi가 스스로 끈다.
 -- 드라이버는 만료 시각 + 여유만큼 지나면 한 번 더 조회해 꺼짐을 바로 보인다(표시용, 기준은 RPi 값).
 local CALL_ALLOW_DEFAULT_S = 60   -- RPi가 남은 시간을 주지 않을 때 가정
@@ -117,12 +121,47 @@ local function limited_sink(chunks, limit, state)
   end
 end
 
--- 응답을 JSON으로 풀어 돌려준다. 실패하면 nil, 이유, HTTP 코드.
-local function request_json(req)
+---------------------------------------------------------------------------
+-- 서명 (IFH 서명, SECR-08)
+-- - 키는 기기 설정의 허브 토큰. 토큰 자체는 보내지 않는다.
+-- - 조회: 드라이버가 매번 새 nonce를 X-Hub-Nonce로 보내고, RPi는 그 nonce와 응답 본문에 서명한다.
+--   녹화해 둔 옛 응답은 nonce가 달라 검증에 실패한다(재전송 방지).
+-- - 쓰기: 조회 응답의 RPi nonce(1회용)를 받아 요청에 서명한다. RPi는 쓴 nonce를 다시 받지 않는다.
+-- - 서명이 없거나 틀린 응답은 버리고 실패로 센다.
+---------------------------------------------------------------------------
+
+local nonce_counter = 0
+math.randomseed(os.time() ~ math.floor(os.clock() * 1000000))
+
+-- 드라이버 nonce: 시각·카운터·난수·주소를 섞어 해시한 32자 hex. 같은 값이 다시 나오지 않으면 된다.
+local function new_nonce()
+  nonce_counter = nonce_counter + 1
+  local seed = table.concat({ tostring(os.time()), tostring(os.clock()), tostring(nonce_counter),
+    tostring(math.random(0, 0x7fffffff)), tostring(math.random(0, 0x7fffffff)), tostring({}) }, "|")
+  return hmac.hex(hmac.sha256(seed)):sub(1, 32)
+end
+
+local function sign_text(method, path, nonce, body)
+  return SIGN_VERSION .. "\n" .. method .. " " .. path .. "\n" .. nonce .. "\n" .. body
+end
+
+local function header(headers, name)
+  if type(headers) ~= "table" then return nil end
+  -- LuaSocket은 이름을 소문자로 준다. 다른 모양이어도 찾도록 대소문자를 무시한다.
+  if headers[name] ~= nil then return headers[name] end
+  for k, v in pairs(headers) do
+    if type(k) == "string" and k:lower() == name then return v end
+  end
+  return nil
+end
+
+-- 응답을 받아 서명을 확인하고 JSON으로 풀어 돌려준다. 실패하면 nil, 이유, HTTP 코드.
+-- sign = { key, method, path, nonce }
+local function request_json(req, sign)
   local chunks, state = {}, {}
   req.sink = limited_sink(chunks, MAX_RESPONSE_BYTES, state)
   req.create = new_socket
-  local ok, code = http.request(req)
+  local ok, code, headers = http.request(req)
   if state.too_big then
     return nil, string.format("응답이 너무 커서 버림(%d바이트 초과)", MAX_RESPONSE_BYTES)
   end
@@ -132,7 +171,16 @@ local function request_json(req)
   if code ~= 200 then
     return nil, "HTTP " .. tostring(code), code
   end
-  local decoded = json.decode(table.concat(chunks))
+  local body = table.concat(chunks)
+  local sig = header(headers, "x-hub-sig")
+  if type(sig) ~= "string" then
+    return nil, "서명 없음(RPi 버전 확인)", code
+  end
+  local want = hmac.hmac_hex(sign.key, sign_text(sign.method, sign.path, sign.nonce, body))
+  if not hmac.equal(sig:lower(), want) then
+    return nil, "서명 불일치(토큰 확인, 또는 RPi가 아닌 응답)", code
+  end
+  local decoded = json.decode(body)
   if type(decoded) ~= "table" then
     return nil, "응답 형식 오류", code
   end
@@ -144,6 +192,10 @@ local function int_in(v, lo, hi)
   return type(v) == "number" and v == math.floor(v) and v >= lo and v <= hi
 end
 
+local function is_nonce(v)
+  return type(v) == "string" and #v >= 16 and #v <= 64 and v:match("^%x+$") ~= nil
+end
+
 -- IFH-01 필드 형식과 범위 검사(SECR-08). 값이 없으면(null) 통과, 틀리면 필드 이름을 돌려준다.
 local STATUS_FIELDS = {
   motion = function(v) return v == "active" or v == "inactive" end,
@@ -153,8 +205,9 @@ local STATUS_FIELDS = {
   call_enabled = function(v) return type(v) == "boolean" end,
   call_allow_remaining_s = function(v) return int_in(v, 0, MAX_REMAINING_S) end,
   camera_ok = function(v) return type(v) == "boolean" end,
+  nonce = is_nonce,
 }
-local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok" }
+local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce" }
 
 local function invalid_status_field(data)
   for _, name in ipairs(STATUS_ORDER) do
@@ -166,8 +219,14 @@ local function invalid_status_field(data)
   return nil
 end
 
-local function fetch_status(addr)
-  local data, err = request_json({ url = "http://" .. addr .. STATUS_PATH, method = "GET" })
+local function fetch_status(addr, token)
+  if not token then return nil, "허브 토큰 설정 없음" end
+  local nonce = new_nonce()
+  local data, err = request_json({
+    url = "http://" .. addr .. STATUS_PATH,
+    method = "GET",
+    headers = { ["X-Hub-Nonce"] = nonce },
+  }, { key = token, method = "GET", path = STATUS_PATH, nonce = nonce })
   if not data then return nil, err end
   if data.ok ~= true then
     return nil, "RPi가 ok=false로 응답"
@@ -180,8 +239,32 @@ local function fetch_status(addr)
   return data
 end
 
--- 토큰은 X-Hub-Token 헤더로만 보낸다. 쿼리 문자열과 로그에는 넣지 않는다(SEC-05).
-local function post_call_enable(addr, token, enabled)
+-- 조회 응답의 RPi nonce를 쓰기용으로 둔다. 1회용이라 꺼내면 지운다.
+local function keep_server_nonce(device, nonce)
+  if nonce then
+    device:set_field("srv_nonce", nonce)
+    device:set_field("srv_nonce_at", os.time())
+  end
+end
+
+local function take_server_nonce(device)
+  local n, at = device:get_field("srv_nonce"), device:get_field("srv_nonce_at")
+  device:set_field("srv_nonce", nil)
+  device:set_field("srv_nonce_at", nil)
+  if n and at and os.time() - at <= NONCE_REUSE_MAX_S then return n end
+  return nil
+end
+
+-- 쓰기는 RPi nonce에 서명한다. 토큰은 보내지 않는다(SEC-05, 서명).
+-- 마지막 조회의 nonce가 없거나 오래됐으면 먼저 조회해서 새로 받는다.
+local function post_call_enable(device, addr, token, enabled)
+  local nonce = take_server_nonce(device)
+  if not nonce then
+    local data, err = fetch_status(addr, token)
+    if not data then return nil, "nonce 받기 실패: " .. tostring(err) end
+    if not data.nonce then return nil, "조회 응답에 nonce 없음(RPi 버전 확인)" end
+    nonce = data.nonce
+  end
   local body = enabled and '{"enabled":true}' or '{"enabled":false}'
   local data, err, code = request_json({
     url = "http://" .. addr .. CALL_PATH,
@@ -190,12 +273,13 @@ local function post_call_enable(addr, token, enabled)
     headers = {
       ["Content-Type"] = "application/json",
       ["Content-Length"] = tostring(#body),
-      ["X-Hub-Token"] = token,
+      ["X-Hub-Nonce"] = nonce,
+      ["X-Hub-Sig"] = hmac.hmac_hex(token, sign_text("POST", CALL_PATH, nonce, body)),
     },
-  })
+  }, { key = token, method = "POST", path = CALL_PATH, nonce = nonce })
   if not data then
     if code == 401 or code == 403 then
-      err = err .. " (토큰 확인)"
+      err = err .. " (토큰·서명 확인)"
     end
     return nil, err
   end
@@ -336,7 +420,7 @@ poll = function(device, force)
 
   device:set_field("polling", true)
   local cmd_gen = device:get_field("cmd_gen") or 0
-  local ok, data, err = pcall(fetch_status, addr)
+  local ok, data, err = pcall(fetch_status, addr, hub_token(device))
   device:set_field("polling", nil)
   if not ok then
     data, err = nil, "예외: " .. tostring(data)
@@ -364,6 +448,7 @@ poll = function(device, force)
     log.info(string.format("RPi 상태 읽기 회복 (%d회 실패 뒤)", fails))
   end
   device:set_field("fails", 0)
+  keep_server_nonce(device, data.nonce)
 
   if type(data.camera_ok) == "boolean" then
     set_contact(device, CAMERA_FAIL_OPENS_CONTACT and not data.camera_ok, force)
@@ -433,7 +518,7 @@ local function set_call_enabled(device, enabled)
   device:set_field("cmd_busy", true)
   local result, err, remaining
   for attempt = 1, 2 do  -- 첫 시도 + 1회 재시도 (REL-04)
-    local ok, r, e = pcall(post_call_enable, addr, token, enabled)
+    local ok, r, e = pcall(post_call_enable, device, addr, token, enabled)
     if ok and r ~= nil then
       result, remaining = r, e  -- 성공: 반영된 값, 남은 허용 시간(없을 수 있음)
     elseif ok then

@@ -3,14 +3,58 @@
 - Lua 5.3(lupa). stub_test.py(가짜 HTTP)와 rpi_test.py(실제 RPi 서버)가 함께 쓴다.
 - HTTP 요청은 Lua에서 전역 py_request로 넘어온다. set_transport()로 바꿀 수 있다.
 """
-import json, os, sys
+import hashlib, hmac, json, os, secrets, sys
 from lupa import lua53 as lupa_mod
 
 SRC = os.environ.get("HOMECAM_DRIVER_SRC") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "init.lua")
 lua = lupa_mod.LuaRuntime(unpack_returned_tuples=True)
 
-# 가짜 HTTP 응답 대기열: (ok, code, body) 또는 ('raise', msg)
+# 가짜 HTTP 응답 대기열: (ok, code, body) 또는 (ok, code, body, opts)
+# - 200 응답은 가짜 RPi가 서명한다(키 HUB_KEY, 요청의 X-Hub-Nonce). opts["sig"]: "none"(서명 없음), "bad"(틀린 서명), 문자열(그대로)
 responses = []
+HUB_KEY = {"value": "tok"}
+SIGN_VERSION = "homecam-hub-v1"
+
+def sign(key, method, path, nonce, body):
+    text = "\n".join([SIGN_VERSION, method + " " + path, nonce, body])
+    return hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
+
+def _path(url):
+    return "/" + url.split("://", 1)[-1].split("/", 1)[-1]
+
+def response_headers(r, code, body, opts):
+    """가짜 RPi 응답 헤더. r: url, method, headers(dict|None)"""
+    if code != 200:
+        return {}
+    mode = (opts or {}).get("sig")
+    if mode == "none":
+        return {}
+    nonce = (r.get("headers") or {}).get("X-Hub-Nonce", "")
+    sig = sign(HUB_KEY["value"], r["method"], _path(r["url"]), nonce, body)
+    if mode == "bad":
+        sig = ("0" if sig[0] != "0" else "1") + sig[1:]
+    elif isinstance(mode, str):
+        sig = mode
+    return {"x-hub-sig": sig}
+
+def is_post_item(item):
+    return len(item) > 3 and bool(item[3]) and item[3].get("for") == "POST"
+
+def for_post(*items):
+    """쓰기(POST) 응답으로 표시한다. 드라이버가 그 앞에 nonce용 조회를 하면 가짜 RPi가 따로 답한다."""
+    out = []
+    for it in items:
+        opts = dict(it[3]) if len(it) > 3 and it[3] else {}
+        opts["for"] = "POST"
+        out.append(tuple(it[:3]) + (opts,))
+    return out
+
+def check_request_sig(r):
+    """POST 요청의 서명이 가짜 RPi 키로 맞는지 기록한다(r["sig_ok"])."""
+    h = r.get("headers") or {}
+    if "X-Hub-Sig" in h:
+        r["sig_ok"] = hmac.compare_digest(h["X-Hub-Sig"], sign(HUB_KEY["value"], r["method"], _path(r["url"]),
+                                                               h.get("X-Hub-Nonce", ""), r.get("body") or ""))
 requests = []
 logs = []
 
@@ -29,16 +73,23 @@ def py_request(req):
         r["headers"] = dict(req["headers"])
     if req["source"] is not None:
         r["body"] = req["source"]()
+    check_request_sig(r)
     requests.append(r)
     if not responses:
         return (None, "timeout")
-    ok, code, body = responses.pop(0)
+    if r["method"] == "GET" and is_post_item(responses[0]):
+        # 쓰기 응답이 기다리는데 드라이버가 nonce를 받으러 먼저 조회함 → 가짜 RPi가 기본 상태로 답함
+        item = status()
+    else:
+        item = responses.pop(0)
+    ok, code, body = item[:3]
+    opts = item[3] if len(item) > 3 else None
     if not ok:
         return (None, code)
     fail = feed_sink(req["sink"], body)
     if fail:
         return fail
-    return (1, code)
+    return (1, code, lua.table_from(response_headers(r, code, body, opts)))
 
 def py_decode(s):
     try:
@@ -65,14 +116,17 @@ def set_transport(fn):
         r = {"url": req["url"], "method": req["method"],
              "headers": dict(req["headers"]) if req["headers"] is not None else None,
              "body": req["source"]() if req["source"] is not None else None}
+        check_request_sig(r)
         requests.append(r)
-        ok, code, body = fn(r)
+        res = fn(r)
+        ok, code, body = res[:3]
         if not ok:
             return (None, code)
         fail = feed_sink(req["sink"], body)
         if fail:
             return fail
-        return (1, code)
+        headers = res[3] if len(res) > 3 else response_headers(r, code, body, None)
+        return (1, code, lua.table_from(headers))
     g.py_request = bridge
 
 lua.execute(r'''
@@ -151,6 +205,10 @@ function new_device(prefs)
   return dev
 end
 ''')
+_HMAC_SRC = os.path.join(os.path.dirname(os.path.abspath(SRC)), "hmac_sha256.lua")
+g0 = lua.globals()
+g0.HMAC_SRC_TEXT = open(_HMAC_SRC, encoding="utf-8").read()
+lua.execute('package.preload["hmac_sha256"] = function() return load(HMAC_SRC_TEXT, "hmac_sha256")() end')
 lua.execute(open(SRC, encoding="utf-8").read())
 D = g.DRIVER
 T = D.tmpl
@@ -167,10 +225,11 @@ def events(dev):
     return out
 
 def status(**kw):
-    d = {"ok": True, "motion": "inactive", "motion_seq": 0, "sound": "not detected",
+    d = {"ok": True, "nonce": secrets.token_hex(16), "motion": "inactive", "motion_seq": 0, "sound": "not detected",
          "sound_seq": 0, "call_enabled": False, "camera_ok": True}
+    sig = kw.pop("_sig", None)
     d.update(kw)
-    return (True, 200, json.dumps(d))
+    return (True, 200, json.dumps(d), {"sig": sig}) if sig else (True, 200, json.dumps(d))
 
 def poll(dev):
     # 주기 타이머 함수 실행

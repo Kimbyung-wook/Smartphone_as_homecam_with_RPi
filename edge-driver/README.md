@@ -27,13 +27,13 @@ sequenceDiagram
   participant H as 허브 드라이버
   participant R as RPi 서버
   loop pollSeconds마다 (기본 5초, 3~600)
-    H->>R: GET /hub/status
-    R-->>H: 상태 JSON
+    H->>R: GET /hub/status + X-Hub-Nonce(드라이버 nonce)
+    R-->>H: 상태 JSON(RPi nonce 포함) + X-Hub-Sig
     H->>S: 바뀌었거나 seq가 올랐을 때만 이벤트
   end
   S->>H: 영상통화 허용 on/off
-  H->>R: POST /hub/call-enable + X-Hub-Token
-  R-->>H: {"enabled": true, "call_allow_remaining_s": 60}
+  H->>R: POST /hub/call-enable + X-Hub-Nonce(RPi nonce) + X-Hub-Sig
+  R-->>H: {"enabled": true, "call_allow_remaining_s": 60} + X-Hub-Sig
   H->>S: 응답 값대로 스위치 상태
   Note over R: 60초 뒤 RPi가 스스로 끔
   H->>R: 만료 시각 + 1초에 GET /hub/status
@@ -42,13 +42,15 @@ sequenceDiagram
 
 ### 조회 (DRV-05, DRV-06, DRV-08)
 - `GET /hub/status`를 `pollSeconds`마다 읽는다. timeout 5초.
-- 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, JSON이 아님, `ok`가 `true`가 아님, 응답이 16KB를 넘음, 필드 형식·범위가 틀림
+- 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, 서명이 없거나 틀림, JSON이 아님, `ok`가 `true`가 아님, 응답이 16KB를 넘음, 필드 형식·범위가 틀림
+- 허브 토큰이 비어 있으면 조회하지 않고 실패로 센다(서명을 확인할 수 없음)
 - 응답 검사(SECR-08)
   - 응답 본문은 16KB(16384바이트)까지만 받는다. 넘으면 받기를 멈추고 응답을 버린다. 실제 응답은 200바이트 안팎이다
   - 필드 검사: `motion`은 active/inactive, `sound`는 detected/not detected, `*_seq`는 0 이상 정수, `call_enabled`·`camera_ok`는 true/false, `call_allow_remaining_s`는 0~86400 정수. null은 통과한다(값 없음)
   - 하나라도 틀리면 응답을 통째로 버리고 필드 이름만 로그에 남긴다(값은 남기지 않음). 모르는 필드는 무시한다
   - 스위치 POST 응답의 `call_allow_remaining_s`가 틀리면 그 값만 버리고 기본 60초로 만료 조회를 잡는다
-  - 남은 위험: `/hub`는 평문 HTTP이고 조회에 토큰이 없다. 같은 LAN에서 RPi를 위장하면 형식이 맞는 가짜 감지를 보낼 수 있다. 검사는 이것을 막지 못한다
+  - `nonce`(RPi가 낸 1회용 값)는 16~64자 hex
+- 서명과 재전송 방지 (SECR-08, 아래 [서명](#서명))
 - 움직임·소리
   - 값이 바뀌면 이벤트를 보낸다.
   - `*_seq`가 오르면 값이 그대로여도 감지 이벤트를 `state_change`로 한 번 더 보낸다. 루틴 알림이 다시 울린다(ST-10).
@@ -69,12 +71,28 @@ sequenceDiagram
 
 ### 스위치 명령 (DRV-07)
 - on/off 명령이 오면 `POST /hub/call-enable`을 보낸다. timeout 5초.
-  - 헤더: `X-Hub-Token`, `Content-Type: application/json`, `Content-Length`
+  - 헤더: `X-Hub-Nonce`(RPi nonce), `X-Hub-Sig`, `Content-Type: application/json`, `Content-Length`
   - 본문: `{"enabled":true}` 또는 `{"enabled":false}`
-- 성공(HTTP 200 + `enabled`가 boolean): 응답 값대로 스위치를 보낸다. 요청과 다르면 로그를 남긴다.
+  - 마지막 조회에서 받은 RPi nonce가 60초 안이고 아직 안 썼으면 그것을 쓴다. 없으면 먼저 조회해 새로 받는다
+- 성공(HTTP 200 + 서명 맞음 + `enabled`가 boolean): 응답 값대로 스위치를 보낸다. 요청과 다르면 로그를 남긴다.
 - 실패: 1초 뒤 1회 재시도한다. 그래도 실패하면 스위치를 이전 상태로 되돌린다(REL-04).
 - 요청 없이 바로 되돌리는 경우: RPi 주소 없음, 허브 토큰 없음, 앞 명령 처리 중
-- 토큰은 헤더로만 보낸다. URL과 로그에는 넣지 않는다(SEC-05).
+- 토큰은 서명 키로만 쓰고 보내지 않는다. URL과 로그에도 넣지 않는다(SEC-05).
+
+### 서명 (SECR-08)
+- 키는 기기 설정의 허브 토큰(RPi `[hub] token`과 같은 값). 토큰 자체는 네트워크로 보내지 않는다.
+- 서명 = HMAC-SHA256(토큰, 서명 문자열)의 소문자 hex. 헤더 `X-Hub-Sig`
+- 서명 문자열: 다음 네 줄을 `
+`으로 이음
+  1. `homecam-hub-v1`(형식 버전)
+  2. `GET /hub/status` 또는 `POST /hub/call-enable`
+  3. nonce
+  4. 본문 바이트 그대로(조회 응답, 쓰기 요청, 쓰기 응답)
+- 조회: 드라이버가 매번 새 nonce(32자 hex)를 `X-Hub-Nonce`로 보낸다. RPi는 그 nonce로 응답에 서명한다. 녹화한 옛 응답은 nonce가 달라 맞지 않는다.
+- 쓰기: 조회 응답의 `nonce`(RPi가 낸 1회용 값)로 요청에 서명한다. RPi는 쓴 nonce를 다시 받지 않는다(재전송 방지). 응답도 같은 nonce로 서명된다.
+- 서명이 없거나 틀린 응답은 버리고 실패로 센다. 조회면 연속 3회에 연결 이상 열림, 쓰기면 재시도 뒤 되돌림
+- SHA-256과 HMAC은 `src/hmac_sha256.lua`(순수 Lua 5.3)로 계산한다. 허브 Lua에는 해시 모듈이 없다(공식 Lua 레퍼런스 기준).
+- 남은 위험: 본문은 암호화하지 않는다. 같은 LAN에서 감지 상태를 엿볼 수는 있다. 위조와 재전송은 막는다.
 
 ### 영상통화 허용 자동 꺼짐
 - 스위치를 켜면 RPi가 정한 시간(`call.allow_s`, 기본 60초) 동안만 새 통화를 받는다. 진행 중인 통화는 스위치가 꺼져도 유지된다.
@@ -97,7 +115,8 @@ sequenceDiagram
 | 허브 토큰 | `hubToken` | 문자열(가려서 표시). RPi 설정과 같은 값 | 빈 값 |
 
 - 주소가 비어 있으면 조회하지 않고 연결 이상으로도 바꾸지 않는다. logcat에 경고만 한 번 남긴다.
-- 주소나 주기를 바꾸면 바로 새 주기로 다시 읽는다. 토큰은 다음 스위치 명령부터 쓴다.
+- 주소나 주기를 바꾸면 바로 새 주기로 다시 읽는다. 토큰은 다음 조회부터 쓴다.
+- 허브 토큰은 조회 서명 확인에도 쓴다. 비어 있거나 RPi와 다르면 조회가 실패해 연결 이상이 열린다.
 
 ## 설치 절차 (사용자가 PC에서 직접)
 
@@ -226,8 +245,12 @@ smartthings edge:drivers:logcat
 | `연결 실패: closed` 등 연결 직후 끊김 | 주소에 웹 HTTPS 포트를 넣음. `[server] port`(이 RPi는 8081)로 바꾼다 |
 | `HTTP 404` (`/hub/status`) | 주소에 웹 HTTPS 포트를 넣었을 때도 나올 수 있다. `[server] port`로 바꾼다 |
 | `HTTP 308` | `/hub/` 밖 경로를 부름(드라이버는 그러지 않음). RPi 버전 확인 |
-| `… (토큰 확인)` | 기기 설정의 허브 토큰과 RPi 토큰이 다름 |
-| `허브 토큰 설정 없음` | 기기 설정에 허브 토큰을 넣지 않음 |
+| `… (토큰·서명 확인)` | 쓰기가 401. 기기 설정의 허브 토큰과 RPi 토큰이 다름, 또는 nonce가 오래됨(재시도에서 새로 받음) |
+| `서명 불일치(토큰 확인, 또는 RPi가 아닌 응답)` | 기기 설정의 허브 토큰과 RPi 토큰이 다름. 같다면 RPi가 아닌 곳의 응답 |
+| `서명 없음(RPi 버전 확인)` | RPi가 서명을 넣지 않는 옛 버전, 또는 RPi가 아닌 곳의 응답 |
+| `nonce 받기 실패: …` | 쓰기 전 조회가 실패함. 뒤의 이유를 본다 |
+| `조회 응답에 nonce 없음(RPi 버전 확인)` | RPi가 쓰기용 nonce를 주지 않는 옛 버전 |
+| `허브 토큰 설정 없음` | 기기 설정에 허브 토큰을 넣지 않음. 조회도 하지 않는다 |
 | `응답에 enabled 없음` | `/hub/call-enable` 응답 형식이 IFH-02와 다름 |
 | `RPi가 요청과 다른 값을 반영함` | RPi가 요청을 거절하고 현재 값을 돌려줌 |
 
@@ -258,10 +281,12 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 |---|---|
 | `config.yml` | 드라이버 이름, packageKey(`homecam-rpi-hub`), 권한(`lan`, `discovery`) |
 | `profiles/homecam.yml` | 기기 프로필(`homecam.v1`)과 설정 항목 |
-| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령 |
+| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령, 서명 확인 |
+| `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(66개) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(78개) |
+| `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
 ### PC 시험
@@ -345,6 +370,10 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
   - RPi 서버는 `Content-Length`가 없으면(chunked) 411로 거절한다. 허브의 `socket.http`가 이 헤더를 그대로 보내는지는 logcat으로 본다.
 - `cosock.socket.sleep`이 허브 런타임에서 재시도 대기에 쓰이는지
 - 응답 크기 상한: 허브의 `socket.http`가 sink 오류(nil, 오류)에서 받기를 멈추는지. LuaSocket 표준 동작이며 PC에서는 스텁으로만 봤다. 멈추지 않아도 드라이버는 상한을 넘은 응답을 버린다
+- 서명(SECR-08)
+  - 순수 Lua HMAC이 허브에서 걸리는 시간. PC(lupa)에서는 응답 하나에 0.4 ms 안팎. 조회마다 한 번이라 허브가 수십 배 느려도 문제없을 것으로 봄. logcat에서 조회 간격이 밀리지 않는지 본다
+  - 허브 `socket.http`가 돌려주는 응답 헤더 이름(소문자 `x-hub-sig`로 찾고, 없으면 원래 이름으로 찾음)
+  - `src/hmac_sha256.lua`를 `require "hmac_sha256"`로 불러오는지(Edge 드라이버 `src/`의 다른 파일은 모듈로 불러올 수 있음)
 - 설정의 `stringType: password`가 Edge 기기 설정에서 가려 보이는지
 - 같은 값 이벤트에 `state_change = true`를 붙였을 때 루틴이 다시 실행되는지(ST-10의 seq 증가 알림)
 - 스위치 명령 처리 중에 같은 기기의 조회 타이머가 동시에 도는지. 돌더라도 `cmd_gen`으로 오래된 값을 무시한다.

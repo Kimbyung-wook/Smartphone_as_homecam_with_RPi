@@ -16,7 +16,7 @@
   - camsim:   python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:8080 --config <설정 파일>
   - 실제 앱:  python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:8080 --config rpi-server/config.dev-emu.toml --camera-url http://127.0.0.1:8090
 """
-import argparse, http.client, json, os, subprocess, sys, time, tomllib, urllib.parse
+import argparse, http.client, json, os, secrets, subprocess, sys, time, tomllib, urllib.parse
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--addr", required=True, help="RPi 서버의 허브용 HTTP 주소 IP:포트")
@@ -43,7 +43,8 @@ if APP_MODE and not CAM_TOKEN:
     sys.exit("공기계 토큰이 없습니다: 설정 파일 [camera] token 또는 HOMECAM_CAM_TOKEN")
 CAMSIM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rpi-server", "sim", "camsim.py")
 
-from stub_env import lua, g, D, T, set_transport, requests, logs, failures, check, events, poll, cmd  # noqa: E402
+from stub_env import lua, g, D, T, set_transport, requests, logs, failures, check, events, poll, cmd, sign, HUB_KEY  # noqa: E402
+HUB_KEY["value"] = HUB_TOKEN  # 드라이버 POST 서명 확인(sig_ok)에 씀
 
 skipped = []
 
@@ -60,7 +61,8 @@ def real_http(r):
         body = r["body"].encode() if r["body"] is not None else None
         conn.request(r["method"], u.path, body=body, headers=r["headers"] or {})
         resp = conn.getresponse()
-        return (True, resp.status, resp.read().decode("utf-8", "replace"))
+        body = resp.read().decode("utf-8", "replace")
+        return (True, resp.status, body, {k.lower(): v for k, v in resp.getheaders()})
     except OSError as e:
         return (False, str(e), None)
     finally:
@@ -69,7 +71,7 @@ def real_http(r):
 
 def rpi_status():
     conn = http.client.HTTPConnection(args.addr, timeout=5)
-    conn.request("GET", "/hub/status")
+    conn.request("GET", "/hub/status", headers={"X-Hub-Nonce": secrets.token_hex(16)})  # 서명은 보지 않음(시험 관찰용)
     d = json.loads(conn.getresponse().read())
     conn.close()
     return d
@@ -310,7 +312,8 @@ try:
     st = rpi_status()
     check("켜기 → RPi 반영 → on", (only(events(dev), "switch"), len(requests), st["call_enabled"]), ([("switch", "on", True)], 1, True))
     check("POST 응답의 남은 시간으로 만료 타이머", exp, [int(ALLOW) + 1])
-    check("POST 헤더", sorted(requests[-1]["headers"].keys()), ["Content-Length", "Content-Type", "X-Hub-Token"])
+    check("POST 헤더: 서명·nonce, 토큰 없음", (sorted(requests[-1]["headers"].keys()), requests[-1].get("sig_ok")),
+          (["Content-Length", "Content-Type", "X-Hub-Nonce", "X-Hub-Sig"], True))
     poll(dev)
     check("다음 조회 → 스위치 이벤트 없음, 타이머 하나", (only(events(dev), "switch"), len(live(dev, "homecam-call-expiry"))), ([], 1))
 
@@ -326,24 +329,29 @@ try:
           ([("switch", "off", False)], False, []))
 
     cmd(dev, "switch", "on")
+    poll(dev)  # 새 RPi nonce를 받아 둠
     events(dev)
     dev.preferences.hubToken = "wrong-token"
     logs.clear()
     requests.clear()
     cmd(dev, "switch", "off")
-    check("틀린 토큰 → 401 두 번, on으로 되돌림",
-          (only(events(dev), "switch"), len(requests), any("HTTP 401 (토큰 확인)" in m for _, m in logs), rpi_status()["call_enabled"]),
-          ([("switch", "on", True)], 2, True, True))
+    # 첫 시도: 틀린 키로 서명한 POST → RPi 401. 재시도: nonce를 받으러 조회 → 응답 서명이 맞지 않음
+    check("틀린 토큰 → POST 401, 재시도 조회는 서명 불일치, on으로 되돌림",
+          (only(events(dev), "switch"), [q["method"] for q in requests], any("HTTP 401 (토큰·서명 확인)" in m for _, m in logs),
+           any("서명 불일치" in m for _, m in logs), rpi_status()["call_enabled"]),
+          ([("switch", "on", True)], ["POST", "GET"], True, True, True))
     dev.preferences.hubToken = HUB_TOKEN
     cmd(dev, "switch", "off")
     check("끄기 → off, 만료 타이머 취소", (only(events(dev), "switch"), rpi_status()["call_enabled"], live(dev, "homecam-call-expiry")),
           ([("switch", "off", True)], False, []))
 
     # RPi 쪽에서 바뀐 값에 맞추기(REL-03): 드라이버 밖에서 직접 켠다
-    conn = http.client.HTTPConnection(args.addr, timeout=5)
+    n = rpi_status()["nonce"]
     b = '{"enabled": true}'
-    conn.request("POST", "/hub/call-enable", body=b, headers={"X-Hub-Token": HUB_TOKEN, "Content-Type": "application/json"})
-    conn.getresponse().read()
+    conn = http.client.HTTPConnection(args.addr, timeout=5)
+    conn.request("POST", "/hub/call-enable", body=b, headers={
+        "X-Hub-Nonce": n, "X-Hub-Sig": sign(HUB_TOKEN, "POST", "/hub/call-enable", n, b), "Content-Type": "application/json"})
+    assert conn.getresponse().status == 200, "직접 켜기 실패"
     conn.close()
     poll(dev)
     check("RPi 값이 바뀜 → 스위치 on, 만료 타이머 잡음", (only(events(dev), "switch"), len(live(dev, "homecam-call-expiry"))),
