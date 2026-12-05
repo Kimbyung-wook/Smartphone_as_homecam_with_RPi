@@ -1024,6 +1024,14 @@ window.addEventListener("resize", measureTop);
 measureTop();
 try { if (localStorage.getItem("homecam.cinema") === "1") bigView.setCinema(true); } catch (_) { /* 기본값 */ }
 
+// ---------------- 테마(theme.js) ----------------
+// 이 기기에만 기억한다. 화면 회전과 달리 RPi에 보내지 않는다
+if (window.homecamTheme) {
+  $("theme").value = window.homecamTheme.get();
+  $("theme").addEventListener("change", () => window.homecamTheme.set($("theme").value));
+}
+document.addEventListener("homecam-theme", () => timeline.draw());   // 타임라인은 CSS 변수로 그린 캔버스
+
 // ---------------- 시작 ----------------
 player.live();   // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다
 timeline.ensure();

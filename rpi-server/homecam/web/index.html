@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2d6f62">
 <title>홈캠</title>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -71,6 +72,15 @@
         </select>
       </div>
       <p class="note">공기계를 옆이나 거꾸로 세워 둔 경우에 맞춥니다. 화면 표시만 돌리고 녹화 파일은 그대로입니다. 바로 저장되며 모든 스마트폰에 같이 적용됩니다. <span id="rotation-note"></span></p>
+      <div class="field">
+        <label for="theme">테마</label>
+        <select id="theme">
+          <option value="auto">자동 (07~19시 라이트, 그 밖 다크)</option>
+          <option value="light">라이트</option>
+          <option value="dark">다크</option>
+        </select>
+      </div>
+      <p class="note">이 기기에만 저장됩니다. 다른 스마트폰에는 적용되지 않습니다.</p>
     </div>
     <form class="settings" id="settings-form"></form>
     <div class="form-actions">

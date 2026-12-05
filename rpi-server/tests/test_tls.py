@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import shutil
+import socket
 import ssl
 import subprocess
 import tempfile
@@ -101,6 +102,30 @@ class TlsTest(unittest.TestCase):
         self.assertEqual(r.status, 308)   # 비밀번호가 HTTP 로 처리되지 않는다
         r, _ = self.http("GET", "/", headers={"Host": "evil example"})
         self.assertEqual(r.status, 400)
+
+    def test_plain_http_on_tls_port_redirects(self):
+        # 주소창에 "주소:8443"만 치면 브라우저가 http 로 붙는다. 끊지 말고 https 로 보낸다
+        c = http.client.HTTPConnection("127.0.0.1", self.tls_port, timeout=5)
+        c.request("GET", "/api/state?x=1")
+        r = c.getresponse()
+        r.read()
+        c.close()
+        self.assertEqual((r.status, r.getheader("Location")),
+                         (308, f"https://127.0.0.1:{self.tls_port}/api/state?x=1"))
+        self.assertIsNone(r.getheader("Set-Cookie"))
+        # Host 가 이상하면 서버가 받은 주소로
+        c = http.client.HTTPConnection("127.0.0.1", self.tls_port, timeout=5)
+        c.request("GET", "/", headers={"Host": "evil example"})
+        r = c.getresponse()
+        r.read()
+        c.close()
+        self.assertEqual(r.getheader("Location"), f"https://127.0.0.1:{self.tls_port}/")
+        # HTTP 가 아닌 것은 그냥 닫는다. 그 뒤에도 HTTPS 는 정상
+        with socket.create_connection(("127.0.0.1", self.tls_port), timeout=5) as s:
+            s.sendall(b"hello\r\n\r\n")
+            self.assertEqual(s.recv(100), b"")
+        r, _ = self.https("GET", "/login")
+        self.assertEqual(r.status, 200)
 
     def test_hub_stays_http(self):
         r, data = self.http("GET", "/hub/status")

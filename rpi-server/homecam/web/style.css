@@ -3,13 +3,14 @@
   --accent: #2d6f62; --accent-soft: #cfe5df; --event: #c4572b; --sound: #7a5bb5;
   --ok: #2f8a4e; --bad: #c23b3b; --unknown: #9a9a9a; --video-bg: #111;
   --radius: 10px;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a6; --line: #30343a;
-    --accent: #5fb3a1; --accent-soft: #24413b; --event: #e47b4c; --sound: #a58be0;
-    --ok: #4cbc71; --bad: #e06262; --unknown: #6f6f6f; --video-bg: #000;
-  }
+/* 테마는 theme.js 가 <html data-theme> 로 정한다(시각 기준 자동 또는 기기에 고른 값). 시스템 설정은 보지 않는다 */
+:root[data-theme="dark"] {
+  --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a6; --line: #30343a;
+  --accent: #5fb3a1; --accent-soft: #24413b; --event: #e47b4c; --sound: #a58be0;
+  --ok: #4cbc71; --bad: #e06262; --unknown: #6f6f6f; --video-bg: #000;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }

@@ -16,6 +16,7 @@
 - `/hub/`는 설정의 `hub.allow` 목록 주소만 받는다. 루프백도 목록에 있어야 한다.
 - 포트 두 개(TBD-06, 6·7장)
   - HTTPS `tls.port`(기본 8443): 스마트폰 웹 화면과 `/api/*`. `/hub/`는 받지 않는다(404)
+  - 같은 포트로 평문 HTTP가 오면(주소창에 `주소:8443`만 친 경우) 같은 호스트·경로의 `https://`로 308만 보내고 닫는다. 다른 내용·쿠키는 주지 않고, 요청 머리를 5초 안에 다 보내지 않으면 끊는다
   - HTTP `server.port`(기본 8080): 허브 드라이버의 `/hub/*`만. 그 밖의 요청은 HTTPS 포트의 같은 경로로 보낸다(308)
   - HTTPS를 끄면(`tls.enabled = false`, 이 PC 시험용) HTTP 포트 하나에서 모두 받는다
 - 공기계 앱은 HTTP 서버만 한다. RPi가 클라이언트로 붙는다(SSE 이벤트 스트림, 실시간 fMP4, 녹화 목록·파일, 설정).
@@ -137,7 +138,7 @@ curl.exe -s -X POST -H "X-Hub-Token: <hub.token>" -H "Content-Type: application/
 - 상태: 공기계 배터리 온도·저장 공간·화질별 사용량, 감지 누적, 허브 마지막 조회
 
 ### 4.4 HTTPS 시험(이 PC)
-- 자동 시험 `tests/test_tls.py`: openssl로 임시 CA를 만들어 HTTPS 포트 접속, CA 없는 클라이언트 거절, HTTP 포트의 웹 요청 308(HTTPS 포트로), 허브는 HTTP 포트만, Secure 쿠키, 로그인 뒤 CA 내려받기, 깨진 핸드셰이크를 확인한다
+- 자동 시험 `tests/test_tls.py`: openssl로 임시 CA를 만들어 HTTPS 포트 접속, CA 없는 클라이언트 거절, HTTP 포트의 웹 요청 308(HTTPS 포트로), 허브는 HTTP 포트만, Secure 쿠키, 로그인 뒤 CA 내려받기, 깨진 핸드셰이크, HTTPS 포트에 온 평문 HTTP의 308을 확인한다
 - 손으로 할 때: `config.dev.toml`을 복사한 `config.devtls.toml`(저장소에 올리지 않음)에 `[tls]`를 넣고 인증서를 만든다
   - 경로는 `.dev-tls/`(저장소에 올리지 않음). Git Bash에서는 `MSYS_NO_PATHCONV=1`이 필요하다
 

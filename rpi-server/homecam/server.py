@@ -16,6 +16,7 @@ import ipaddress
 import json
 import logging
 import re
+import socket
 import ssl
 import threading
 import time
@@ -46,6 +47,9 @@ SEGMENT_KEYS = ("id", "start_ms", "end_ms", "bytes")
 MAX_TIMELINE_SPAN_MS = 2 * 86400 * 1000
 HOST_HEADER = re.compile(r"^[A-Za-z0-9.\-]{1,253}(:\d{1,5})?$|^\[[0-9A-Fa-f:.]{2,45}\](:\d{1,5})?$")
 TLS_HANDSHAKE_TIMEOUT_S = 10
+PLAIN_REDIRECT_TIMEOUT_S = 5     # HTTPS 포트에 온 평문 HTTP 요청의 머리를 읽는 시간 한도
+PLAIN_REDIRECT_MAX_HEAD = 8192
+REQUEST_PATH = re.compile(r"^/[!-~]{0,2047}$")   # 공백·제어 문자 없는 경로
 
 
 def tls_context(cfg: Config) -> ssl.SSLContext:
@@ -580,6 +584,20 @@ class Server(ThreadingHTTPServer):
             return super().finish_request(request, client_address)
         try:
             request.settimeout(TLS_HANDSHAKE_TIMEOUT_S)
+            first = request.recv(1, socket.MSG_PEEK)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        if first != b"\x16":
+            # TLS ClientHello 가 아니다. 주소창에 "주소:8443"만 치면 브라우저가 http 로 붙는다.
+            # 연결을 그냥 끊으면 ERR_CONNECTION_RESET 이므로 https 로 보내 준다(빈 연결은 그냥 닫음)
+            try:
+                if first:
+                    self.plain_redirect(request)
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
             tls = self.tls_ctx.wrap_socket(request, server_side=True)
             tls.settimeout(None)
         except (OSError, ssl.SSLError):
@@ -590,6 +608,49 @@ class Server(ThreadingHTTPServer):
             super().finish_request(tls, client_address)
         finally:
             self.shutdown_request(tls)
+
+    def plain_redirect(self, sock: socket.socket):
+        """평문 HTTP 요청 머리만 읽고 같은 호스트·경로의 https 로 308 을 보낸다. 다른 내용·쿠키는 주지 않는다."""
+        deadline = time.monotonic() + PLAIN_REDIRECT_TIMEOUT_S
+        head = b""
+        try:
+            while b"\r\n\r\n" not in head and len(head) < PLAIN_REDIRECT_MAX_HEAD:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return
+                sock.settimeout(left)
+                b = sock.recv(PLAIN_REDIRECT_MAX_HEAD - len(head))
+                if not b:
+                    return
+                head += b
+        except OSError:
+            return
+        lines = head.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+            return   # HTTP 요청이 아니다. 그냥 닫는다
+        path = parts[1] if REQUEST_PATH.match(parts[1]) else "/"
+        host = ""
+        for ln in lines[1:]:
+            k, _, v = ln.partition(":")
+            if k.strip().lower() == "host":
+                host = v.strip()
+                break
+        if HOST_HEADER.match(host):
+            name = host.split("]")[0] + "]" if host.startswith("[") else host.split(":")[0]
+        else:
+            # Host 가 없거나 이상하면 이 서버가 받은 주소로 보낸다
+            ip = sock.getsockname()[0]
+            name = f"[{ip}]" if ":" in ip else ip
+        port = self.server_address[1]
+        loc = f"https://{name}{'' if port == 443 else f':{port}'}{path}"
+        resp = (f"HTTP/1.1 308 Permanent Redirect\r\nLocation: {loc}\r\nContent-Length: 0\r\n"
+                "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+        try:
+            sock.sendall(resp.encode("ascii"))
+        except OSError:
+            return
+        log.debug("HTTPS 포트에 온 평문 요청을 https 로 보냄")
 
     def shutdown_request(self, request):
         try:
