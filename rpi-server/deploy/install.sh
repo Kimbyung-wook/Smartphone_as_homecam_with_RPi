@@ -21,6 +21,8 @@ rm -rf /opt/homecam/homecam
 cp -r "$SRC/homecam" /opt/homecam/
 find /opt/homecam -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0755 "$SRC/deploy/make-certs.sh" /opt/homecam/make-certs.sh
+# 공기계 앱 업데이트(OTA) 올리기: sudo sh /opt/homecam/publish-apk.sh <APK> <버전>
+install -m 0755 "$SRC/deploy/publish-apk.sh" /opt/homecam/publish-apk.sh
 
 # 버전(저장소 루트 VERSION 이 단일 기준)과 빌드 일자(설치한 날)
 if [ -f "$SRC/VERSION" ]; then VER="$SRC/VERSION"; else VER="$SRC/../VERSION"; fi

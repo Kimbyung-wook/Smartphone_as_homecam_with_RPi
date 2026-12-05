@@ -457,6 +457,39 @@ sudo HOMECAM_LAN=<집 대역 CIDR> HOMECAM_HUB_PORT=8081 sh ~/rpi-server/deploy/
 - 설정 파일이 이미 있으면 `HOMECAM_HUB_PORT`가 `[server] port`를 바꾸지 않는다. 직접 `port = 8081`로 고친다
 - 확인: 로그에 "허브 HTTP 포트 8081", `sudo ss -ltnp`에 8080은 원래 서비스, 8081·8443은 `python3`
 
+### 5.12 공기계 앱 업데이트 올리기(OTA)
+- RPi가 새 APK를 공기계에 알리고, 사람이 공기계 화면에서 승인하면 보낸다. 웹 상태 탭의 "앱 업데이트"에서 진행을 본다(웹에는 버튼이 없다)
+
+```mermaid
+sequenceDiagram
+  participant P as PM(이 PC)
+  participant R as RPi 홈캠 서버
+  participant C as 공기계 앱
+  P->>R: scp APK, publish-apk.sh(app.apk + offer.json)
+  R->>C: PUT /update/offer(버전, 크기, SHA-256)
+  Note over C: 사람이 공기계에서 "업데이트" 누름
+  C-->>R: 상태 update_state = requested
+  R->>C: PUT /update/apk(X-Update-Sha256)
+  Note over C: 크기·해시 확인, 설치 확인 창
+```
+
+- 올리기(버전은 앱 `versionName`과 같게)
+
+```powershell
+scp <APK 파일> <사용자>@<RPi 주소>:~/homecam-app.apk
+```
+
+```powershell
+sudo sh /opt/homecam/publish-apk.sh ~/homecam-app.apk <버전 예: 0.4.0>
+```
+
+- 서버는 30초 안에 알아챈다(재시작 필요 없음). 저장 위치: `/var/lib/homecam/ota/`(app.apk, offer.json, homecam 계정만 읽음)
+- 서버는 offer.json의 크기·SHA-256이 app.apk와 맞을 때만 제안한다. 공기계 앱 버전이 같거나 높으면 제안하지 않는다
+- 공기계가 다시 연결될 때마다 제안을 다시 보낸다(앱이 다시 켜져 잊었을 수 있음). 보내기에 실패하면 30초 뒤, 사람이 다시 승인하면 다시 보낸다
+- 멈추기: `sudo sh /opt/homecam/publish-apk.sh --remove`
+- 로그: `sudo journalctl --namespace=homecam -f`에서 "앱 업데이트"
+- 이 PC 시험: camsim은 `/update/offer`, `/update/apk`를 앱과 같은 규칙으로 받는다. 승인은 `POST /sim/update-approve`(X-Cam-Token)로 흉내 낸다
+
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)
 - 순서

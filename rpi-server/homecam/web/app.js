@@ -702,6 +702,24 @@ function kv(el, rows) {
   }
 }
 const yesno = (v, y = "예", n = "아니오") => (v == null ? "-" : v ? y : n);
+// 공기계 앱 업데이트(OTA). 승인은 사람이 공기계 앞에서 한다(웹에는 버튼이 없다)
+const OTA_STAGE = {
+  offered: "공기계 화면에서 승인을 기다리는 중",
+  requested: "승인됨. RPi가 보내는 중",
+  downloading: "공기계가 받는 중",
+  installing: "공기계에서 설치 중(설치 확인 창을 누르세요)",
+  failed: "실패",
+};
+function otaText(o, c) {
+  if (!o || !o.available) {
+    return c.update_state === "installing" ? OTA_STAGE.installing : "최신";
+  }
+  const head = `새 버전 ${o.available}${o.build_date ? ` (빌드 ${o.build_date})` : ""} 있음`;
+  let stage = OTA_STAGE[c.update_state] || "공기계에 알리는 중";
+  if (o.sending) stage = OTA_STAGE.requested;
+  if (c.update_state === "failed") stage = `${OTA_STAGE.failed}(${c.update_error || "-"}). 공기계에서 다시 승인하세요`;
+  return `${head} · ${stage}`;
+}
 function renderStatus(s, sys) {
   if (s) {
     const c = s.camera || {};
@@ -720,6 +738,7 @@ function renderStatus(s, sys) {
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
+      ["앱 업데이트", otaText(s.ota, c)],
     ]);
     kv($("st-detect"), [
       ["움직임", `${s.motion === "active" ? "감지됨" : "없음"} (누적 ${s.motion_seq})`],

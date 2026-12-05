@@ -6,6 +6,8 @@
 - GET  /recordings?q=lq|hq&from&to
 - GET  /recordings/{id}.mp4      Range 지원. ffmpeg 가 있으면 요청 때 만들어 캐시
 - GET  /status, GET/PUT /config, GET/PUT /call-enable, POST /call/offer, POST /call/hangup
+- PUT  /update/offer, PUT /update/apk   앱 업데이트(OTA). 앱(UpdateState)과 같은 규칙
+- POST /sim/update-approve          시뮬레이터 전용: 사람이 공기계에서 "업데이트"를 누른 흉내
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -14,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import queue
@@ -116,6 +119,9 @@ class FakeCamera:
         self.started = time.time()
         self.call_enabled = False
         self.call_active = False
+        # 앱 업데이트(OTA): 앱의 UpdateState 와 같은 단계
+        self.app_version = SIM_VERSION
+        self.update = {"state": "none", "offer": None, "error": None}
         # IFC-07 설정 필드(IFC.md 표와 같은 기본값)
         self.config = {"version": 1, **{k: v[0] for k, v in CONFIG_FIELDS.items()}}
         now = now_ms()
@@ -181,7 +187,15 @@ class FakeCamera:
                 "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
-                "app_version": SIM_VERSION, "build_date": SIM_BUILD_DATE}
+                "app_version": self.app_version, "build_date": SIM_BUILD_DATE,
+                "update_state": self.update["state"],
+                "update_version": (self.update["offer"] or {}).get("version"),
+                "update_error": self.update["error"]}
+
+    def set_update(self, state: str, error=None):
+        self.update["state"], self.update["error"] = state, error
+        print(f"[sim] 앱 업데이트 상태 = {state}{f' ({error})' if error else ''}")
+        self.publish("status", self.status())
 
     # ---- SSE ----
     def publish(self, event: str, data: dict):
@@ -280,6 +294,13 @@ class FakeCamera:
                 "-frag_duration", str(self.frag_ms * 1000), "pipe:1"]
 
 
+def sim_version_code(v) -> int:
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "") if isinstance(v, str) else None
+    if not m or int(m.group(2)) >= 100 or int(m.group(3)) >= 100:
+        return -1
+    return int(m.group(1)) * 10_000 + int(m.group(2)) * 100 + int(m.group(3))
+
+
 def make_handler(cam: FakeCamera, token: str):
     class H(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -341,10 +362,27 @@ def make_handler(cam: FakeCamera, token: str):
             self.do_GET()
 
         def do_PUT(self):
-            if not self.authed():
-                return
+            if self.headers.get("X-Cam-Token") != token:
+                return self.authed()
             path = urllib.parse.urlsplit(self.path).path
+            if path == "/update/apk":
+                return self.update_apk()
             body = self.read_json()
+            if path == "/update/offer" and isinstance(body, dict):
+                o = body
+                code = sim_version_code(o.get("version"))
+                if code < 0 or o.get("version_code") != code:
+                    return self.send_json(400, {"ok": False, "error": "update_bad_version"})
+                if not isinstance(o.get("size"), int) or not 0 < o["size"] <= 100 * 1024 * 1024:
+                    return self.send_json(400, {"ok": False, "error": "update_bad_size"})
+                if not re.fullmatch(r"[0-9a-f]{64}", str(o.get("sha256", ""))):
+                    return self.send_json(400, {"ok": False, "error": "update_bad_sha256"})
+                if code <= sim_version_code(cam.app_version):
+                    return self.send_json(200, {"state": "up_to_date"})
+                if cam.update["offer"] != o or cam.update["state"] == "none":
+                    cam.update["offer"] = o
+                    cam.set_update("offered")
+                return self.send_json(200, {"state": "offered"})
             if path == "/call-enable" and isinstance(body, dict) and isinstance(body.get("enabled"), bool):
                 changed = cam.call_enabled != body["enabled"]
                 cam.call_enabled = body["enabled"]
@@ -388,7 +426,45 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/call/hangup":
                 cam.call_active = False
                 return self.send_json(200, {"ok": True})
+            if path == "/sim/update-approve":
+                if not cam.update["offer"]:
+                    return self.send_json(409, {"ok": False, "error": "no_offer"})
+                cam.set_update("requested")
+                return self.send_json(200, {"state": "requested"})
             self.send_json(404, {"ok": False, "error": "not_found"})
+
+        def update_apk(self):
+            u = cam.update
+            o = u["offer"]
+            n = int(self.headers.get("Content-Length", "0") or 0)
+            sha = (self.headers.get("X-Update-Sha256") or "").lower()
+            if not o or u["state"] != "requested":
+                self.rfile.read(n)
+                return self.send_json(409, {"ok": False, "error": "update_not_requested"})
+            if n != o["size"] or sha != o["sha256"]:
+                self.rfile.read(n)
+                return self.send_json(400, {"ok": False, "error": "update_mismatch"})
+            cam.set_update("downloading")
+            h, left = hashlib.sha256(), n
+            while left > 0:
+                b = self.rfile.read(min(65536, left))
+                if not b:
+                    break
+                h.update(b)
+                left -= len(b)
+            if left or h.hexdigest() != o["sha256"]:
+                cam.set_update("failed", "update_mismatch" if not left else "update_incomplete")
+                return self.send_json(400, {"ok": False, "error": cam.update["error"]})
+            cam.set_update("installing")
+
+            def done():   # 설치 확인 창을 사람이 누른 흉내: 2초 뒤 새 버전으로 다시 켜짐
+                time.sleep(2)
+                cam.app_version = o["version"]
+                cam.update.update(state="none", offer=None, error=None)
+                print(f"[sim] 앱 {o['version']} 설치됨")
+                cam.publish("status", cam.status())
+            threading.Thread(target=done, daemon=True).start()
+            return self.send_json(200, {"state": "installing"})
 
         def sse(self):
             q: queue.Queue = queue.Queue(200)

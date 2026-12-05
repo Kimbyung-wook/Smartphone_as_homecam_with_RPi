@@ -105,6 +105,8 @@ class CameraEvents:
         self.state = state
         self.stop = threading.Event()
         self.connected = False
+        self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
+        self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
 
     def start(self):
@@ -137,6 +139,8 @@ class CameraEvents:
             self.connected = True
             log.info("공기계 이벤트 스트림 연결")
             self.state.camera.seen()
+            if self.on_connect:
+                self.on_connect()
             # 연결 직후: RPi 기준값을 공기계에 맞추고(REL-03), 상태를 한 번 읽는다
             self.cam.push_call_enabled(self.state.call_enabled)
             self._fetch_status()
@@ -164,8 +168,16 @@ class CameraEvents:
             status, obj = self.cam.json("GET", "/status")
             if status == 200 and isinstance(obj, dict):
                 self.state.camera.update(obj)
+                self._status_changed()
         except CameraUnavailable:
             pass
+
+    def _status_changed(self):
+        if self.on_status:
+            try:
+                self.on_status(dict(self.state.camera.info))
+            except Exception:
+                log.exception("공기계 상태 처리 실패")
 
     def handle(self, event: str, raw: str):
         """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""
@@ -191,3 +203,4 @@ class CameraEvents:
             self.state.report_detection(kind, eid, age_ms, obj.get("level"))
         elif event == "status":
             self.state.camera.update(obj)
+            self._status_changed()

@@ -27,6 +27,7 @@ from . import sysinfo, version
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
+from .ota import Ota
 from .viewprefs import ViewPrefs
 from .config import Config
 from .state import State
@@ -94,6 +95,10 @@ class App:
         self.events = CameraEvents(self.cam, self.state)
         self.live = {q: LiveRelay(self.cam, q) for q in ("lq", "hq")}
         self.view = ViewPrefs(Path(cfg.state_dir) / "view.json" if cfg.state_dir else None)
+        # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
+        self.ota = Ota(self.cam, self.state, Path(cfg.state_dir) / "ota" if cfg.state_dir else None)
+        self.events.on_connect = self.ota.on_connect
+        self.events.on_status = self.ota.on_camera_status
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
@@ -104,6 +109,7 @@ class App:
 
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
+        self.ota.reload(force=True)
         if self.cfg.camera_base_url:
             self.events.start()
         threading.Thread(target=self._tick_loop, name="call-timer", daemon=True).start()
@@ -316,7 +322,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie("", 0)})
         if path == "/api/state" and method in ("GET", "HEAD"):
             # view: 웹 보기 설정(VIEW-10). 2초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
-            return self.send_json(200, {**app.state.web_status(), "view": app.view.get()})
+            st = app.state.web_status()
+            return self.send_json(200, {**st, "view": app.view.get(), "ota": app.ota.web_status(st["camera"])})
         if path == "/api/view":
             if method == "GET":
                 return self.send_json(200, app.view.get())
