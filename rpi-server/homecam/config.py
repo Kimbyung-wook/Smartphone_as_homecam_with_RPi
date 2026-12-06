@@ -45,6 +45,10 @@ class Config:
     tls_cert_file: str = ""
     tls_key_file: str = ""
     tls_ca_file: str = ""  # 스마트폰에 설치할 공개 CA 인증서(로그인 뒤 내려받기)
+    # HTTPS 응답의 Strict-Transport-Security max-age(초, NET-06). 0 이면 보내지 않는다.
+    # 자체 CA 환경이라 includeSubDomains·preload 는 넣지 않는다.
+    # HSTS 는 포트가 아니라 호스트 단위라 같은 호스트의 다른 http 서비스(센서 수집기)가 막힐 수 있어 기본은 끔. 홈캠 전용 호스트 이름을 쓸 때만 켠다(PM 결정)
+    tls_hsts_max_age: int = 0
     # [hub]
     hub_allow: list[str] = field(default_factory=list)
     hub_token: str = ""
@@ -131,6 +135,7 @@ def load(path: str | Path) -> Config:
         tls_cert_file=str(tls.get("cert_file", "")),
         tls_key_file=str(tls.get("key_file", "")),
         tls_ca_file=str(tls.get("ca_file", "")),
+        tls_hsts_max_age=int(tls.get("hsts_max_age", 0)),
         hub_allow=_ips(h.get("allow"), "hub.allow"),
         hub_token=str(h.get("token", "")),
         hub_require_sig=bool(h.get("require_sig", False)),
@@ -157,6 +162,8 @@ def load(path: str | Path) -> Config:
         raise ConfigError("detect.hold_s 는 1~600 입니다")
     if not 7 <= cfg.audit_keep_days <= 3650:
         raise ConfigError("audit.keep_days 는 7~3650 입니다")
+    if not 0 <= cfg.tls_hsts_max_age <= 63072000:
+        raise ConfigError("tls.hsts_max_age 는 0~63072000(2년) 입니다")
     if not 1 <= cfg.audit_max_mb <= 1024:
         raise ConfigError("audit.max_mb 는 1~1024 입니다")
     return cfg

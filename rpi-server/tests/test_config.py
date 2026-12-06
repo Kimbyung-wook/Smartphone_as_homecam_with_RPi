@@ -231,3 +231,46 @@ class WebPasswordLengthTest(unittest.TestCase):
             self.assertEqual(self.run_main(["set-web-password", "--config", str(p)], "123456789")[0], 2)
             self.assertEqual(self.run_main(["set-web-password", "--config", str(p)], "1234567890")[0], 0)
             self.assertTrue(verify_password("1234567890", tomllib.loads(p.read_text(encoding="utf-8"))["web"]["password_hash"]))
+
+
+class ScriptBackupTest(unittest.TestCase):
+    """설정을 바꾸는 세 스크립트의 백업: /root 에 600, 스크립트마다 다른 이름, 각자 최근 2개만(NET-08, R-06)."""
+
+    SCRIPTS = {"add-camera.sh": "camera", "set-admin-password.sh": "admin", "set-web-password.sh": "web"}
+
+    def text(self, script):
+        return (Path(__file__).parent.parent / "deploy" / script).read_text(encoding="utf-8")
+
+    def test_backup_lines(self):
+        import re
+        for script, kind in self.SCRIPTS.items():
+            t = self.text(script)
+            self.assertIn(f"BAK=/root/homecam-config.{kind}.$(date +%Y%m%d-%H%M%S).bak", t, script)
+            self.assertIn('(umask 077; cp "$CFG" "$BAK")', t, script)
+            self.assertIn('chmod 0600 "$BAK"', t, script)
+            self.assertNotIn("cp -p", t, script)   # 원래 파일 권한(0640 homecam 그룹)을 백업에 옮기지 않는다
+            self.assertTrue(re.search(rf"ls -1 /root/homecam-config\.{kind}\.\*\.bak .*tail -n \+3", t), script)
+        self.assertIn('chown root:root "$BAK"', self.text("add-camera.sh"))
+
+    def test_prune_keeps_two_of_own_kind(self):
+        import re
+        import shutil
+        import subprocess
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("sh 없음")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            names = ["homecam-config.20261201-000000.bak"]   # 옛 이름(지우지 않음)
+            for kind in self.SCRIPTS.values():
+                names += [f"homecam-config.{kind}.2026120{i}-000000.bak" for i in range(1, 5)]
+            for n in names:
+                (root / n).write_text("x", encoding="utf-8")
+            for script, kind in self.SCRIPTS.items():
+                line = re.search(r"^ls -1 /root/homecam-config\..*$", self.text(script), re.M).group(0)
+                subprocess.run([sh, "-c", line.replace("/root/", root.as_posix() + "/")], check=True)
+            left = sorted(p.name for p in root.iterdir())
+            want = ["homecam-config.20261201-000000.bak"]
+            for kind in self.SCRIPTS.values():
+                want += [f"homecam-config.{kind}.20261203-000000.bak", f"homecam-config.{kind}.20261204-000000.bak"]
+            self.assertEqual(left, sorted(want))

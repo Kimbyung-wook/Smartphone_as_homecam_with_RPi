@@ -27,6 +27,9 @@ cert_file = "/etc/homecam/tls/server.crt"
 key_file = "/etc/homecam/tls/server.key"
 # 스마트폰에 설치할 공개 CA 인증서. 웹에서 로그인 뒤 내려받는다
 ca_file = "/etc/homecam/tls/ca.crt"
+# HTTPS 응답의 HSTS max-age(초). 0 이면 끔. 자체 CA 라 includeSubDomains·preload 는 넣지 않는다
+# HSTS 는 포트가 아니라 호스트 단위다. 같은 호스트의 다른 http 서비스(센서 수집기)가 막힐 수 있어 기본은 끔. 홈캠 전용 호스트 이름을 쓸 때만 켠다(예: 31536000)
+hsts_max_age = 0
 # CA 개인키. make-certs.sh 만 쓴다(root 600). 서버는 읽지 않는다
 ca_key_file = "/etc/homecam/ca/ca.key"
 # 새로 만드는 CA의 이름 제약(SECR-04). CA가 인증서를 낼 수 있는 대역·이름. 비우면 san_ips 각 주소만

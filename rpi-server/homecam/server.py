@@ -389,6 +389,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("X-Content-Type-Options", "nosniff")   # 모든 응답(SECR-12)
+        if self.is_tls and self.app.cfg.tls_hsts_max_age:
+            # HTTPS 응답에만(NET-06). HTTP 응답에 넣으면 브라우저가 무시한다. 자체 CA 라 includeSubDomains·preload 는 넣지 않음
+            self.send_header("Strict-Transport-Security", f"max-age={self.app.cfg.tls_hsts_max_age}")
         super().end_headers()
 
     def stream_timeout(self):

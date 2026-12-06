@@ -107,6 +107,29 @@ class TlsTest(unittest.TestCase):
         r, _ = self.http("GET", "/", headers={"Host": "evil example"})
         self.assertEqual(r.status, 400)
 
+    def test_hsts_only_on_https(self):
+        # NET-06: 기본은 끔(센서 수집기와 같은 호스트, PM 결정). 켜면 HTTPS 응답에만 max-age 하나
+        self.assertEqual(self.app.cfg.tls_hsts_max_age, 0)
+        r, _ = self.https("GET", "/login")
+        self.assertIsNone(r.getheader("Strict-Transport-Security"))
+        self.app.cfg.tls_hsts_max_age = 31536000
+        try:
+            r, _ = self.https("GET", "/login")
+            self.assertEqual(r.getheader("Strict-Transport-Security"), "max-age=31536000")   # includeSubDomains·preload 없음
+            r, _ = self.https("GET", "/api/state")   # 로그인 전 401 도
+            self.assertEqual(r.getheader("Strict-Transport-Security"), "max-age=31536000")
+            for path in ("/hub/status", "/api/state"):
+                r, _ = self.http("GET", path)
+                self.assertIsNone(r.getheader("Strict-Transport-Security"), path)
+            c = http.client.HTTPConnection("127.0.0.1", self.tls_port, timeout=5)   # HTTPS 포트에 평문
+            c.request("GET", "/")
+            r = c.getresponse()
+            r.read()
+            c.close()
+            self.assertIsNone(r.getheader("Strict-Transport-Security"))
+        finally:
+            self.app.cfg.tls_hsts_max_age = 0
+
     def test_plain_http_on_tls_port_redirects(self):
         # 주소창에 "주소:8443"만 치면 브라우저가 http 로 붙는다. 끊지 말고 https 로 보낸다
         c = http.client.HTTPConnection("127.0.0.1", self.tls_port, timeout=5)
