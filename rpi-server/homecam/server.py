@@ -35,7 +35,7 @@ from .ota import Ota
 from .viewprefs import ViewPrefs
 from .audiolog import RecordAudioLog
 from .config import CameraConfig, Config
-from .state import State
+from .state import CamState, State, call_accepts
 
 log = logging.getLogger(__name__)
 
@@ -112,18 +112,30 @@ def norm_ip(ip: str) -> str:
 
 
 class CameraUnit:
-    """공기계 하나에 딸린 연결(여러 대 지원 1단계: 실시간 중계·녹화 목록·재생만 공기계별).
-    첫 공기계는 App.state·App.cam·App.events·App.live 와 같은 객체다(1대 구성은 그대로)."""
+    """공기계 하나에 딸린 것: 연결 상태, 공기계 요청, 이벤트 스트림, 실시간 중계, 앱 업데이트, 소리 녹음 기록, 화면 회전.
+    첫 공기계는 App.state·App.cam·App.events·App.live·App.ota·App.view·App.audio_log 와 같은 객체다(1대 구성은 그대로).
+    감지·영상통화 허용 창은 공기계 전체에서 하나다(App.state)."""
 
-    def __init__(self, conf: CameraConfig, state: State, cam: CameraClient, events: CameraEvents,
-                 live: dict[str, LiveRelay]):
+    def __init__(self, conf: CameraConfig, state, cam: CameraClient, events: CameraEvents,
+                 live: dict[str, LiveRelay], ota: Ota, audio_log: RecordAudioLog, view: ViewPrefs):
         self.id, self.name = conf.id, conf.name or conf.id
         self.base_url = conf.base_url
         self.state, self.cam, self.events, self.live = state, cam, events, live
+        self.ota, self.audio_log, self.view = ota, audio_log, view
+        # 마지막으로 본 통화 받기. 처음에는 켬으로 본다(연결 직후 보낸 허용 값이 그 가정이므로, 끔이 보이면 다시 보냄)
+        self._accept = True
 
+    def on_status(self, info: dict):
+        self.audio_log.note(info)
+        self.ota.on_camera_status(info)
+        accept = info.get("call_accept") is not False
+        if accept != self._accept:
+            self.cam.push_call_enabled()
+        self._accept = accept
 
-# 공기계를 고르는 cam 인자를 받는 API(그 밖의 API 는 첫 공기계만. 다음 단계에서 넓힌다)
-CAM_PATHS = ("/api/live", "/api/timeline", "/api/media/", "/api/thumb/")
+    def call_ok(self, app_state: State) -> bool:
+        """지금 이 공기계로 영상통화를 걸 수 있는지(허용 창이 열려 있고 통화 받기가 켜짐)."""
+        return app_state.call_enabled and call_accepts(self.state.camera)
 
 
 class App:
@@ -145,28 +157,35 @@ class App:
         self.audit = AuditLog(Path(cfg.state_dir) / "audit" if cfg.state_dir else None,
                               cfg.audit_keep_days, cfg.audit_max_mb * 1024 * 1024)
         self.cam.audit = self.audit
-        # 공기계 목록. 둘째부터는 상태·연결·중계를 따로 둔다. 그 공기계의 감지는 아직 허브·웹 상태에 합치지 않는다
+        sd = Path(cfg.state_dir) if cfg.state_dir else None
+        # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계마다 제안하고 보낸다(올린 앱은 하나)
+        self.ota = Ota(self.cam, self.state, sd / "ota" if sd else None)
+        # 소리 녹음 꺼짐 구간(CAP-09): 녹화 재생 때 무음 구간 표시용
+        self.audio_log = RecordAudioLog(sd / "record_audio.json" if sd else None)
+        # 공기계 목록. 공기계마다 연결·상태·중계·업데이트·화면 회전을 따로 두고, 감지와 영상통화 허용 창은 합친다
         confs = cfg.cameras or [CameraConfig("cam1", "", cfg.camera_base_url, cfg.camera_token)]
         self.units: dict[str, CameraUnit] = {}
         for i, conf in enumerate(confs):
             if i == 0:
-                self.units[conf.id] = CameraUnit(conf, self.state, self.cam, self.events, self.live)
-                continue
-            st = State(cfg.hold_s, cfg.camera_timeout_s, cfg.call_allow_s)
-            cc = CameraClient(st, conf.token, conf.base_url, cfg.camera_request_timeout_s)
-            cc.audit = self.audit
-            cc.label = f"({conf.id})"
-            self.units[conf.id] = CameraUnit(conf, st, cc, CameraEvents(cc, st),
-                                             {q: LiveRelay(cc, q, conf.id) for q in ("lq", "hq")})
+                u = CameraUnit(conf, self.state, self.cam, self.events, self.live, self.ota, self.audio_log, self.view)
+            else:
+                st = CamState(self.state, conf.id, cfg.camera_timeout_s)
+                cc = CameraClient(st, conf.token, conf.base_url, cfg.camera_request_timeout_s)
+                cc.audit = self.audit
+                cc.label = f"({conf.id})"
+                self.state.on_call_change(cc.push_call_enabled)
+                # 파일 이름: 첫 공기계는 지금 그대로, 둘째부터 -<id>
+                u = CameraUnit(conf, st, cc, CameraEvents(cc, st), {q: LiveRelay(cc, q, conf.id) for q in ("lq", "hq")},
+                               Ota(cc, st, sd / "ota" if sd else None),
+                               RecordAudioLog(sd / f"record_audio-{conf.id}.json" if sd else None),
+                               ViewPrefs(sd / f"view-{conf.id}.json" if sd else None))
+            u.events.on_connect = u.ota.on_connect
+            u.events.on_status = u.on_status
+            self.units[conf.id] = u
         self.primary = next(iter(self.units.values()))
+        self.call_cam: str | None = None   # 마지막으로 영상통화를 건 공기계(끊기 요청에 cam 이 없을 때)
         self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
         self.diag_lock = threading.Lock()
-        # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
-        self.ota = Ota(self.cam, self.state, Path(cfg.state_dir) / "ota" if cfg.state_dir else None)
-        self.events.on_connect = self.ota.on_connect
-        # 소리 녹음 꺼짐 구간(CAP-09): 녹화 재생 때 무음 구간 표시용
-        self.audio_log = RecordAudioLog(Path(cfg.state_dir) / "record_audio.json" if cfg.state_dir else None)
-        self.events.on_status = self._on_camera_status
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
@@ -185,10 +204,6 @@ class App:
         """cam 인자로 공기계를 고른다. 없으면 첫 공기계, 모르는 id 면 None."""
         return self.primary if not cid else self.units.get(cid)
 
-    def _on_camera_status(self, info: dict):
-        self.audio_log.note(info)
-        self.ota.on_camera_status(info)
-
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
         cfg_hash, cfg_changed = self._config_hash()
@@ -196,7 +211,8 @@ class App:
         self.audit.write("server_start", version=self.version.get("version"), cfg=cfg_hash,
                          cfg_changed=cfg_changed, ntp=ntp_synced(),
                          hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None)
-        self.ota.reload(force=True)
+        for u in self.units.values():
+            u.ota.reload(force=True)
         for u in self.units.values():
             if u.base_url:
                 u.events.start()
@@ -563,6 +579,11 @@ class Handler(BaseHTTPRequestHandler):
         app.hub_rejects.add(self.client_ip, "unsigned" if token_ok else "token_bad")
         return False
 
+    def cams(self) -> list[dict]:
+        """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
+        return [{"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera)}
+                for u in self.app.units.values()]
+
     @property
     def cam_field(self) -> str | None:
         """감사 로그의 cam 필드. 첫 공기계면 남기지 않는다(1대 구성의 기록은 그대로)."""
@@ -600,16 +621,13 @@ class Handler(BaseHTTPRequestHandler):
             self.audit_once(("session", why), 600, "no_session" if why == "none" else f"session_{why}",
                             path=path, ua=self.ua)
             return self.send_json(401, {"ok": False, "login": True})
-        # 공기계 고르기(cam 인자). 받는 API 가 아닌데 첫 공기계가 아닌 값을 주면 잘못 간 요청이므로 400
+        # 공기계 고르기(cam 인자, 모든 API). 없으면 첫 공기계
         cid = self.query.get("cam", [None])[0]
         self.unit = app.unit(cid)
         if self.unit is None:
             return self.send_json(404, {"ok": False, "error": "unknown_cam"})
-        if self.unit is not app.primary and not path.startswith(CAM_PATHS):
-            return self.send_json(400, {"ok": False, "error": "cam_not_supported"})
         if path == "/api/cams" and method == "GET":
-            return self.send_json(200, {"cams": [{"id": u.id, "name": u.name, "ok": u.state.camera.ok()}
-                                                 for u in app.units.values()]})
+            return self.send_json(200, {"cams": self.cams()})
         if path == "/api/logout" and method == "POST":
             self.audit("logout", sid=self.sid)
             app.sessions.revoke(self.session_token())
@@ -634,26 +652,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, out)
         if path == "/api/state" and method in ("GET", "HEAD"):
             # view: 웹 보기 설정(VIEW-10). 1초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
-            st = app.state.web_status()
-            view = app.view.get(st["camera"].get("upright_rotation"))
-            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]), "web_build": app.web_build,
-                                        "cam_reject": app.cam.reject_info(),
+            # camera·view·ota·cam_reject 는 고른 공기계(cam), 감지·허브·영상통화 허용은 전체를 합친 값
+            u = self.unit
+            st = app.state.web_status(u.state.camera)
+            view = u.view.get(st["camera"].get("upright_rotation"))
+            return self.send_json(200, {**st, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
+                                        "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,
+                                        "cam_reject": u.cam.reject_info(),
                                         "hub_reject": app.hub_rejects.info()})
         if path == "/api/diag" and method == "POST":
             return self.web_diag()
         if path == "/api/view":
-            upright = app.state.web_status()["camera"].get("upright_rotation")
+            upright = self.unit.state.camera.info.get("upright_rotation")
             if method == "GET":
-                return self.send_json(200, app.view.get(upright))
+                return self.send_json(200, self.unit.view.get(upright))
             if method == "PUT":
                 body = self.read_json(1024)
                 if body is None:
                     return
-                out = app.view.set(body.get("rotation") if isinstance(body, dict) else None, upright)
+                out = self.unit.view.set(body.get("rotation") if isinstance(body, dict) else None, upright)
                 if out is None:
                     return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나입니다"})
-                log.info("화면 회전 %s", "자동" if out["rotation"] == "auto" else f"{out['rotation']}°")
-                self.audit("view_change", sid=self.sid, rotation=out["rotation"])
+                log.info("화면 회전%s %s", self.unit.cam.label, "자동" if out["rotation"] == "auto" else f"{out['rotation']}°")
+                self.audit("view_change", sid=self.sid, rotation=out["rotation"], cam=self.cam_field)
                 return self.send_json(200, out)
         if path == "/api/system" and method == "GET":
             return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})
@@ -671,9 +692,9 @@ class Handler(BaseHTTPRequestHandler):
                 before = self.config_now()
                 status = self.cam_json("PUT", "/config", body)
                 if status == 200:
-                    self.app.events.refresh_status()   # 바뀐 값(소리 녹음 등)을 화면과 기록에 바로 반영
+                    self.unit.events.refresh_status()   # 바뀐 값(소리 녹음 등)을 화면과 기록에 바로 반영
                 self.audit("config_change", sid=self.sid, keys=sorted(k for k in body if k != "version")[:40],
-                           changes=config_changes(before, body), result=status)
+                           changes=config_changes(before, body), result=status, cam=self.cam_field)
                 return
         if path == "/api/lenses" and method == "GET":
             # 공기계가 실제로 쓸 수 있는 렌즈 목록(기종마다 다름). 고른 값은 /api/config 의 lens_id·zoom 으로 보낸다
@@ -689,7 +710,8 @@ class Handler(BaseHTTPRequestHandler):
             mid = path[len("/api/thumb/"):]
             if MEDIA_ID.match(mid):
                 # 썸네일은 한꺼번에 많이 온다. 세션마다 30분에 한 번만 남긴다
-                self.audit_once(("thumb", self.sid), 1800, "thumb_view", sid=self.sid, id=mid)
+                self.audit_once(("thumb", self.sid, self.unit.id), 1800, "thumb_view", sid=self.sid, id=mid,
+                                cam=self.cam_field)
             return self.media(f"/recordings/{mid}/thumb.jpg", mid)
         if path == "/api/live" and method == "GET":
             return self.live_stream()
@@ -697,7 +719,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.call_offer()
         if path == "/api/call/hangup" and method == "POST":
             self.read_body(1024)
-            self.audit("call_hangup", sid=self.sid)
+            if "cam" not in self.query and app.call_cam in app.units:
+                self.unit = app.units[app.call_cam]   # cam 을 주지 않으면 마지막으로 통화를 건 공기계
+            self.audit("call_hangup", sid=self.sid, cam=self.cam_field)
             return self.cam_json("POST", "/call/hangup", {})
         self.send_json(404, {"ok": False})
 
@@ -769,7 +793,7 @@ class Handler(BaseHTTPRequestHandler):
     def config_now(self) -> dict | None:
         """설정 변경 기록용: 바꾸기 전 공기계 설정. 못 읽으면 None."""
         try:
-            status, obj = self.app.cam.json("GET", "/config", None, None)
+            status, obj = self.unit.cam.json("GET", "/config", None, None)
         except CameraUnavailable:
             return None
         return obj if status == 200 and isinstance(obj, dict) else None
@@ -821,7 +845,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def cam_json(self, method: str, cam_path: str, body=None, params=None):
         try:
-            status, obj = self.app.cam.json(method, cam_path, params, body)
+            status, obj = self.unit.cam.json(method, cam_path, params, body)
         except CameraUnavailable:
             self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
             return 502
@@ -870,7 +894,7 @@ class Handler(BaseHTTPRequestHandler):
                         "start_ms": x.get("start_ms"), "end_ms": x.get("end_ms"), "hq_id": x.get("id")}
                        for x in _items(hq)],
             # 소리 녹음이 꺼져 있던 구간(RPi가 공기계 상태로 기록, end_ms null = 지금도 꺼짐)
-            "audio_off": self.app.audio_log.off_ranges(frm, to) if self.unit is self.app.primary else [],
+            "audio_off": self.unit.audio_log.off_ranges(frm, to),
         })
 
     def media(self, cam_path: str, media_id: str):
@@ -968,11 +992,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.app.state.call_enabled:
             # 공기계도 막지만 RPi에서 먼저 막는다(VIEW-08)
             return self.send_json(403, {"ok": False, "error": "영상통화가 허용되어 있지 않습니다"})
+        if not call_accepts(self.unit.state.camera):
+            return self.send_json(403, {"ok": False, "error": "이 공기계는 통화 받기가 꺼져 있습니다", "code": "call_not_accepted"})
         sdp = body.get("sdp")
         if not isinstance(sdp, str) or len(sdp) > 60_000:
             return self.send_json(400, {"ok": False})
+        self.app.call_cam = self.unit.id
         status = self.cam_json("POST", "/call/offer", {"sdp": sdp})
-        self.audit("call_start", sid=self.sid, result=status)
+        self.audit("call_start", sid=self.sid, result=status, cam=self.cam_field)
 
     # ---------- CA 인증서 내려받기(로그인 뒤에만) ----------
     def ca_cert(self):

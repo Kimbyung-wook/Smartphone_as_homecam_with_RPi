@@ -70,6 +70,7 @@ CONFIG_FIELDS = {
     "focus_af": ("once", None, None),   # 지점 초점 AF 방식 once/video/picture(진단용)
     # 소리 녹음(IFC-07, CAP-09): 끄면 녹화 파일과 실시간 fMP4 의 소리를 무음으로 만든다. 오디오 트랙은 그대로
     "record_audio": (True, None, None),
+    "call_accept": (True, None, None),   # 통화 받기(카메라별). false 면 영상통화를 받지 않음
 }
 FOCUS_AF = ("once", "video", "picture")
 FOCUS_MODES = ("auto", "point", "far")
@@ -298,7 +299,7 @@ class FakeCamera:
         af = self.config.get("focus_af", "once")
         af_mode = ("off" if mode == "far" else "continuous_picture" if mode == "auto"
                    else "auto" if af == "once" else f"continuous_{af}")
-        return {"record_audio": self.config.get("record_audio", True),
+        return {"record_audio": self.config.get("record_audio", True), "call_accept": self.config.get("call_accept", True),
                 "focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
                 "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt,
                 "focus_af": af,
@@ -563,6 +564,9 @@ def make_handler(cam: FakeCamera, token: str):
                 if "record_audio" in body:
                     print(f"[sim] 소리 녹음 = {'켬' if cam.config['record_audio'] else '끔(무음)'}")
                     cam.publish("status", cam.status())
+                if "call_accept" in body:
+                    print(f"[sim] 통화 받기 = {'켬' if cam.config['call_accept'] else '끔'}")
+                    cam.publish("status", cam.status())
                 if "lens_id" in body or "zoom" in body:
                     print(f"[sim] 렌즈 = {cam.config.get('lens_id') or '기본'}, 줌 {cam.config.get('zoom')}")
                     cam.publish("status", cam.status())
@@ -577,7 +581,7 @@ def make_handler(cam: FakeCamera, token: str):
             path = urllib.parse.urlsplit(self.path).path
             body = self.read_json()
             if path == "/call/offer":
-                if not cam.call_enabled:
+                if not cam.call_enabled or not cam.config.get("call_accept", True):
                     return self.send_json(403, {"ok": False, "error": "call_not_enabled"})
                 if cam.call_active:
                     return self.send_json(409, {"ok": False, "error": "call_busy"})

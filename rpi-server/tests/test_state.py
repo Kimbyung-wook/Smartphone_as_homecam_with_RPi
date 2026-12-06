@@ -1,6 +1,6 @@
 import unittest
 
-from homecam.state import State
+from homecam.state import CamState, State
 
 
 class Clock:
@@ -67,6 +67,25 @@ class DetectionTest(unittest.TestCase):
         self.assertTrue(self.st.hub_status()["camera_ok"])
         self.clk.t += 16
         self.assertFalse(self.st.hub_status()["camera_ok"])
+
+    def test_camera_ok_many(self):
+        """공기계 여러 대: 한 대라도 끊기면 false, 모두 모를 때만 null."""
+        b = CamState(self.st, "b", 15)
+        self.assertIsNone(self.st.hub_status()["camera_ok"])
+        self.st.camera.seen()
+        self.assertTrue(self.st.hub_status()["camera_ok"])     # 하나는 연결, 하나는 아직 모름
+        self.clk.t += 10
+        self.st.camera.seen()
+        self.clk.t += 6                                          # b 는 켜진 뒤 16초째 소식 없음
+        self.assertFalse(self.st.hub_status()["camera_ok"])
+        b.camera.seen()
+        self.assertTrue(self.st.hub_status()["camera_ok"])
+        # 둘째 공기계 감지도 합쳐서 센다(이벤트 id 는 공기계 id 를 붙여 따로)
+        self.st.report_detection("motion", "e1", 0)
+        self.assertTrue(b.report_detection("motion", "e1", 0)["bumped"])
+        self.assertEqual(self.st.hub_status()["motion_seq"], 2)
+        self.assertEqual(self.st.recent[0]["cam"], "b")
+        self.assertNotIn("cam", self.st.recent[1])
 
     def test_call_listener(self):
         got = []

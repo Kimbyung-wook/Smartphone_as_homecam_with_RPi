@@ -102,7 +102,14 @@ CAMERA_INFO_KEYS = (
     "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
     # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
     "focus_af", "focus_diag", "record_audio",
+    # 통화 받기(카메라별, IFC-07 call_accept). false 면 이 공기계로는 영상통화를 하지 않는다. 없으면(옛 앱) 켬으로 본다
+    "call_accept",
 )
+
+
+def call_accepts(link: CameraLink) -> bool:
+    """이 공기계가 영상통화를 받는지(통화 받기 설정). 모르면 받는 것으로 본다."""
+    return link.info.get("call_accept") is not False
 
 
 class State:
@@ -113,6 +120,8 @@ class State:
         self.lock = threading.Lock()
         self.det = {k: Detection(hold_s) for k in KINDS}
         self.camera = CameraLink(offline_after_s, clock)
+        # 둘째 공기계부터의 연결 상태(공기계 여러 대). 허브 camera_ok 는 모든 공기계를 합친다
+        self.extra_links: list[CameraLink] = []
         self.recent: deque[dict] = deque(maxlen=50)
         self.hub_last_poll: float | None = None
         self.started_wall = wall()
@@ -123,7 +132,8 @@ class State:
         self._call_listeners = []
 
     # ---- 감지 ----
-    def report_detection(self, kind: str, event_id: str | None, age_ms: int, level=None) -> dict:
+    def report_detection(self, kind: str, event_id: str | None, age_ms: int, level=None, cam: str | None = None) -> dict:
+        """감지는 공기계 전체에서 하나로 합친다(한 대라도 감지하면 감지, seq 는 RPi 전체). cam 은 둘째 공기계부터."""
         with self.lock:
             now = self.clock()
             d = self.det[kind]
@@ -132,6 +142,7 @@ class State:
                 self.recent.appendleft({
                     "kind": kind, "event_id": event_id, "time_ms": int((self.wall() - age_ms / 1000.0) * 1000),
                     "seq": d.seq, "level": level if isinstance(level, (int, float)) else None,
+                    **({"cam": cam} if cam else {}),
                 })
             return {"bumped": bumped, f"{kind}_seq": d.seq}
 
@@ -150,8 +161,17 @@ class State:
                 "sound_seq": s.seq,
                 "call_enabled": self._call_on(now),
                 "call_allow_remaining_s": self._call_remaining(now),
-                "camera_ok": self.camera.ok(),
+                "camera_ok": self._camera_ok(),
             }
+
+    def _camera_ok(self) -> bool | None:
+        """모든 공기계를 합친 연결 상태: 한 대라도 끊기면 false, 모두 아직 모르면 null, 그 밖에는 true."""
+        vals = [self.camera.ok()] + [x.ok() for x in self.extra_links]
+        if False in vals:
+            return False
+        if all(v is None for v in vals):
+            return None
+        return True
 
     # ---- 영상통화 허용 (IFH-02, SRV-06) ----
     def on_call_change(self, fn):
@@ -202,11 +222,12 @@ class State:
                 log.exception("영상통화 허용 전달 실패")
 
     # ---- 웹 상태 화면 ----
-    def web_status(self) -> dict:
+    def web_status(self, camera: CameraLink | None = None) -> dict:
+        """camera: 보여 줄 공기계(없으면 첫 공기계). 감지·허브 값은 전체를 합친 값이다."""
         hub = self.hub_status(mark_poll=False)
         with self.lock:
             now = self.clock()
-            cam = self.camera
+            cam = camera or self.camera
             return {
                 **hub,
                 "camera": {
@@ -217,3 +238,23 @@ class State:
                 "hub_last_poll_s": None if self.hub_last_poll is None else round(now - self.hub_last_poll, 1),
                 "recent": list(self.recent)[:20],
             }
+
+
+class CamState:
+    """둘째 공기계부터의 상태. 연결(camera)만 따로 두고, 감지·영상통화 허용은 첫 공기계의 State 에 합친다.
+    CameraClient·CameraEvents 는 State 대신 이것을 받는다."""
+
+    def __init__(self, main: State, cam_id: str, offline_after_s: float):
+        self.main = main
+        self.cam_id = cam_id
+        self.camera = CameraLink(offline_after_s, main.clock)
+        main.extra_links.append(self.camera)
+
+    def report_detection(self, kind: str, event_id: str | None, age_ms: int, level=None) -> dict:
+        # 이벤트 id 는 공기계마다 따로 매기므로, 겹치지 않게 공기계 id 를 붙인다
+        eid = f"{self.cam_id}:{event_id}" if event_id else None
+        return self.main.report_detection(kind, eid, age_ms, level, cam=self.cam_id)
+
+    @property
+    def call_enabled(self) -> bool:
+        return self.main.call_enabled

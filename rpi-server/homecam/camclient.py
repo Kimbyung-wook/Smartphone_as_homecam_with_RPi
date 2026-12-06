@@ -15,6 +15,8 @@ import threading
 import time
 import urllib.parse
 
+from .state import call_accepts
+
 log = logging.getLogger(__name__)
 
 SSE_READ_TIMEOUT_S = 20   # heartbeat 가 5초마다 오므로 이만큼 조용하면 끊긴 것으로 본다
@@ -138,7 +140,8 @@ class CameraClient:
                 while not self._push_pending:
                     self._push_cv.wait()
                 self._push_pending = False
-            enabled = self.state.call_enabled
+            # 통화 받기가 꺼진 공기계(카메라별 설정)에는 허용 창이 열려 있어도 꺼짐으로 보낸다
+            enabled = self.state.call_enabled and call_accepts(self.state.camera)
             try:
                 status, _ = self.json("PUT", "/call-enable", body={"enabled": enabled})
                 if status >= 300:

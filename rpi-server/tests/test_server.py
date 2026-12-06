@@ -815,11 +815,81 @@ class MultiCamTest(unittest.TestCase):
         self.assertIn(s, (200, 404))   # 썸네일이 없을 수 있음. 502(연결·토큰 오류)가 아니면 됨
         tv = [x for x in self.app.audit.recent(200) if x["ev"] == "timeline_view" and x.get("cam") == "door"]
         self.assertTrue(tv)
-        # 받지 않는 API 에 둘째 공기계를 주면 400(첫 공기계로 잘못 가지 않게)
-        s, j, _ = self.req("GET", "/api/config?cam=door", headers=ck)
-        self.assertEqual((s, j["error"]), (400, "cam_not_supported"))
-        # 둘째 공기계의 연결은 첫 공기계 상태·허브 값에 섞이지 않는다
-        self.assertIsNot(self.app.units["door"].state, self.app.state)
+        # 둘째 공기계의 연결 상태는 따로 둔다(감지·허용 창만 합침)
+        self.assertIsNot(self.app.units["door"].state.camera, self.app.state.camera)
+
+    def test_config_per_camera(self):
+        ck = self.login()
+        a = self.req("GET", "/api/config", headers=ck)[1]
+        s, b, _ = self.req("PUT", "/api/config?cam=door", {"record_audio": False}, headers=ck)
+        self.assertEqual(s, 200)
+        try:
+            self.assertFalse(self.fakes[1].config["record_audio"])
+            self.assertTrue(self.fakes[0].config["record_audio"])          # 첫 공기계는 그대로
+            self.assertEqual(self.req("GET", "/api/config", headers=ck)[1]["version"], a["version"])
+            ev = [x for x in self.app.audit.recent(50) if x["ev"] == "config_change"][0]
+            self.assertEqual(ev.get("cam"), "door")
+            # 상태(cam=door)는 그 공기계 값, 소리 녹음 기록도 공기계마다
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state?cam=door", headers=ck)[1]["camera"]
+                                     .get("record_audio") is False))
+            st = self.req("GET", "/api/state", headers=ck)[1]
+            self.assertEqual((st["cam"], st["camera"].get("record_audio")), ("living", True))
+            self.assertEqual([c["id"] for c in st["cams"]], ["living", "door"])
+            now = int(time.time() * 1000)
+            tl = self.req("GET", f"/api/timeline?from={now - 600000}&to={now}&cam=door", headers=ck)[1]
+            self.assertTrue(tl["audio_off"])
+            tl0 = self.req("GET", f"/api/timeline?from={now - 600000}&to={now}", headers=ck)[1]
+            self.assertFalse(tl0["audio_off"])
+        finally:
+            self.req("PUT", "/api/config?cam=door", {"record_audio": True}, headers=ck)
+
+    def test_view_per_camera(self):
+        ck = self.login()
+        s, j, _ = self.req("PUT", "/api/view?cam=door", {"rotation": 90}, headers=ck)
+        try:
+            self.assertEqual((s, j["rotation"]), (200, 90))
+            self.assertEqual(self.req("GET", "/api/view", headers=ck)[1]["rotation"], "auto")
+            self.assertEqual(self.req("GET", "/api/state?cam=door", headers=ck)[1]["view"]["rotation"], 90)
+        finally:
+            self.req("PUT", "/api/view?cam=door", {"rotation": "auto"}, headers=ck)
+
+    def test_hub_merges_detection(self):
+        before = self.req("GET", "/hub/status")[1]
+        self.fakes[1].detect("motion")
+        self.assertTrue(wait_for(lambda: self.req("GET", "/hub/status")[1]["motion_seq"] > before["motion_seq"]))
+        hub = self.req("GET", "/hub/status")[1]
+        self.assertEqual(hub["motion"], "active")
+        self.assertTrue(hub["camera_ok"])
+        r = self.app.state.recent[0]
+        self.assertEqual(r["cam"], "door")
+        self.assertTrue(r["event_id"].startswith("door:"))
+        # 다른 공기계의 같은 이벤트 번호는 따로 센다
+        n = hub["motion_seq"]
+        eid = r["event_id"].split(":", 1)[1]
+        self.app.state.report_detection("motion", eid, 0)
+        time.sleep(0.2)
+        self.assertEqual(self.req("GET", "/hub/status")[1]["motion_seq"], n + 1)
+
+    def test_call_accept_per_camera(self):
+        ck = self.login()
+        self.app.state.set_call_enabled(True)
+        try:
+            self.assertTrue(wait_for(lambda: all(f.call_enabled for f in self.fakes)))
+            s, _, _ = self.req("PUT", "/api/config?cam=door", {"call_accept": False}, headers=ck)
+            self.assertEqual(s, 200)
+            # 통화 받기를 끈 공기계에는 허용 창이 열려 있어도 꺼짐을 보낸다
+            self.assertTrue(wait_for(lambda: not self.fakes[1].call_enabled))
+            self.assertTrue(self.fakes[0].call_enabled)
+            s, j, _ = self.req("POST", "/api/call/offer?cam=door", {"sdp": "v=0\r\n"}, headers=ck)
+            self.assertEqual((s, j.get("code")), (403, "call_not_accepted"))
+            st = self.req("GET", "/api/state?cam=door", headers=ck)[1]
+            self.assertFalse(st["call_ok"])
+            self.assertEqual([c["call_accept"] for c in st["cams"]], [True, False])
+            self.req("PUT", "/api/config?cam=door", {"call_accept": True}, headers=ck)
+            self.assertTrue(wait_for(lambda: self.fakes[1].call_enabled))
+        finally:
+            self.req("PUT", "/api/config?cam=door", {"call_accept": True}, headers=ck)
+            self.app.state.set_call_enabled(False)
 
     @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
     def test_live_per_camera(self):
