@@ -7,6 +7,12 @@
 
 ## 2026-12-06
 
+### 0.3.16 스크립트 결함, 0.3.17 배포 (design d218)
+- [PM] 0.3.16(c57a306) RPi 설치 성공. 설치본 `set-web-password.sh`가 코드 위치를 폴더 이름으로 판정해 실패(설정 안 바뀜, 그 실행의 백업 지워짐). `set-admin-password.sh`도 같은 결함
+- [PM] 0.3.17(fc7b530, 17b3e31): `__main__.py`로 코드 위치 판정·설치본 먼저, root python에 `-E -s`, `pw_baseline`(missing/corrupt), 지문 파일 쓰기 실패 WARNING. ScriptPydirTest 추가, pytest 132 통과, 보안 검토 통과
+- [PM] 20:12 0.3.17 배포 성공, 손님 암호 변경 성공, 서비스 동작, 공기계 세 대 연결
+- [문서] PRT-17, OPS-07(설치본 경로에서도 시험) 반영. 0.3.14 OTA 승인과 손님 암호 최소 길이는 사용자 답 대기
+
 ### 암호 변경 감사 로그 0.3.16 (design d217)
 - [PM] 4868b39 `pw_changed`: 서버 시작 때 웹·관리자 암호 해시 지문을 기록과 비교해 바뀌면 감사 로그와 WARNING. 처음 시작은 남기지 않음, 해시·암호는 남기지 않음. VERSION 0.3.16·태그 v0.3.16. pytest 129 통과, 보안 검토 통과
 - [PM] 보안 참고 다음 판 후보: `pw_baseline` 기록, 지문 파일 쓰기 실패 WARNING
