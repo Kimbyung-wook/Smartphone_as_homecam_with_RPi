@@ -605,7 +605,7 @@ class ServerTest(unittest.TestCase):
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual(ch["record_audio"], [True, False])
             s, j, _ = self.req("PUT", "/api/config", {"record_audio": "no"}, js)
-            self.assertEqual(s, 400)
+            self.assertEqual((s, j.get("code")), (400, "not_boolean:record_audio"))
         finally:
             self.req("PUT", "/api/config", {"record_audio": True}, js)
 

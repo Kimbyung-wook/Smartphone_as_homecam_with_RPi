@@ -707,6 +707,8 @@ class CamService : Service(), CamBackend {
             // 녹음 켜기/끄기는 무음으로 바꾸기만 하므로 파이프라인을 다시 시작하지 않는다(실시간 연결 유지)
             pipeline?.audio?.muted = !c.recordAudio
             Log.i(TAG, "record audio ${c.recordAudio}")
+            // RPi가 10초 주기를 기다리지 않고 바로 알게 한다(IFC-05 `record_audio`)
+            workHandler.post { pushStatus() }
         }
         workHandler.post { runRetention() }
     }

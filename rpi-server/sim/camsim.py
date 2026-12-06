@@ -134,7 +134,7 @@ def config_error(body: dict) -> str | None:
         default, lo, hi = CONFIG_FIELDS[k]
         if isinstance(default, bool):
             if not isinstance(v, bool):
-                return f"out_of_range:{k}"
+                return f"not_boolean:{k}"   # 앱과 같은 오류 코드
         elif k == "lens_id":
             if v != "" and not any(l["id"] == v for l in SIM_LENSES):
                 return "lens_unknown"
