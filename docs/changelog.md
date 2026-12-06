@@ -7,6 +7,11 @@
 
 ## 2026-12-06
 
+### AVD API 28 결과, 앱 0.3.11 (design d195)
+- [PM] 5113aac: Android 9는 받은 APK 서명 정보가 비어 같은 키도 `update_bad_signature`로 거절하던 문제, API 30 미만은 GET_SIGNATURES로 비교. 52298c9: VERSION 0.3.11, 태그 v0.3.11
+- [PM] AVD API 28: 카메라 출력 3개는 에뮬레이터가 꺼져 Note8 실기에서 확인. 출력 2개로 서비스·녹화·실시간·자동 시작·통화·OTA 합격. 통화 받기 꺼짐 403 `call_not_enabled`를 실제 앱에서 처음 확인
+- [PM] 다음: 지금 공기계 0.3.11 OTA(sudo 필요), Note8 USB 설치와 실기
+
 ### 보조 다이어그램 추가 (design d194)
 - [PM] 사용자 요청 "문서 담당에게 넘겨서 docs에 넣어줘": Archify 다이어그램 2개(통신 네트워크 구조도, 감지 알림에서 영상통화까지)
 - [문서] `docs/diagrams/`에 HTML, SVG(export-svg로 만듦), 원본 json을 두고 design 1.1에서 링크. 내용은 설계와 맞음을 확인
