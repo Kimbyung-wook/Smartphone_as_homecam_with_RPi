@@ -1014,6 +1014,41 @@ class GuestModeTest(unittest.TestCase):
         self.assertEqual((s, j["admin_set"]), (403, False))
 
 
+class PasswordChangeAuditTest(unittest.TestCase):
+    """웹·관리자 암호가 바뀐 것을 시작할 때 알아채 감사 로그 pw_changed 를 남긴다(해시·암호는 남기지 않음)."""
+
+    def start_app(self, state, web, admin):
+        cfg = Config(host="127.0.0.1", port=0, password_hash=web, admin_password_hash=admin, state_dir=state,
+                     hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN, camera_base_url="")
+        app = App(cfg)
+        app.start()
+        try:
+            out = []
+            for x in app.audit.recent(50):   # 최근 것부터. 이번 시작(server_start)까지만
+                if x["ev"] == "server_start":
+                    break
+                if x["ev"] == "pw_changed":
+                    out.append(x)
+            return out
+        finally:
+            app.stop()
+
+    def test_pw_changed(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.start_app(d, "w1", ""), [])          # 처음 시작은 기록 없음
+            self.assertEqual(self.start_app(d, "w1", ""), [])          # 그대로면 없음
+            ev = self.start_app(d, "w2", "a1")
+            self.assertEqual(sorted((x["kind"], x["how"]) for x in ev), [("admin", "set"), ("web", "changed")])
+            ev = self.start_app(d, "w2", "")
+            self.assertEqual([(x["kind"], x["how"]) for x in ev], [("admin", "cleared")])
+            mark = (Path(d) / "passwords.sha256").read_text(encoding="ascii")
+            self.assertNotIn("w2", mark)                               # 해시 자체는 남기지 않음(지문만)
+            self.assertEqual(len(json.loads(mark)["web"]), 16)
+            # 감사 파일에도 해시가 없다
+            self.assertFalse(any("w2" in p.read_text(encoding="utf-8", errors="ignore")
+                                 for p in Path(d).rglob("*") if p.is_file() and p.name != "passwords.sha256"))
+
+
 class MultiCamTest(unittest.TestCase):
     """공기계 여러 대 1단계(실시간 중계·녹화 목록·재생만 공기계별). 공기계마다 토큰이 다르다."""
 

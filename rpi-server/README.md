@@ -532,6 +532,9 @@ sudo sh /opt/homecam/set-web-password.sh
   - 8자 이상, 관리자 암호와 달라야 한다
   - 설정 파일 `[web] password_hash`만 바뀐다. 해시는 화면에 나오지 않는다
 - 홈캠만 다시 시작한다. 모든 기기가 로그아웃되므로 새 암호로 다시 로그인한다
+- 다시 시작할 때 감사 로그에 `pw_changed`(`kind` = `web`, `how` = `changed`)가 남는다. 관리자 암호도 같다(`kind` = `admin`, `how` = `set`/`changed`/`cleared`)
+  - 상태 폴더 `passwords.sha256`에 해시의 지문(sha256 앞 16자)만 두고 비교한다. 해시와 암호는 남기지 않는다
+  - 설정 파일을 직접 고쳐 바꿔도 같게 남는다. 처음 시작할 때는 남기지 않는다
 - 바꾸기 전 설정은 `/root/homecam-config.web.<시각>.bak`(권한 600)에 두고, 이 백업은 최근 2개만 남긴다
   - 되돌리려면 그 파일을 `/etc/homecam/config.toml`로 복사하고(`root:homecam`, 0640) 홈캠을 다시 시작한다
 - 저장소 사본에서는 `sudo sh deploy/set-web-password.sh`로 실행한다

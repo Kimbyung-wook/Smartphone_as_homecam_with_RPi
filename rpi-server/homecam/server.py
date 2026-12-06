@@ -238,6 +238,10 @@ class App:
                          cfg_changed=cfg_changed, ntp=ntp_synced(),
                          hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None,
                          guest_mode="on" if self.cfg.admin_password_hash else "no_admin_password")
+        for kind, how in self._password_changes():
+            self.audit.write("pw_changed", kind=kind, how=how)
+            log.warning("%s 암호가 바뀌었습니다(%s). 모든 기기가 다시 로그인해야 합니다",
+                        "웹(손님)" if kind == "web" else "관리자", how)
         for u in self.units.values():
             u.ota.reload(force=True)
         for u in self.units.values():
@@ -291,6 +295,34 @@ class App:
             except OSError:
                 pass
         return h, (None if old is None else old != h)
+
+    def _password_changes(self) -> list[tuple[str, str]]:
+        """웹·관리자 암호 해시가 지난번 시작 때와 달라졌으면 [(kind, how)]. kind 는 web/admin, how 는 set/changed/cleared.
+        상태 폴더에는 해시의 지문(sha256 앞 16자)만 둔다. 해시와 암호는 남기지 않는다. 처음 시작(기록 없음)은 남기지 않는다."""
+        if not self.cfg.state_dir:
+            return []
+        fp = lambda h: hashlib.sha256(h.encode()).hexdigest()[:16] if h else ""
+        now = {"web": fp(self.cfg.password_hash), "admin": fp(self.cfg.admin_password_hash)}
+        mark = Path(self.cfg.state_dir) / "passwords.sha256"
+        try:
+            old = json.loads(mark.read_text(encoding="ascii"))
+            if not isinstance(old, dict):
+                old = None
+        except (OSError, ValueError):
+            old = None
+        if old != now:
+            try:
+                mark.write_text(json.dumps(now), encoding="ascii")
+            except OSError:
+                pass
+        if old is None:
+            return []
+        out = []
+        for kind in ("web", "admin"):
+            a, b = str(old.get(kind, "")), now[kind]
+            if a != b:
+                out.append((kind, "set" if not a else "cleared" if not b else "changed"))
+        return out
 
 
 def own_ips(cfg: Config) -> set[str]:
