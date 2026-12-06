@@ -36,7 +36,7 @@ android {
 
     defaultConfig {
         applicationId = "com.homecam.cam"
-        minSdk = 29
+        minSdk = 28
         // targetSdk 33으로 둔다. 공기계(Galaxy S21 Ultra, Android 14)에서도 그대로 돈다. 34로 올리면 Android 14의 포그라운드 서비스·백그라운드 시작 규칙을 다시 확인해야 한다.
         targetSdk = 33
         versionCode = appVersionCode

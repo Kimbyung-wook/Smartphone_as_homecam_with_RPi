@@ -22,6 +22,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -597,7 +598,13 @@ class CamService : Service(), CamBackend {
 
     private fun checkThermal() {
         if (!cfg.thermalGuard) return
-        val status = getSystemService(PowerManager::class.java).currentThermalStatus
+        // 과열 상태 API는 Android 10(API 29)부터 있다. 9에서는 배터리 온도로 판정한다(45°C 끄기, 40°C 되살림)
+        val status = if (Build.VERSION.SDK_INT >= 29) {
+            getSystemService(PowerManager::class.java).currentThermalStatus
+        } else {
+            val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+            ThermalGuard.statusFromBatteryTemp(b.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0)
+        }
         if (thermal.update(status, SystemClock.elapsedRealtime())) {
             Log.w(TAG, "thermal: hqAllowed=${thermal.hqAllowed} status=$status")
             recorder.resetHq()
@@ -633,7 +640,8 @@ class CamService : Service(), CamBackend {
             put("battery_temp_c", (battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0)
             put("battery_pct", battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1)
             put("plugged", (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0)
-            put("thermal_status", pm.currentThermalStatus)
+            // Android 9(API 28)에는 과열 상태 API가 없어 -1(모름). 그때 판정 근거는 battery_temp_c
+            put("thermal_status", if (Build.VERSION.SDK_INT >= 29) pm.currentThermalStatus else -1)
             put("storage_free_bytes", freeBytes())
             put("quota_bytes", cfg.totalQuotaBytes)
             put("lq_used_bytes", index.usedBytes(Quality.LQ))
@@ -832,6 +840,11 @@ class CamService : Service(), CamBackend {
             .setContentIntent(open)
             .setOngoing(true)
             .build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        // 서비스 종류를 주는 호출은 Android 10(API 29)부터 있다. 9에는 종류 제한이 없어 그냥 시작한다
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+        } else {
+            startForeground(1, n)
+        }
     }
 }

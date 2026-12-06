@@ -186,6 +186,8 @@ flowchart LR
   - 읽는 법: `activity_ms`가 있고 `service_reason`이 `trigger`와 같으면 자동 시작 성공. `activity_ms`가 null이고 `service_reason`이 `manual`이면 자동 시작이 막혀 사람이 켠 것
 - `last_crash`: 앱의 마지막 비정상 종료. 없으면 null. `{"ts_ms", "type"(예외 이름), "where"(앱 코드의 첫 위치, 예: "CamService.startAll:210")}`. 예외 메시지는 넣지 않는다
   - 비정상 종료 뒤에는 대화상자 없이 바로 다시 시작한다. 그래서 `last_crash`가 있고 `start_reason`이 `restart`이면 스스로 복구한 것이다
+- `thermal_status`: Android 과열 상태(0 없음 ~ 4 이상 위험). Android 9(API 28) 공기계에는 이 API가 없어 -1(모름)이다
+  - 그때 앱은 `battery_temp_c`로 과열을 판정한다(45°C 이상 30초면 고화질 끔, 40°C 이하 5분이면 되살림)
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `record_audio`: 녹음 켜기/끄기의 실제 적용 값(IFC-07 `record_audio`). false면 녹화와 실시간의 소리가 무음이다(트랙은 있음)
 - `call_accept`: 통화 받기 설정값(IFC-07 `call_accept`). false면 `call_enabled`와 관계없이 offer를 거절한다
@@ -472,6 +474,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-05 `start_reason` `restart`의 뜻 넓힘(앱 감시 알람 포함), `last_crash` 뒤 자동 복구 설명. 필드 형식 변화 없음(PM 요청: 0.3.7 비정상 종료 뒤 11시간 멈춤) |
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
+| 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |

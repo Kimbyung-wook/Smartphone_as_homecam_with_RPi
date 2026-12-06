@@ -314,6 +314,33 @@ class DetectorTest {
         assertTrue(g.update(1, 500_000))
         assertTrue(g.hqAllowed)
     }
+
+    /** Android 9: 배터리 온도 45°C 이상이 30초 이어지면 끄고, 40°C 이하가 5분 이어지면 되살린다 */
+    @Test fun thermalGuardFromBatteryTemp() {
+        assertEquals(3, ThermalGuard.statusFromBatteryTemp(45.0))
+        assertEquals(2, ThermalGuard.statusFromBatteryTemp(44.9))
+        assertEquals(2, ThermalGuard.statusFromBatteryTemp(40.1))
+        assertEquals(1, ThermalGuard.statusFromBatteryTemp(40.0))
+        val g = ThermalGuard()
+        fun at(t: Double, ms: Long) = g.update(ThermalGuard.statusFromBatteryTemp(t), ms)
+        assertFalse(at(46.0, 0))
+        assertTrue(at(46.0, 30_000))
+        assertFalse(g.hqAllowed)
+        // 42°C(사이)에서는 꺼진 채로 둔다
+        assertFalse(at(42.0, 100_000))
+        assertFalse(at(39.0, 200_000))
+        assertFalse(at(39.0, 400_000))
+        assertTrue(at(39.0, 500_000))
+        assertTrue(g.hqAllowed)
+    }
+
+    @Test fun softwareCodecNames() {
+        assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("OMX.google.h264.encoder"))
+        assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("c2.android.avc.encoder"))
+        assertFalse(com.homecam.cam.core.Codecs.isSoftwareName("OMX.Exynos.AVC.Encoder"))
+        assertFalse(com.homecam.cam.core.Codecs.isSoftwareName("OMX.qcom.video.encoder.avc"))
+        assertFalse(com.homecam.cam.core.Codecs.isSoftwareName("c2.exynos.h264.encoder"))
+    }
 }
 
 class PtsClockTest {

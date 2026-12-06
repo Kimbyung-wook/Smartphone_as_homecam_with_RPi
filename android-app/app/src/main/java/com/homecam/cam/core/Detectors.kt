@@ -244,4 +244,30 @@ class ThermalGuard(
         }
         return false
     }
+
+    companion object {
+        /** 배터리 온도로 고화질을 끄는 문턱(°C). Android 9(API 28)에는 과열 상태 API가 없어 대신 쓴다(PM 결정) */
+        const val BATTERY_OFF_C = 45.0
+        /** 배터리 온도로 고화질을 되살리는 문턱(°C) */
+        const val BATTERY_ON_C = 40.0
+
+        /**
+         * 배터리 온도를 [update]에 넣을 과열 단계로 바꾼다. 문턱 이상이면 3(심함), 되살림 문턱 이하면 1(약함), 사이는 2(보통, 그대로 유지).
+         * 끄기 30초·되살리기 5분 유지 조건은 과열 상태 API와 같다
+         */
+        fun statusFromBatteryTemp(tempC: Double): Int = when {
+            tempC >= BATTERY_OFF_C -> 3
+            tempC <= BATTERY_ON_C -> 1
+            else -> 2
+        }
+    }
+}
+
+/** 코덱 이름 판정(Android 9에서 하드웨어 코덱 여부를 알려 주는 API가 없어서 쓴다) */
+object Codecs {
+    /** Android 기본 소프트웨어 코덱 이름이면 true */
+    fun isSoftwareName(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.startsWith("omx.ffmpeg.")
+    }
 }

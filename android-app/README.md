@@ -117,6 +117,12 @@ flowchart LR
   - 상태에 `device_orientation`과 `upright_rotation`(영상을 시계 방향으로 돌릴 각도)을 넣는다.
   - 녹화 파일에는 회전 정보를 넣지 않는다(웹이 돌림).
 - **과열 관리(HW-01)**: `thermal_status`가 3(심함) 이상으로 30초 이어지면 고화질 인코더를 끈다. 1(약함) 이하로 5분 이어지면 다시 켠다. 끈 동안에는 고화질 이벤트 파일이 생기지 않는다(저화질은 계속).
+  - Android 9(API 28)에는 과열 상태 API가 없다. 배터리 온도 45°C 이상을 3, 40°C 이하를 1, 그 사이를 2로 보고 같은 규칙을 쓴다. `thermal_status`는 -1로 보낸다
+- **Android 9 지원(Galaxy Note8, PM 결정)**: minSdk 28. API 29부터 있는 기능은 버전으로 나눠 쓴다. Android 10 이상 공기계의 동작은 그대로다
+  - 포그라운드 서비스: 9에서는 서비스 종류 없이 시작한다(9에는 종류 제한이 없다)
+  - 하드웨어 인코더 판별: 9에서는 코덱 이름으로 판정한다(`OMX.google.`, `c2.android.`로 시작하면 소프트웨어)
+  - CBR 거절 뒤: 형식을 새로 만들어 다시 설정한다
+  - B프레임: 9에는 끄는 키가 없다. 출력 시각이 거꾸로 가면 B프레임으로 보고 로그(`emits B-frames`)를 남긴다
 - **영상통화(CAM-07, VIEW-08)**: 스마트폰 브라우저와 공기계 앱이 집 안에서 WebRTC로 직접 연결한다. RPi는 시그널링만 전달한다.
   - 카메라: 분석용 출력(YUV 640x480)을 15fps로 통화 영상에 넘긴다. 녹화 인코더는 건드리지 않는다.
   - 마이크: 한 곳만 연다. 통화가 시작되면 앱이 직접 연 마이크를 닫고, WebRTC가 연 마이크(VOICE_COMMUNICATION)의 PCM을 받아 같은 AAC 인코더와 소리 감지에 넣는다. 통화가 끝나면 다시 직접 연다.
@@ -167,7 +173,7 @@ flowchart LR
 - MP4 녹화 파일은 MediaMuxer가 `moov`를 파일 끝에 둔다. Range 요청으로 재생에는 문제가 없지만, 시작이 늦으면 앞으로 옮기는 방법을 검토한다.
 
 ## 빌드
-- 도구: AGP 9.5.3(Kotlin 내장), Gradle 9.9.3(래퍼 포함), compileSdk 37, targetSdk 33, minSdk 29. JDK는 Android Studio의 JBR을 쓴다.
+- 도구: AGP 9.5.3(Kotlin 내장), Gradle 9.9.3(래퍼 포함), compileSdk 37, targetSdk 33, minSdk 28. JDK는 Android Studio의 JBR을 쓴다.
 - `local.properties`에 SDK 경로가 있어야 한다(시험 앱과 같은 파일).
 - 라이브러리: `io.getstream:stream-webrtc-android`(Google libwebrtc 배포판). `arm64-v8a`만 넣는다.
 - 버전
@@ -210,11 +216,11 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 71개 모두 통과한다.
+- 현재 80개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
-| `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 녹음 켜기/끄기 설정, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리 |
+| `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 녹음 켜기/끄기 설정, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리(배터리 온도 판정 포함), 소프트웨어 코덱 이름 판정 |
 | `RecorderTest.kt` | 저화질 60초 분할, 고화질 이벤트가 감지 5초 전 키프레임부터 시작, 이벤트 ID, 사전 버퍼가 없을 때, 영상 없는 이벤트 |
 | `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 조각 길이 상한(0.5초 설정, 기본 0.1초)과 키프레임 표시 |
 | `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 스트림이 열린 채 서버를 멈춰도 앱이 죽지 않음, 실시간 스트림이 키프레임 조각부터 시작, 앱 업데이트 제안 검사와 APK 받기(사람 승인 전 거절, 해시 불일치 거절, 1MB 넘는 본문 스트림), 새 시청자가 붙을 때 키프레임 요청 호출, 렌즈 목록과 `lens_id`·`zoom` 검사(없는 렌즈, 범위 밖 줌, 렌즈만 바꿀 때 줌 맞춤, 시험 중 503), 초점 방식 검사(지원하지 않는 방식 거절, 렌즈만 바꾸면 auto로) |

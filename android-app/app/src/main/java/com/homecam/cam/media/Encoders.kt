@@ -7,6 +7,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -20,6 +21,11 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "HomecamEnc"
+
+/** 하드웨어 코덱인지. API 29부터는 Android가 알려 주고, 9에서는 이름으로 판정한다([com.homecam.cam.core.Codecs]) */
+fun isHardwareCodec(info: MediaCodecInfo): Boolean =
+    if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated
+    else !com.homecam.cam.core.Codecs.isSoftwareName(info.name)
 
 /**
  * 카메라 Surface 입력을 받는 H.264 하드웨어 인코더 하나(CAM-03). 시험 앱의 구조를 그대로 따른다.
@@ -38,7 +44,7 @@ class VideoEncoder(
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     val surface: Surface
     val codecName: String get() = codec.name
-    val isHardware: Boolean get() = codec.codecInfo.isHardwareAccelerated
+    val isHardware: Boolean get() = isHardwareCodec(codec.codecInfo)
 
     /** 인코더가 알려 준 출력 형식(csd-0/csd-1 포함). 첫 출력 전에는 null. */
     @Volatile var outputFormat: MediaFormat? = null
@@ -55,18 +61,19 @@ class VideoEncoder(
         private set
 
     init {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+        fun buildFormat(cbr: Boolean) = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             // 키프레임 1초 간격: 사전 버퍼(REC-04), 저화질 분할, 실시간 조각을 키프레임에서 자른다.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             // B프레임을 쓰지 않는다. 브라우저 MSE·WebRTC 재생이 안정적이고 지연이 준다.
-            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            // 이 키는 Android 10(API 29)부터 있다. 9에서는 넣지 않고, 출력에서 B프레임(시각 역전)이 보이면 로그로 알린다([drain])
+            if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             // 고정 비트레이트(CBR)를 요청한다. 기본 방식에서 Exynos 인코더는 저화질 0.5Mbps 설정이 실제 약 1.24Mbps,
             // 고화질 4Mbps가 약 4.8Mbps로 나왔다(대부분 P프레임). 녹화 용량 계산(REC-08)이 설정 비트레이트 기준이다.
             // 이 인코더는 지원 목록에 CBR을 적지 않으므로, 지원 여부와 관계없이 넣어 보고 configure가 거절하면 빼고 다시 한다.
-            setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+            if (cbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
             val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).profileLevels
             for (want in profiles) {
                 val match = caps.filter { it.profile == want }.maxByOrNull { it.level } ?: continue
@@ -76,13 +83,13 @@ class VideoEncoder(
             }
         }
         bitrateMode = try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.configure(buildFormat(cbr = true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             "cbr"
         } catch (e: Exception) {
             Log.w(TAG, "$label CBR refused, using default rate control")
             codec.reset()
-            format.removeKey(MediaFormat.KEY_BITRATE_MODE)
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            // removeKey는 API 29부터 있어, CBR을 뺀 형식을 새로 만든다
+            codec.configure(buildFormat(cbr = false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             "default"
         }
         surface = codec.createInputSurface()
@@ -91,6 +98,10 @@ class VideoEncoder(
         Log.i(TAG, "$label encoder ${codec.name} ${width}x$height ${bitrate / 1000}kbps $bitrateMode")
     }
 
+    private var lastOutPtsUs = Long.MIN_VALUE
+    /** 출력에서 B프레임(시각 역전)을 본 적이 있는지(진단용) */
+    @Volatile var bFramesSeen = false
+        private set
     @Volatile private var lastKeyRequestMs = 0L
     @Volatile private var lastKeyOutMs = 0L
 
@@ -132,6 +143,12 @@ class VideoEncoder(
                             buf.get(data)
                             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                             if (key) lastKeyOutMs = SystemClock.elapsedRealtime()
+                            // 출력 시각이 거꾸로 가면 B프레임이다(Android 9는 B프레임 끄기 키가 없다). 처음 한 번만 알린다
+                            if (info.presentationTimeUs < lastOutPtsUs && !bFramesSeen) {
+                                bFramesSeen = true
+                                Log.e(TAG, "$label encoder ${codec.name} emits B-frames (pts went backwards)")
+                            }
+                            lastOutPtsUs = info.presentationTimeUs
                             sink.onPacket(Packet(true, info.presentationTimeUs, data, key))
                             frames++
                         }
