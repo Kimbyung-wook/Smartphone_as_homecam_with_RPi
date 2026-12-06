@@ -7,6 +7,10 @@
 
 ## 2026-12-06
 
+### Note8 실기 1차 (requirements v66, design d196)
+- [PM] 0.3.11 debug: 카메라 출력 3개 됨, 하드웨어 인코더 2개·CBR, 1080p+720x480 약 30fps, B프레임 0, 감지·실시간·양방향 통화 정상, 통화 받기 꺼짐 403, 비정상 종료 없음
+- [PM] 남은 것: 배터리 온도 15분, 하루 소모량, 운영 토큰, release 빌드, RPi 둘째 공기계 등록
+
 ### AVD API 28 결과, 앱 0.3.11 (design d195)
 - [PM] 5113aac: Android 9는 받은 APK 서명 정보가 비어 같은 키도 `update_bad_signature`로 거절하던 문제, API 30 미만은 GET_SIGNATURES로 비교. 52298c9: VERSION 0.3.11, 태그 v0.3.11
 - [PM] AVD API 28: 카메라 출력 3개는 에뮬레이터가 꺼져 Note8 실기에서 확인. 출력 2개로 서비스·녹화·실시간·자동 시작·통화·OTA 합격. 통화 받기 꺼짐 403 `call_not_enabled`를 실제 앱에서 처음 확인
