@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d147)
+# 공기계 홈캠 설계 (d148)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v51
@@ -217,6 +217,22 @@ flowchart LR
     - USB logcat은 쓰지 않는다(운영 중 USB 디버깅 끔 원칙 유지, OPS-09)
     - 시험: 단위 시험 65개 통과. 에뮬레이터 정상 경로(업데이트 → 화면 → 서비스까지 기록, 알림 지워짐), 막힌 경로(표시 권한 끔 → `no_overlay` 기록, 알림 남음, 알림을 누르니 `manual`로 시작)
     - 설치 안내(앱 README): 공기계 PIN을 켜고 재부팅 뒤 잠금을 한 번 풂(OPS-10), "이 앱 알림 허용"
+  - CAM-08 비정상 종료 수정과 자동 복구(REL-01 보강, 앱 8231788, 0.3.8(v0.3.8, 033cb23), 설치 전)
+    - 배경: 2026-12-05 22:42 사용자가 "중지"를 눌렀을 때 `last_crash`(InterruptedException, 스트림 전송)가 남음. 다시 뜨지 않은 것은 사용자가 끈 것이라 정상(PM 확인). 다만 끄는 과정에서 프로세스가 실제로 죽음
+    - 원인: HTTP 서버를 멈출 때(서비스 중지, Wi-Fi 주소가 바뀌어 서버를 다시 열 때) 연결 스레드를 모두 interrupt함. RPi로 SSE를 보내던 스레드가 이 예외를 잡지 않아 프로세스가 죽음
+    - 수정
+      - 스트림 스레드는 interrupt를 정상 종료로 처리한다
+      - HTTP 연결 하나의 예외는 기록만 하고 앱 프로세스를 죽이지 않는다
+    - 자동 복구
+      - 비정상 종료 때 `last_crash`만 남기고 "앱이 중지됨" 대화상자 없이 바로 끝낸다. 잇따라 죽으면 Android가 대화상자를 띄우고, 사람이 닫을 때까지 다시 뜨지 않음(에뮬레이터 확인)
+      - 끝난 뒤 시스템의 서비스 재시작(보통 수 초)과 앱 감시 알람이 다시 살린다
+      - 감시 알람: 종료 10초 뒤 다시 시작. 10분 안에 되풀이되면 5분 뒤로 늦춤. 평소에는 15분마다 서비스가 도는지 확인
+      - Doze 중에도 울리는 부정확 알람이라 몇 분 늦을 수 있다. 정확 알람 권한은 쓰지 않는다
+      - 자동 시작이 켜져 있을 때만 동작한다. "중지"를 누르면 감시 알람도 끈다. 앱을 강제 중지하면 Android가 알람을 지운다
+    - IFC-05 형식은 그대로. `restart`의 뜻만 넓힘. `last_crash`가 있고 `start_reason`이 `restart`이면 스스로 복구한 것
+    - 시험: 단위 시험 76개 통과(새 시험 3개: 스트림을 연 채 서버 중지, 연결 예외가 앱 밖으로 새지 않음, 다시 시작 간격). 에뮬레이터에서 연달아 세 번 비정상 종료 → 매번 대화상자 없이 2~3초 뒤 서비스가 다시 뜸
+    - 확인 못 한 것: 시스템이 끝내 다시 띄우지 않을 때 감시 알람으로 복구되는 경로(에뮬레이터에서 재현 불가). 실기 확인은 설치 뒤 PM이 안내
+    - 원문: `android-app/IFC.md`(IFC-05), `android-app/README.md`(설치 5단계 아래 자동 복구)
   - 영상·음성 시각 기준(IFC-01, 녹화 공통)
     - Android는 인코더로 가는 영상 시각을 "잠든 시간 제외" 시계로 넘긴다. 앱은 첫 영상 패킷 시각과 비교해 같은 시계를 골라 음성, 녹화 시각, 이벤트 시작에 모두 쓴다
     - 음성 시각은 마이크 타임스탬프로 정해 마이크 지연을 반영한다. 실제와 80ms 넘게 벌어지면 다시 맞춘다
@@ -657,7 +673,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템이 다시 살림), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -1379,6 +1395,7 @@ flowchart LR
     - 180°: 사용자 확인 "거꾸로도 잘 된다". 확인 뒤 눕혀서 `flat`·`saved`로 180·270을 유지함
   - 남은 실기 측정(앱 담당): 완충 뒤 온도. 전면 영상, 초점 지정, 화면 회전(네 자세 모두)은 합격
   - 앱 0.3.7과 RPi d39a7be 배포(PM, 2026-12-05): 공기계 설치와 업데이트 뒤 자동 시작 정상
+  - 앱 0.3.8(v0.3.8, 비정상 종료 수정과 자동 복구, CAM-08): 설치 전. 설치 뒤 확인은 PM이 안내
 - 화면 회전 실기 합격(사용자, 2026-12-05, "돌렸을 때 잘 된다", WEB-09·VIEW-10)
   - 앞서 보고된 "자동을 골라도 저장 버튼이 켜지지 않음"은 고르는 즉시 저장되는 설계 때문. 저장 표시를 보강(d722225)하고 실기에서 확인함
   - 앞서 보고된 "공기계를 돌려도 화면이 안 돎"은 공기계가 누운(flat) 상태에서 돌린 것으로 봄. 누워 있으면 직전 각도를 유지하는 것이 설계대로이고, 세운 상태에서는 잘 돈다(PM)
@@ -1556,6 +1573,7 @@ flowchart LR
 | d145 | 2026-12-05 | v51 | WEB-09 자세 감지 반응 개선 세부(앱 담당): 결함 설명, 배터리 영향, 지연 계산·에뮬레이터 실측, IFC-05 형식 그대로 |
 | d146 | 2026-12-05 | v51 | WEB-09 자세 감지 반응 개선 실기 합격(사용자 "회전 빨리 잘 된다", 0.3.7). 8.3절 |
 | d147 | 2026-12-06 | v51 | 8.3절 자세 180° 실기 합격(0.3.7, 180·270·ok). 남은 실기 측정은 완충 뒤 온도 |
+| d148 | 2026-12-06 | v51 | CAM-08 비정상 종료 수정과 자동 복구(앱 0.3.8, 감시 알람, REL-01 보강). IFC-05 `restart` 뜻 넓힘(형식 그대로). 8.3절 설치 전 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
