@@ -33,6 +33,7 @@ from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
 from .ota import Ota
 from .viewprefs import ViewPrefs
+from .audiolog import RecordAudioLog
 from .config import Config
 from .state import State
 
@@ -134,7 +135,9 @@ class App:
         # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
         self.ota = Ota(self.cam, self.state, Path(cfg.state_dir) / "ota" if cfg.state_dir else None)
         self.events.on_connect = self.ota.on_connect
-        self.events.on_status = self.ota.on_camera_status
+        # 소리 녹음 꺼짐 구간(CAP-09): 녹화 재생 때 무음 구간 표시용
+        self.audio_log = RecordAudioLog(Path(cfg.state_dir) / "record_audio.json" if cfg.state_dir else None)
+        self.events.on_status = self._on_camera_status
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
@@ -143,6 +146,10 @@ class App:
         for p in WEB_DIR.iterdir():
             if p.is_file() and p.suffix in CONTENT_TYPES:
                 self.static[p.name] = (p.read_bytes(), CONTENT_TYPES[p.suffix])
+
+    def _on_camera_status(self, info: dict):
+        self.audio_log.note(info)
+        self.ota.on_camera_status(info)
 
     def start(self):
         """공기계 이벤트 스트림 연결과 영상통화 허용 시간 확인을 시작한다."""
@@ -805,6 +812,8 @@ class Handler(BaseHTTPRequestHandler):
                         "kinds": x.get("triggers") or x.get("kinds") or [],
                         "start_ms": x.get("start_ms"), "end_ms": x.get("end_ms"), "hq_id": x.get("id")}
                        for x in _items(hq)],
+            # 소리 녹음이 꺼져 있던 구간(RPi가 공기계 상태로 기록, end_ms null = 지금도 꺼짐)
+            "audio_off": self.app.audio_log.off_ranges(frm, to),
         })
 
     def media(self, cam_path: str, media_id: str):

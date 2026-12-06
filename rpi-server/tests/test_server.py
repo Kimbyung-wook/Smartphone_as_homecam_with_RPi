@@ -604,6 +604,12 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("record_audio") is False))
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual(ch["record_audio"], [True, False])
+            # 타임라인에 꺼짐 구간(지금도 꺼짐 = end_ms null)
+            now = int(time.time() * 1000)
+            s, j, _ = self.req("GET", f"/api/timeline?from={now - 60000}&to={now + 1000}", headers=ck)
+            self.assertEqual(s, 200)
+            self.assertEqual(j["audio_off"][-1]["end_ms"], None)
+            self.assertLessEqual(now - j["audio_off"][-1]["start_ms"], 10000)
             s, j, _ = self.req("PUT", "/api/config", {"record_audio": "no"}, js)
             self.assertEqual((s, j.get("code")), (400, "not_boolean:record_audio"))
         finally:

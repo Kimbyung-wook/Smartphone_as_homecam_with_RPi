@@ -165,6 +165,7 @@ const player = {
 
   setLabel(text, live) {
     $("label").textContent = text; $("label").classList.toggle("live", !!live);
+    recMute.at = null; recMute.update();
     const q = $("quality");
     q.hidden = !live;
     q.textContent = this.liveQ === "lq" ? "고화질로 보기" : "저화질로 보기";
@@ -455,8 +456,10 @@ video.addEventListener("error", () => {
   else if (player.objUrl) player.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
 });
 video.addEventListener("timeupdate", () => {
-  if (player.mode === "lq" && player.seg) timeline.follow(player.seg.start_ms + video.currentTime * 1000);
-  if (player.mode === "hq" && player.ev) timeline.follow(player.ev.start_ms + video.currentTime * 1000);
+  const base = player.mode === "lq" && player.seg ? player.seg.start_ms : player.mode === "hq" && player.ev ? player.ev.start_ms : null;
+  if (base === null) return;
+  timeline.follow(base + video.currentTime * 1000);
+  recMute.at = base + video.currentTime * 1000; recMute.update();
 });
 video.addEventListener("ended", () => {
   if (player.mode !== "lq" || !player.seg) return;
@@ -481,7 +484,7 @@ const CHUNK = 6 * HOUR;
 const timeline = {
   canvas: $("timeline"),
   center: Date.now(), zoom: 2, live: true,
-  segs: new Map(), evs: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=마지막으로 읽은(또는 실패한) 때
+  segs: new Map(), evs: new Map(), audioOff: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=마지막으로 읽은(또는 실패한) 때
   fails: new Map(),   // 청크별 연속 실패 수. 실패할수록 다시 묻는 간격을 늘린다(15초 → 최대 5분)
   drag: null, settleTimer: null,
 
@@ -517,6 +520,7 @@ const timeline = {
       const j = await apiJson(`/api/timeline?from=${c}&to=${c + CHUNK}`);
       for (const s of j.segments) if (s.id) this.segs.set(s.id, s);
       for (const e of j.events) if (e.id) this.evs.set(e.id, e);
+      this.addAudioOff(j.audio_off);
       this.chunks.set(c, c + CHUNK > Date.now() - MIN ? Date.now() : 1);
       this.fails.delete(c);
       this.draw(); renderEventList();
@@ -529,6 +533,14 @@ const timeline = {
   visibleEvents() {
     const [a, b] = this.range();
     return [...this.evs.values()].filter((e) => e.end_ms >= a && e.start_ms <= b).sort((x, y) => y.start_ms - x.start_ms);
+  },
+  // 소리 녹음 꺼짐 구간(CAP-09). end_ms null = 지금도 꺼짐
+  addAudioOff(list) {
+    for (const r of list || []) if (typeof r.start_ms === "number") this.audioOff.set(r.start_ms, r.end_ms ?? null);
+  },
+  audioOffAt(t) {
+    for (const [s, e] of this.audioOff) if (s <= t && (e === null || t < e)) return true;
+    return false;
   },
   segmentAt(t) {
     for (const s of this.segs.values()) if (s.start_ms <= t && t < s.end_ms) return s;
@@ -601,6 +613,14 @@ const timeline = {
       if (s.end_ms < a || s.start_ms > b) continue;
       const x1 = Math.max(0, X(s.start_ms)), x2 = Math.min(w, X(s.end_ms));
       g.fillRect(x1, barY, Math.max(1, x2 - x1 - (mpp < 5000 ? 1 : 0)), barH);
+    }
+    // 소리 녹음 꺼짐(무음 녹화) 구간: 저화질 띠 바로 아래 회색 줄
+    g.fillStyle = ink;
+    for (const [s, e0] of this.audioOff) {
+      const e = e0 ?? Date.now();
+      if (e < a || s > b) continue;
+      const x1 = Math.max(0, X(s)), x2 = Math.min(w, X(e));
+      g.fillRect(x1, barY + barH + 1, Math.max(2, x2 - x1), 4);
     }
     // 불러오는 중 표시
     for (const [c, st] of this.chunks) if (st === 0 && c + CHUNK > a && c < b) {
@@ -702,6 +722,18 @@ setInterval(renderEventList, 2000);
 // ---------------- 상단 상태 표시 ----------------
 function setDot(id, cls) { $(id).className = "dot" + (cls ? " " + cls : ""); }
 let lastState = null;
+// 공기계 소리 녹음 꺼짐 표시(CAP-09). 실시간은 공기계 상태 record_audio, 녹화 재생은 RPi가 기록한 꺼짐 구간으로 판단.
+// 브라우저 음소거(소리 켜기 버튼)와 다르다
+const recMute = {
+  at: null,   // 녹화 재생 위치(ms). 실시간이면 null
+  update() {
+    let off = false, text = "녹음 꺼짐";
+    if (player.mode === "live") off = lastState?.camera?.record_audio === false;
+    else if (this.at !== null) { off = timeline.audioOffAt(this.at); text = "녹음 꺼짐 구간(무음)"; }
+    $("rec-mute").hidden = !off;
+    $("rec-mute-text").textContent = text;
+  },
+};
 // 1초마다(화면 회전·감지 표시 반응, 평균 0.5초). 앞 요청이 아직 안 끝났거나 화면이 숨겨져 있으면 건너뛴다(RPi 부하)
 let pollBusy = false;
 async function pollState() {
@@ -710,6 +742,7 @@ async function pollState() {
   try {
     const s = await apiJson("/api/state");
     lastState = s;
+    recMute.update();
     if (s.view) viewRot.apply(s.view);
     focusPick.sync(s.camera || {});
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
