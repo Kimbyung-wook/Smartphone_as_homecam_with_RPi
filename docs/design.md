@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d172)
+# 공기계 홈캠 설계 (d173)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v62
@@ -124,7 +124,7 @@ flowchart LR
 | CAM-04 | 이벤트 녹화 | 감지 몇 초 전부터 고화질 저장(사전 버퍼) | REC-04 |
 | CAM-05 | 저장 | 두 화질을 내부 저장소에 따로 저장, 보관 한도 관리(5장) | REC-06, REC-08 |
 | CAM-06 | 제공 | 실시간 영상·음성, 녹화 목록, 녹화 구간을 RPi에 제공 | REC-07, VIEW-01 |
-| CAM-07 | 영상통화 | 앱 내장 WebRTC, 양방향 대화(스마트폰 목소리가 공기계 스피커로). 통화 음성(Opus)은 WebRTC 라이브러리가 처리. 통화 중에도 녹화·감지 유지. 허용 상태일 때만 새 통화 수신. 진행 중 통화는 허용이 꺼져도 유지 | VIEW-08, VIEW-07 |
+| CAM-07 | 영상통화 | 앱 내장 WebRTC, 양방향 대화(스마트폰 목소리가 공기계 스피커로). 통화 음성(Opus)은 WebRTC 라이브러리가 처리. 통화 중에도 녹화·감지 유지. 허용 상태일 때만 새 통화 수신. 진행 중 통화는 허용이 꺼져도 유지. 통화 받기(IFC-07 `call_accept`)를 끄면 RPi 허용과 관계없이 새 통화를 403 `call_not_enabled`로 거절(이중 확인, 08dc2f8, 앱 0.3.10). 진행 중 통화는 끊지 않음 | VIEW-08, VIEW-07 |
 | CAM-08 | 동작 유지 | 재부팅 후 자동 시작(재부팅 뒤 잠금 해제 1회 필요, OPS-10), 절전에 꺼지지 않음, 충전 제한·과열 관리 | REL-01, REL-02, HW-01 |
 | CAM-09 | 사생활 모드 | 켜지면 카메라와 마이크를 실제로 놓음. 실시간 제공, 저화질 상시 녹화·이벤트 녹화, 움직임·소리 감지, 영상통화를 멈추고 진행 중 통화는 끊음. 상태 보고(온도, 저장 공간)와 하트비트는 계속. 공기계 화면에 "사생활 모드"를 크게 표시. 구현은 실기기 시험 뒤 | ST-03 |
 | CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
@@ -705,9 +705,9 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때, `record_audio`를 바꿀 때(de12ee7, 다음 앱 판) 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6). 소리 녹음(CAM-13): `record_audio`(실제 적용 값) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때, `record_audio`를 바꿀 때(de12ee7, 다음 앱 판) 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6). 소리 녹음(CAM-13): `record_audio`(실제 적용 값). 통화 받기(CAM-07, 앱 0.3.10): `call_accept`(설정값) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
-| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y`. 소리 녹음(CAM-13, 앱 ed3d0a3): `record_audio`(boolean, 기본 true). 파이프라인을 다시 시작하지 않음. 잘못된 값은 오류 `not_boolean:record_audio`(RPi 시뮬레이터도 같은 코드, de12ee7) |
+| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y`. 소리 녹음(CAM-13, 앱 ed3d0a3): `record_audio`(boolean, 기본 true). 파이프라인을 다시 시작하지 않음. 잘못된 값은 오류 `not_boolean:record_audio`(RPi 시뮬레이터도 같은 코드, de12ee7). 통화 받기(CAM-07, 08dc2f8, 앱 0.3.10): `call_accept`(boolean, 기본 true, 카메라별). 파이프라인을 다시 시작하지 않고, 바꾸면 SSE `status`를 바로 보냄. 잘못된 값은 `not_boolean:call_accept`. 이 필드를 모르는 옛 앱은 RPi가 켬으로 봄 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
@@ -1543,7 +1543,8 @@ flowchart LR
     - RPi 1차 배포(백엔드): 모든 API `cam` 인자, 허브 합친 값(ST-11), 이벤트 id에 공기계 id, 통화 카메라 고르기·통화 받기(VIEW-08), `/api/state`에 공기계 목록
     - RPi 2차 배포(웹 한 대 보기, VIEW-12): 공기계 고르기, 보는 기기마다 마지막 카메라·화질 기억, 설정·상태 공기계별, 1대면 고르기 숨김
     - RPi 3차 배포(격자 보기, VIEW-13): 저화질, 4칸까지, 칸을 누르면 한 대 보기
-    - 통화 받기: 공기계 설정(IFC-07) `call_accept`, 기본 켬. 앱이 이 필드를 모르면 RPi는 켬으로 봄. 앱 쪽은 0.3.10에 넣음(예정)
+    - 통화 받기: 공기계 설정(IFC-07) `call_accept`, 기본 켬. 앱이 이 필드를 모르면 RPi는 켬으로 봄. 앱은 08dc2f8(0.3.10, 단위 시험 78개 통과, 빌드·서명 확인 뒤 RPi에 올림, 게시 전). offer 거절 경로는 에뮬레이터·실기 미확인
+    - 배포: RPi 1차 보고가 오면 커밋하고 앱 0.3.10 게시와 함께 배포(PM)
     - 사생활 모드(ST-03)는 이번 범위에서 뺌. 구현할 때 모든 공기계에 함께 적용
 
 ## 10. 변경 이력
@@ -1721,6 +1722,7 @@ flowchart LR
 | d170 | 2026-12-06 | v60 | TBD-21 0단계 RPi 실측 결과(공기계 3대, 코어 1개 1200MHz, RT-31 기준 모두 합격), 재지 않은 것(지연 수치, 센서 쪽 영향) |
 | d171 | 2026-12-06 | v61 | 여러 대 요구사항(REC-05, VIEW-12, CFG-08, CFG-09, ST-11) 반영: TBD-21 관련 요구사항과 상태, 실측 뒤 설정 1대로 되돌림, 11장 대응표 |
 | d172 | 2026-12-06 | v62 | TBD-21 본 작업 계획: RPi 배포 3차(백엔드, 한 대 보기, 격자 보기), 통화 받기 `call_accept`(IFC-07, 기본 켬, 앱 0.3.10 예정), 사생활 모드는 이번 범위 밖. 대응표 VIEW-13 |
+| d173 | 2026-12-06 | v62 | 통화 받기 `call_accept` 앱 구현(08dc2f8, 0.3.10): CAM-07, IFC-05, IFC-07, TBD-21 배포 계획 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
