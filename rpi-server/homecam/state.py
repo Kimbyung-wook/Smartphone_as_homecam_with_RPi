@@ -104,6 +104,8 @@ CAMERA_INFO_KEYS = (
     "focus_af", "focus_diag", "record_audio",
     # 통화 받기(카메라별, IFC-07 call_accept). false 면 이 공기계로는 영상통화를 하지 않는다. 없으면(옛 앱) 켬으로 본다
     "call_accept",
+    # 공기계 기종(앱 0.3.12부터, 예: "Note8"). 없으면(옛 앱) 웹에 줄을 숨긴다. 화면 이름은 RPi 설정의 name 을 쓴다
+    "device_model",
 )
 
 

@@ -266,7 +266,7 @@ class FakeCamera:
                 "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
-                "app_version": self.app_version, "build_date": SIM_BUILD_DATE,
+                "app_version": self.app_version, "build_date": SIM_BUILD_DATE, "device_model": "Sim",
                 **({"start_reason": START_REASON, "last_auto_start": AUTO_START, "last_crash": CRASH}
                    if START_REASON else {}),
                 "update_state": self.update["state"],

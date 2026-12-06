@@ -1256,6 +1256,7 @@ function renderStatus(s, sys) {
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
+      opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
       ["앱 업데이트", otaText(s.ota, c)],
       opt("앱 시작 이유", startReasonText(c)),

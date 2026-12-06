@@ -68,6 +68,15 @@ class DetectionTest(unittest.TestCase):
         self.clk.t += 16
         self.assertFalse(self.st.hub_status()["camera_ok"])
 
+    def test_device_model_kept(self):
+        """공기계 기종(device_model)은 웹 상태로 넘기고, 옛 앱처럼 없으면 키도 없다."""
+        self.st.camera.update({"app_version": "0.3.12", "device_model": "Note8", "unknown_key": 1})
+        cam = self.st.web_status()["camera"]
+        self.assertEqual(cam["device_model"], "Note8")
+        self.assertNotIn("unknown_key", cam)
+        self.st.camera.update({"app_version": "0.3.11"})
+        self.assertNotIn("device_model", self.st.web_status()["camera"])
+
     def test_camera_ok_many(self):
         """공기계 여러 대: 한 대라도 끊기면 false, 모두 모를 때만 null."""
         b = CamState(self.st, "b", 15)
