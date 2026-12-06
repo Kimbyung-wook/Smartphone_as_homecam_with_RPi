@@ -641,6 +641,8 @@ class CamService : Service(), CamBackend {
             put("lq_oldest_ms", index.oldestMs(Quality.LQ) ?: JSONObject.NULL)
             put("hq_recording", recorder.hqRecording)
             put("hq_enabled", pipeline?.hq != null)
+            // 녹음 켜기/끄기의 실제 적용 값(IFC-07 `record_audio`). 마이크가 없으면(파이프라인 꺼짐) 설정값
+            put("record_audio", pipeline?.audio?.let { !it.muted } ?: cfg.recordAudio)
             put("call_enabled", callEnabled)
             put("call_active", call.active)
             put("lq_fps", lqFps)

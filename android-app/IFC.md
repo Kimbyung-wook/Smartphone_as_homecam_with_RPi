@@ -187,6 +187,7 @@ flowchart LR
 - `last_crash`: 앱의 마지막 비정상 종료. 없으면 null. `{"ts_ms", "type"(예외 이름), "where"(앱 코드의 첫 위치, 예: "CamService.startAll:210")}`. 예외 메시지는 넣지 않는다
   - 비정상 종료 뒤에는 대화상자 없이 바로 다시 시작한다. 그래서 `last_crash`가 있고 `start_reason`이 `restart`이면 스스로 복구한 것이다
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
+- `record_audio`: 녹음 켜기/끄기의 실제 적용 값(IFC-07 `record_audio`). false면 녹화와 실시간의 소리가 무음이다(트랙은 있음)
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
 - `upright_rotation`: 지금 나가는 영상(실시간·녹화 프레임 그대로)을 똑바로 보려면 화면에서 시계 방향으로 돌릴 각도(0, 90, 180, 270). 공기계 자세, 카메라 센서 방향, 전면·후면을 공기계가 계산한 값이다. 웹 화면 회전 "자동"은 이 값을 실시간과 녹화 재생에 그대로 쓴다
@@ -462,7 +463,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-07 `focus_af`(지점 초점 AF 방식, 기본 once = 한 번 훑어 맞춘 뒤 고정), IFC-05 `focus_af`·`focus_diag` 추가(실기에서 지점 초점이 움직이지 않는 것처럼 보인 문제, PM 요청) |
 | 2026-12-05 | IFC-05 `device_orientation`: 자세 확정을 센서 시각으로 세고, 센서 묶음을 0.5초로, 유지 판정을 2초에서 1초로 줄여 회전 반응을 약 4.6초에서 약 1.8초로 당김(필드 형식 변화 없음, 사용자 결정) |
 | 2026-12-06 | IFC-05 `start_reason` `restart`의 뜻 넓힘(앱 감시 알람 포함), `last_crash` 뒤 자동 복구 설명. 필드 형식 변화 없음(PM 요청: 0.3.7 비정상 종료 뒤 11시간 멈춤) |
-| 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬) 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
+| 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |
