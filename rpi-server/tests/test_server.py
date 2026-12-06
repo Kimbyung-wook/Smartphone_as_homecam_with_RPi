@@ -593,6 +593,22 @@ class ServerTest(unittest.TestCase):
         finally:
             self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0, "focus_mode": "auto", "focus_x": 0.5, "focus_y": 0.5}, js)
 
+    def test_record_audio(self):
+        """소리 녹음(CAP-09): 설정을 공기계에 그대로 넘기고, 상태에 보이고, 누가 바꿨는지 감사 로그에 남긴다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        try:
+            self.assertIs(self.req("GET", "/api/config", headers=ck)[1]["record_audio"], True)   # 기본 켬
+            s, j, _ = self.req("PUT", "/api/config", {"record_audio": False}, js)
+            self.assertEqual((s, j["record_audio"]), (200, False))
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("record_audio") is False))
+            ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
+            self.assertEqual(ch["record_audio"], [True, False])
+            s, j, _ = self.req("PUT", "/api/config", {"record_audio": "no"}, js)
+            self.assertEqual(s, 400)
+        finally:
+            self.req("PUT", "/api/config", {"record_audio": True}, js)
+
     def test_web_diag_logged(self):
         # 첫 화면 진단: 로그인한 화면만, INFO 한 줄(제어 문자 없음), 크기 제한
         self.assertEqual(self.req("POST", "/api/diag", {"x": 1}, {"Content-Type": "application/json"})[0], 401)

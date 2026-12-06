@@ -68,6 +68,8 @@ CONFIG_FIELDS = {
     # 초점(IFC-07, CAP-08): auto/point/far, 지점은 저화질 프레임의 회전 적용 전 기준 0~1
     "focus_mode": ("auto", None, None), "focus_x": (0.5, 0.0, 1.0), "focus_y": (0.5, 0.0, 1.0),
     "focus_af": ("once", None, None),   # 지점 초점 AF 방식 once/video/picture(진단용)
+    # 소리 녹음(IFC-07, CAP-09): 끄면 녹화 파일과 실시간 fMP4 의 소리를 무음으로 만든다. 오디오 트랙은 그대로
+    "record_audio": (True, None, None),
 }
 FOCUS_AF = ("once", "video", "picture")
 FOCUS_MODES = ("auto", "point", "far")
@@ -296,7 +298,8 @@ class FakeCamera:
         af = self.config.get("focus_af", "once")
         af_mode = ("off" if mode == "far" else "continuous_picture" if mode == "auto"
                    else "auto" if af == "once" else f"continuous_{af}")
-        return {"focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
+        return {"record_audio": self.config.get("record_audio", True),
+                "focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
                 "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt,
                 "focus_af": af,
                 "focus_diag": {"af_mode": af_mode, "af_region_requested": None, "af_region_result": None,
@@ -369,14 +372,15 @@ class FakeCamera:
                 return None
             dur = max(1, (min(ev["end_ms"], now_ms()) - ev["start_ms"]) // 1000)
         self.cache.mkdir(parents=True, exist_ok=True)
-        path = self.cache / f"{media_id}-{dur}.mp4"
+        mute = "" if self.config.get("record_audio", True) else "-mute"   # 파일을 만들 때의 설정
+        path = self.cache / f"{media_id}-{dur}{mute}.mp4"
         if path.exists():
             return path
         size, br = ("720x480", "500k") if kind == "lq" else ("1280x720", "2500k")
         tmp = path.with_name(path.stem + ".tmp.mp4")
         cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
                "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
-               "-f", "lavfi", "-i", f"sine=frequency={440 if kind == 'lq' else 880}:sample_rate=48000",
+               "-f", "lavfi", "-i", self.audio_src(880 if kind == "hq" else 440),
                "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-g", "30",
                "-b:v", br, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "1",
                "-movflags", "+faststart", str(tmp)]
@@ -388,6 +392,12 @@ class FakeCamera:
             return None
         return path
 
+    def audio_src(self, hz: int) -> str:
+        """소리 녹음을 끄면 무음(트랙은 유지). 실시간은 송출을 시작할 때의 설정을 쓴다(실제 공기계는 바로 무음으로 바꿈)"""
+        if self.config.get("record_audio", True):
+            return f"sine=frequency={hz}:sample_rate=48000"
+        return "anullsrc=channel_layout=mono:sample_rate=48000"
+
     def live_cmd(self, q: str) -> list[str]:
         # 크기·비트레이트는 설정 값(기본: 저화질 720x480 0.5Mbps, 고화질 1920x1080 4Mbps = 실제 공기계 기본값)
         c = self.config
@@ -398,7 +408,7 @@ class FakeCamera:
         burst = ["-readrate_initial_burst", "0"] if self.start_delay_ms else []
         return [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-re", *burst,
                 "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=30",
-                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                "-f", "lavfi", "-i", self.audio_src(440),
                 *(["-vf", vf] if vf else []),
                 "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
                 "-profile:v", "baseline" if q == "lq" else "high", "-bf", "0",
@@ -549,6 +559,9 @@ def make_handler(cam: FakeCamera, token: str):
                 if any(k.startswith("focus_") for k in body):
                     cam.af_trigger_ms = int(time.time() * 1000)   # 지점을 바꾸면 다시 훑는다(once)
                     print(f"[sim] 초점 = {cam.config['focus_mode']} ({cam.config['focus_x']:.3f}, {cam.config['focus_y']:.3f})")
+                    cam.publish("status", cam.status())
+                if "record_audio" in body:
+                    print(f"[sim] 소리 녹음 = {'켬' if cam.config['record_audio'] else '끔(무음)'}")
                     cam.publish("status", cam.status())
                 if "lens_id" in body or "zoom" in body:
                     print(f"[sim] 렌즈 = {cam.config.get('lens_id') or '기본'}, 줌 {cam.config.get('zoom')}")
