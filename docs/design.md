@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d174)
+# 공기계 홈캠 설계 (d175)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v62
@@ -278,14 +278,14 @@ flowchart LR
 | SRV-01 | 웹 화면 | 스마트폰용 웹 화면 제공. IP 주소로 접속 | CFG-01~04, VIEW-04 |
 | SRV-02 | 로그인 | 웹 화면과 영상 주소에 로그인 | SEC-02 |
 | SRV-03 | 중계 | 실시간 영상·음성과 녹화 구간을 공기계에서 가져와 스마트폰으로 중계. 녹화는 저장하지 않음 | REC-07, VIEW-01, VIEW-05 |
-| SRV-04 | 감지 상태 | 공기계 감지 결과로 motion/sound 상태, 카운터, 최소 유지 시간을 메모리에 유지 | ST-10, REL-05 |
+| SRV-04 | 감지 상태 | 공기계 감지 결과로 motion/sound 상태, 카운터, 최소 유지 시간을 메모리에 유지. 공기계가 여러 대면 모든 공기계의 감지를 합치고 카운터는 RPi 전체 하나(6486d44) | ST-10, ST-11, REL-05 |
 | SRV-05 | 허브 응답 | `/hub/` 경로로 드라이버의 조회·쓰기에 응답(IFH) | ST-01, ST-05 |
 | SRV-06 | 통화 허용 상태 | 영상통화 허용 여부의 기준값을 가지고 공기계에 전달 | REL-03, VIEW-08 |
 | SRV-07 | 연결 감시 | 공기계 연결 상태를 `camera_ok`로 제공 | NOTI-03 |
 | SRV-08 | 동작 유지 | systemd 자동 시작, 전원 5V 2.4A 이상, 전압 부족 점검 | REL-01, HW-05 |
 | SRV-09 | 사생활 모드 상태 | 사생활 모드의 기준값을 가지고 공기계에 전달. 정전·재시작 뒤 마지막 상태 유지(`call_enabled`가 재시작 뒤 꺼지는 것과 다름). 켜져 있으면 실시간 보기를 막고, 영상통화 허용 켜기를 거절하고, 켜질 때 진행 중 통화를 끊음. 구현은 실기기 시험 뒤 | ST-03, VIEW-08 |
 | SRV-10 | 앱 업데이트 배포 | PM이 올린 새 APK와 버전 정보(버전 번호, 빌드 일자, 크기, SHA-256)를 가지고, 공기계 앱 버전(IFC-05)보다 새 버전이면 공기계에 제안. 사람이 승인하면 APK를 보냄(IFC-12). 웹 상태 화면에 진행 상황 표시(WEB-05). 세부는 아래 | CFG-06 |
-| SRV-11 | 감사 로그 | 접속·조회·변경·거부·공기계 연결·앱 업데이트를 일반 로그와 따로 하루 파일에 기록. 해시 체인으로 위변조 확인, 보관 일수·용량 상한, 웹 상태 탭에서 보기. 비밀값은 넣지 않음. 세부는 아래 | SEC-09 |
+| SRV-11 | 감사 로그 | 접속·조회·변경·거부·공기계 연결·앱 업데이트를 일반 로그와 따로 하루 파일에 기록. 해시 체인으로 위변조 확인, 보관 일수·용량 상한, 웹 상태 탭에서 보기. 비밀값은 넣지 않음. 공기계가 여러 대면 둘째 공기계부터 `cam` 필드(설정·화면 회전 변경, 통화 시작·끊기, 썸네일 보기 등, 6486d44). 세부는 아래 | SEC-09 |
 
 - SD카드(32GB)에는 녹화를 두지 않는다. 운영체제, 서버 프로그램, 설정, 로그만 둔다(HW-02).
 
@@ -744,10 +744,11 @@ flowchart LR
 | `sound_seq` | 정수 | 소리 감지마다 1씩 증가 |
 | `call_enabled` | true/false | RPi가 가진 영상통화 허용 상태(기준값) |
 | `call_allow_remaining_s` | 정수 | 남은 허용 시간(초, 올림). 꺼져 있으면 0 |
-| `camera_ok` | true/false | 공기계 연결 상태 |
+| `camera_ok` | true/false | 공기계 연결 상태. 여러 대면 한 대라도 false면 false, 모두 모를 때만 null(ST-11) |
 | `nonce` | 32자 hex | RPi가 낸 1회용 값. 쓰기 요청 서명에 쓴다(IFH-07) |
 
 - 값이 없으면 null. 이름, 오류 원문, 비밀값은 넣지 않는다.
+- 공기계가 여러 대여도 필드는 그대로다. 감지는 모든 공기계를 합치고 `*_seq`는 RPi 전체 카운터다(ST-11, 6486d44). 드라이버 변경 없음.
 - 드라이버는 카운터가 오르면 상태가 그대로여도 이벤트를 한 번 보낸다(ST-10).
 
 **IFH-02 쓰기: `POST /hub/call-enable`**
@@ -815,8 +816,8 @@ flowchart LR
 |---|---|---|
 | IFW-01 | 실시간 영상: `GET /api/live`. fMP4를 브라우저 MSE로 재생 | PM 확정 |
 | IFW-02 | 타임라인: `/api/timeline`, 녹화 재생 `/api/media/<id>`(Range 그대로 전달). `/api/timeline`에 무음 구간 `audio_off`([{`start_ms`, `end_ms`}], `end_ms` null이면 지금도 꺼짐, WEB-12, c39e0c5) | 담당 결정 |
-| IFW-03 | 설정·상태: `/api/config`, `/api/state`, `/api/system`(`tls`: 인증서 남은 날, CA 지문. `version`, `build_date`). `GET /api/ca.crt`(로그인 뒤 CA 공개 인증서 받기). `GET`/`PUT /api/view`(화면 회전, WEB-09). `GET /api/lenses`(공기계 `GET /lenses` 중계, 로그인 필요. 공기계 503은 오류 코드와 함께 503, 다른 5xx는 502). 렌즈 저장은 `PUT /api/config`의 `lens_id`·`zoom`이고 공기계 오류 코드를 그대로 넘김(CAM-11). 영상통화 허용은 웹 화면에서 보기만 함(조작은 SmartThings 스위치, VIEW-08) | 담당 결정. 통화 허용 보기만은 PM 확정 |
-| IFW-05 | 영상통화 시그널링: `POST /api/call/offer {"sdp"}`. RPi가 로그인·출처·`call_enabled`를 확인한 뒤 공기계 `/call/offer`로 전달하고 answer를 돌려줌(IFV-01). 403 허용 꺼짐, 409 통화 중, 502 공기계 오류. `POST /api/call/hangup`. trickle ICE 없음 | 담당 결정 |
+| IFW-03 | 설정·상태: `/api/config`, `/api/state`, `/api/system`(`tls`: 인증서 남은 날, CA 지문. `version`, `build_date`). `GET /api/ca.crt`(로그인 뒤 CA 공개 인증서 받기). `GET`/`PUT /api/view`(화면 회전, WEB-09). `GET /api/lenses`(공기계 `GET /lenses` 중계, 로그인 필요. 공기계 503은 오류 코드와 함께 503, 다른 5xx는 502). 렌즈 저장은 `PUT /api/config`의 `lens_id`·`zoom`이고 공기계 오류 코드를 그대로 넘김(CAM-11). 영상통화 허용은 웹 화면에서 보기만 함(조작은 SmartThings 스위치, VIEW-08). 공기계 여러 대(6486d44): 모든 API가 `cam` 인자를 받음(없으면 첫 공기계, 모르는 id는 404 `unknown_cam`). `GET /api/cams`. `/api/state`에 `cam`(고른 공기계), `cams`([{`id`, `name`, `ok`, `call_accept`}]), `call_ok`(그 공기계로 지금 통화를 걸 수 있는지). 공기계 상태·화면 회전·앱 업데이트·거절 기록은 고른 공기계 값, 감지·허브·허용 창은 합친 값 | 담당 결정. 통화 허용 보기만은 PM 확정 |
+| IFW-05 | 영상통화 시그널링: `POST /api/call/offer {"sdp"}`. RPi가 로그인·출처·`call_enabled`를 확인한 뒤 공기계 `/call/offer`로 전달하고 answer를 돌려줌(IFV-01). 403 허용 꺼짐, 409 통화 중, 502 공기계 오류. `POST /api/call/hangup`. trickle ICE 없음. 공기계 여러 대(6486d44): `?cam=`으로 통화할 공기계를 고름. 허용 창은 하나이고 모든 공기계에 알림. 통화 받기(`call_accept`)가 꺼진 공기계는 RPi가 공기계로 보내기 전에 403 `call_not_accepted`로 거절하고, 그 공기계에는 `call_enabled=false`를 보냄. 공기계 앱이 직접 거절하면 403 `call_not_enabled`(CAM-07, 이중 확인, PM 확인). 앱이 `call_accept`를 모르면 켬으로 봄. hangup에 `cam`이 없으면 마지막으로 통화를 건 공기계 | 담당 결정 |
 | IFW-04 | 로그인: `/api/login`, `/api/logout`. 비밀번호 하나, 서명 쿠키. HTTPS(PRT-11) | 담당 결정(HTTPS는 사용자 결정) |
 - IFW-03 웹 상태 읽기(PM 결정, RPi 담당 d39a7be, 배포됨. 화면 회전 반응을 빠르게 하려는 것)
   - 웹은 `/api/state`를 1초마다 읽는다(전에는 2초)
@@ -998,7 +999,7 @@ sequenceDiagram
 |---|---|---|---|
 | STO-11 | 녹화 없음 | 녹화를 저장하지 않음 | REC-07, HW-02 |
 | STO-12 | 메모리 상태 | 감지 상태와 영상통화 허용 상태는 메모리에 둠 | REL-05 |
-| STO-15 | 소리 녹음 변경 기록 | 공기계 상태의 `record_audio`가 바뀐 시각을 RPi 상태 폴더의 `record_audio.json`에 남김. 바뀔 때만 쓰고 최근 1000개까지 둠. 녹화 재생 무음 구간(IFW-02 `audio_off`)의 근거(c39e0c5) | CAP-09 |
+| STO-15 | 소리 녹음 변경 기록 | 공기계 상태의 `record_audio`가 바뀐 시각을 RPi 상태 폴더의 `record_audio.json`에 남김(여러 대면 둘째 공기계부터 `record_audio-<id>.json`, 화면 회전도 `view-<id>.json`, 6486d44). 바뀔 때만 쓰고 최근 1000개까지 둠. 녹화 재생 무음 구간(IFW-02 `audio_off`)의 근거(c39e0c5) | CAP-09 |
 
 - STO-13 로그: 홈캠 전용 journald 네임스페이스, 메모리 저장(16MB). SD카드에 쓰지 않음. 허브 조회·접근 로그는 남기지 않음(담당 결정)
 - STO-14 통화 허용 초기값: RPi 재시작 시 항상 꺼짐(SRV-06)
@@ -1506,9 +1507,8 @@ flowchart LR
   - RPi 1단계 일부 구현(abc6d5e, 2026-12-06 11:30 배포. 1대 설정이라 동작 변화 없음)
     - 설정: `[[camera]]` 여러 개(`id`, `name`, `base_url`, `token`). `id`는 영문 소문자·숫자·`-`·`_` 1~16자. 옛 `[camera]` 하나는 `id` "cam1" 한 대로 읽음. `id`가 겹치거나 형식이 틀리면 시작할 때 오류
     - 서버: 공기계마다 SSE, 상태, 실시간 중계(저화질·고화질)를 따로 둠
-    - API: `cam` 인자를 받는 것은 `/api/live`, `/api/timeline`, `/api/media/`, `/api/thumb/`(없으면 첫 공기계). 모르는 `id`는 404 `unknown_cam`, 아직 지원하지 않는 API에 둘째 공기계를 주면 400 `cam_not_supported`. 새 API `/api/cams`([{`id`, `name`, `ok`}])
+    - API: `cam` 인자를 받는 것은 `/api/live`, `/api/timeline`, `/api/media/`, `/api/thumb/`(없으면 첫 공기계). 모르는 `id`는 404 `unknown_cam`. 새 API `/api/cams`. 나머지 API는 1차에서 넓힘(아래)
     - 감사 로그(SRV-11): 둘째 공기계부터 `cam` 필드(첫 공기계는 지금과 같음)
-    - 아직 안 한 것: 둘째 공기계 감지를 허브·웹 상태에 합치기, 웹 화면
     - 시험: pytest 99개 통과
     - PC 리허설: 서비스 하나에 공기계 시뮬레이터 3대, HTTPS, 조건마다 60초. 멈춤 0. 아래는 RPi 서버 CPU로 환산한 추정치. 합격 기준은 RT-31과 같은 70%
 
@@ -1545,6 +1545,16 @@ flowchart LR
     - RPi 3차 배포(격자 보기, VIEW-13): 저화질, 4칸까지, 칸을 누르면 한 대 보기
     - 통화 받기: 공기계 설정(IFC-07) `call_accept`, 기본 켬. 앱이 이 필드를 모르면 RPi는 켬으로 봄. 앱은 08dc2f8(0.3.10, 단위 시험 78개 통과, 빌드·서명 확인 뒤 RPi에 올림, 게시 전). offer 거절 경로는 에뮬레이터·실기 미확인
     - 배포: RPi 1차 보고가 오면 커밋하고 앱 0.3.10 게시와 함께 배포(PM)
+  - RPi 1차(백엔드) 구현(6486d44, 2026-12-06 배포 중)
+    - API: 모든 API가 `cam` 인자를 받음. `cam_not_supported`는 없앰. `/api/state` 새 필드(IFW-03)
+    - 허브: 필드 그대로, 감지·`camera_ok`는 합친 값(IFH-01, SRV-04)
+    - 이벤트 id: 둘째 공기계부터 "<공기계 id>:<공기계 이벤트 id>"(첫 공기계는 그대로). 웹 상태 최근 감지에 `cam`(둘째부터)
+    - 영상통화: 허용 창 하나, `?cam=`, 통화 받기 거절 코드 두 가지(IFW-05)
+    - 공기계별 저장: 화면 회전, 소리 무음 기록(STO-15). 첫 공기계는 옛 파일 이름 그대로
+    - 앱 업데이트: 올린 앱 파일 하나를 공기계마다 제안·전송, 진행 상태는 공기계별
+    - 감사 로그: 둘째 공기계부터 `cam`(SRV-11)
+    - 시험: pytest 104개 통과(공기계별 설정·상태, 화면 회전, 허브 감지 합치기, 통화 받기, `camera_ok` 합치기). 시뮬레이터에 `call_accept`
+    - 아직 안 한 것: 웹 화면(2차 한 대 보기, 3차 격자 보기)
     - 사생활 모드(ST-03)는 이번 범위에서 뺌. 구현할 때 모든 공기계에 함께 적용
 
 ## 10. 변경 이력
@@ -1724,6 +1734,7 @@ flowchart LR
 | d172 | 2026-12-06 | v62 | TBD-21 본 작업 계획: RPi 배포 3차(백엔드, 한 대 보기, 격자 보기), 통화 받기 `call_accept`(IFC-07, 기본 켬, 앱 0.3.10 예정), 사생활 모드는 이번 범위 밖. 대응표 VIEW-13 |
 | d173 | 2026-12-06 | v62 | 통화 받기 `call_accept` 앱 구현(08dc2f8, 0.3.10): CAM-07, IFC-05, IFC-07, TBD-21 배포 계획 |
 | d174 | 2026-12-06 | v62 | WEB-02 타임라인 탐색 수정(7d206f8, a3a9ce8 배포, 사용자 확인 전) |
+| d175 | 2026-12-06 | v62 | RPi 여러 대 1차 백엔드(6486d44, 배포 중): IFW-03 `cam`·`/api/state` 필드, IFW-05 통화 카메라 고르기와 거절 코드 두 가지(`call_not_accepted` RPi, `call_not_enabled` 앱, PM 확인), IFH-01·SRV-04 합친 값, STO-15 공기계별 파일, SRV-11, TBD-21, 대응표 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
@@ -1741,7 +1752,7 @@ flowchart LR
 | REC-02 | CAM-03, FLOW-02, STO-01, SRV-04 | 고화질 시작은 공기계가 정함 |
 | REC-03 | CAM-03, FLOW-02, CAM-13 | 끄기는 CAP-09 |
 | REC-04 | CAM-04, FLOW-02 | 사전 버퍼 5초 |
-| REC-05 | ARC-01, TBD-21 | 권장. 여러 대(3대까지 실측, 4대 이상은 재지 않음). 1단계 일부 구현(abc6d5e) |
+| REC-05 | ARC-01, TBD-21 | 권장. 여러 대(3대까지 실측, 4대 이상은 재지 않음). RPi 1차 백엔드 구현(6486d44), 웹은 2차·3차 |
 | REC-06 | CAM-05, STO-04 | |
 | REC-07 | SRV-03, IFC, FLOW-03, STO-11 | |
 | REC-08 | ARC-01, CAM-05, STO-02, STO-03, STO-06 | |
@@ -1752,7 +1763,7 @@ flowchart LR
 | VIEW-05 | SRV-03, WEB-01, FLOW-01 | |
 | VIEW-06 | WEB-06 | 옵션 |
 | VIEW-07 | CAM-07, WEB-03 | 불요(통화 밖 말 걸기). 말 걸기는 영상통화(VIEW-08) 안에서만 |
-| VIEW-08 | CAM-07, SRV-06, WEB-03, IFV, IFW-05, FLOW-05, PRT-09 | 허용 시간 기본 60초, 진행 중 통화 유지(사생활 모드를 켜면 끊음, SRV-09). HTTPS 필요(PRT-11) |
+| VIEW-08 | CAM-07, SRV-06, WEB-03, IFV, IFW-05, FLOW-05, PRT-09 | 통화 받기 `call_accept`(IFC-07, IFW-05). 허용 시간 기본 60초, 진행 중 통화 유지(사생활 모드를 켜면 끊음, SRV-09). HTTPS 필요(PRT-11) |
 | VIEW-09 | WEB-08, RT-33 | 권장. 실시간과 타임라인 재생 모두 |
 | VIEW-10 | WEB-09, RT-34 | 권장. 표시만 돌림, 설정은 RPi. 자동 회전 실기 합격(2026-12-05) |
 | VIEW-11 | WEB-10, RT-35 | 권장. 기기마다 저장 |
@@ -1777,7 +1788,7 @@ flowchart LR
 | ST-08 | DRV-04, DRV-05, FLOW-04 | 바로 보내기 방식 미검증(RISK-03) |
 | ST-09 | ARC-08, DRV-09, PRT-08 | |
 | ST-10 | SRV-04, IFH-01, FLOW-04 | |
-| ST-11 | TBD-21 | 권장. 합치기 미구현 |
+| ST-11 | SRV-04, IFH-01, TBD-21 | 권장. 합치기 구현(6486d44) |
 | NOTI-01 | ARC-04, FLOW-04 | |
 | NOTI-02 | DRV-05, FLOW-04 | |
 | NOTI-03 | DRV-03, DRV-08, SRV-07, FLOW-06 | 사생활 모드는 이상으로 알리지 않음 |
