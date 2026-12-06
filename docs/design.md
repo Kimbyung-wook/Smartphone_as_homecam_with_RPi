@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d199)
+# 공기계 홈캠 설계 (d200)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v66
@@ -485,7 +485,7 @@ flowchart LR
 | WEB-02 | 타임라인 | 저화질 타임라인 빠른 스크롤. 이벤트는 꺾쇠로 표시, 누르면 고화질 재생. 두 화질을 합치지 않음. 목록은 6시간 단위로 묻고, 실패하면 다시 묻는 간격을 15초, 30초, 60초 순으로 늘려 최대 5분에서 멈춤. 성공하면 처음 간격으로 돌아감. 탐색(2026-12-06 배포, 실기 합격: PC 마우스 끌기): 끌기·휠로 옮기는 동안은 재생 위치를 따라가지 않고, 같은 파일 안이면 다시 받지 않고 위치만 옮김(7d206f8). 녹화 없는 곳에 놓으면 멈추고 안내. 아직 받지 않은 구간에 놓으면 앞뒤 5분 목록을 받을 때까지 "불러오는 중…"으로 기다렸다가 재생(최대 10초), 틈에 놓으면 바로 뒤 파일 처음부터 재생(a3a9ce8) | VIEW-04 |
 | WEB-03 | 영상통화 | 앱 내장 WebRTC로 공기계와 통화. 화면 위쪽에 "통화 허용 N초" 표시. 허용 켜고 끄기는 SmartThings에서만. 수정(56588b8, 2026-12-06 16:05 배포, 실기 합격: 허용을 켠 뒤 영상통화 버튼이 눌리고 실제 통화도 됨, 앱 0.3.10): 허용 표시에 통화 화면과 같은 class가 붙어 있어 허용 창이 열린 동안 검은 모양이 화면 전체를 덮고 영상통화 버튼이 눌리지 않던 문제(처음부터 있었음, 사용자가 스마트폰에서 발견). 표시의 class 이름만 바꿈, 동작·인터페이스 변경 없음. 스마트폰 폭 375px에서 재현과 수정 확인, pytest 105개 통과 | VIEW-08 |
 | WEB-04 | 설정 | 화질, 감지(민감도·영역), 보관 용량, 렌즈와 줌 배율(공기계가 알려 준 목록 중에서 고름, CAM-11). 숫자 값은 직접 입력하지 않고 목록에서 고름(CFG-07, 세부는 아래). IFC-07 필드(평평한 구조)를 쓰고 바뀐 필드만 보냄 | CFG-02, CAP-05, REC-08, CAP-07, CFG-07 |
-| WEB-05 | 상태 | 연결, 공기계 온도, 공기계 남은 공간, 화질별 사용량, 통화 허용 남은 시간, 공기계 앱과 RPi 서버의 버전·빌드 일자(OPS-08), "앱 업데이트" 줄: 새 버전 있음, 공기계 승인 대기, 보내는 중·받는 중·설치 중·실패(오류 코드)(SRV-10. 설치 버튼 없음), "렌즈" 줄(이름·줌)과 고른 렌즈를 쓸 수 없어 기본 렌즈로 돌아갔다는 경고(CAM-11). 발열 단계(7568c92, 2026-12-06 17:30 배포): 0~6은 단계 이름을 붙여 보여 줌(예: "3 (심함)"), -1은 "모름 (이 공기계는 알려 주지 않음, 배터리 온도로 판단)"(Android 9 공기계, CAM-08). RPi는 발열 단계를 경고 판정과 허브 값에 쓰지 않고 웹 표시에만 씀. 공기계 카드에 "기종" 줄(IFC-05 `device_model`, 사용자 결정 "웹에도 표시", RPi 구현 중, 0.3.12와 함께 배포 예정) | CFG-03, CFG-05, CFG-06, CAP-07 |
+| WEB-05 | 상태 | 연결, 공기계 온도, 공기계 남은 공간, 화질별 사용량, 통화 허용 남은 시간, 공기계 앱과 RPi 서버의 버전·빌드 일자(OPS-08), "앱 업데이트" 줄: 새 버전 있음, 공기계 승인 대기, 보내는 중·받는 중·설치 중·실패(오류 코드)(SRV-10. 설치 버튼 없음), "렌즈" 줄(이름·줌)과 고른 렌즈를 쓸 수 없어 기본 렌즈로 돌아갔다는 경고(CAM-11). 발열 단계(7568c92, 2026-12-06 17:30 배포): 0~6은 단계 이름을 붙여 보여 줌(예: "3 (심함)"), -1은 "모름 (이 공기계는 알려 주지 않음, 배터리 온도로 판단)"(Android 9 공기계, CAM-08). RPi는 발열 단계를 경고 판정과 허브 값에 쓰지 않고 웹 표시에만 씀. 공기계 카드의 "앱 버전" 줄 위에 "기종" 줄(IFC-05 `device_model`, 사용자 결정 "웹에도 표시"). 값이 없으면(앱 0.3.11 이하) 줄을 숨김. RPi e0a06bc, 2026-12-06 17:41 배포 | CFG-03, CFG-05, CFG-06, CAP-07 |
 | WEB-06 | 음성만 듣기 | 음성만 계속 재생 | VIEW-06(옵션) |
 | WEB-08 | 크게 보기 | 실시간(WEB-01)과 타임라인 재생(WEB-02, 저화질·고화질 이벤트) 영상에 시네마 뷰와 전체 보기 두 버튼. 세부는 아래 | VIEW-09 |
 | WEB-09 | 화면 회전 | 설정 탭에서 자동(공기계 자세) 또는 0°·90°·180°·270° 중 고름. 웹 표시만 돌리고 설정값은 RPi에 저장해 가족 모두 같게 봄. WEB-04(공기계 설정, IFC-07)와 따로 둠. 세부는 아래 | VIEW-10 |
@@ -725,7 +725,7 @@ flowchart LR
 | IFC-02 | `GET /events/stream`의 `detect` | 감지 메시지(아래). 같은 이벤트 동안 같은 `event_id`, 종류별 1초에 한 번까지 |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=&to=` | `items[]`: `id`, `start_ms`, `end_ms`, `bytes`. 고화질 항목에는 `triggers`, `event_id`도 있음. 쓰는 중인 파일은 넣지 않음(저화질은 최대 60초, 고화질은 이벤트가 끝난 뒤 나타남). 한 번에 최대 5000개 |
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
-| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때, `record_audio`를 바꿀 때(de12ee7, 다음 앱 판) 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6). 소리 녹음(CAM-13): `record_audio`(실제 적용 값). 통화 받기(CAM-07, 앱 0.3.10): `call_accept`(설정값). 기기 모델(2a91864, 0.3.12 예정): `device_model`(짧은 모델 이름. SM-G998 → S21U, SM-N950 → Note8, SM-G950 → S8, 표에 없으면 Build.MODEL 그대로) |
+| IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때, `record_audio`를 바꿀 때(de12ee7, 다음 앱 판) 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6). 소리 녹음(CAM-13): `record_audio`(실제 적용 값). 통화 받기(CAM-07, 앱 0.3.10): `call_accept`(설정값). 기기 모델(2a91864, 0.3.12): `device_model`(짧은 모델 이름. SM-G998 → S21U, SM-N950 → Note8, SM-G950 → S8, 표에 없으면 Build.MODEL 그대로) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
 | IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y`. 소리 녹음(CAM-13, 앱 ed3d0a3): `record_audio`(boolean, 기본 true). 파이프라인을 다시 시작하지 않음. 잘못된 값은 오류 `not_boolean:record_audio`(RPi 시뮬레이터도 같은 코드, de12ee7). 통화 받기(CAM-07, 08dc2f8, 앱 0.3.10): `call_accept`(boolean, 기본 true, 카메라별). 파이프라인을 다시 시작하지 않고, 바꾸면 SSE `status`를 바로 보냄. 잘못된 값은 `not_boolean:call_accept`. 이 필드를 모르는 옛 앱은 RPi가 켬으로 봄 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
@@ -1160,7 +1160,7 @@ flowchart LR
 | OPS-11 | 공기계 분실 때 토큰 교체 | 공기계를 잃어버리면 공기계 토큰을 바꾸고 허용 주소를 다시 정한다. 세부는 아래 | SEC-05 |
 | OPS-12 | 웹 비밀번호 운영 권고 | 웹 비밀번호는 길게 정한다. 로그인 CAPTCHA는 넣지 않으므로(사용자 결정) 자동 대입은 비밀번호 길이와 로그인 실패 제한(PRT-14)으로 막는다. 세부는 아래 | SEC-02 |
 | OPS-13 | 자체 CA 교체 절차 | 백업 → 허용 범위 설정 → 설치 → `rotate-ca` → 재시작 → 스마트폰마다 새 CA 설치·옛 CA 삭제 → 옛 파일 삭제. 세부는 아래 | SEC-07 |
-| OPS-14 | 공기계 추가 | PM이 RPi에서 `rpi-server/deploy/add-camera.sh`(d5e7db4)를 sudo로 실행한다. 인자는 공기계 id, 이름, 공기계 주소, 토큰 파일. 토큰은 파일로만 받고(명령줄·화면·로그에 남기지 않음) 다 쓰면 지운다. RPi 설정 파일을 백업한 뒤 `[[camera]]` 블록을 붙이고, 옛 `[camera]` 하나는 id "cam1"로 바꾼다. 홈캠만 다시 시작하고 센서 쪽은 건드리지 않는다. 되돌릴 때는 백업으로 복원. 공기계 주소는 공유기 DHCP 예약으로 고정 | REC-05, CFG-09 |
+| OPS-14 | 공기계 추가 | PM이 RPi에서 `rpi-server/deploy/add-camera.sh`(d5e7db4)를 sudo로 실행한다. 인자는 공기계 id, 이름, 공기계 주소, 토큰 파일. 토큰은 파일로만 받고(명령줄·화면·로그에 남기지 않음) 다 쓰면 지운다. RPi 설정 파일을 백업한 뒤 `[[camera]]` 블록을 붙이고, 옛 `[camera]` 하나는 id "cam1"로 바꾼다. 홈캠만 다시 시작하고 센서 쪽은 건드리지 않는다. 되돌릴 때는 백업으로 복원. 공기계 주소는 공유기 DHCP 예약으로 고정. 먼저 공유기의 DHCP 예약 주소를 확인하고 그 주소를 넣는다(2026-12-06 Note8 등록 때 다른 주소를 넣어 12분 끊김) | REC-05, CFG-09 |
 
 **OPS-10 공기계 재부팅 뒤 확인** (사용자 결정, 앱 담당 검토 반영)
 - 언제: 정전, 시스템 업데이트 등으로 공기계가 다시 켜진 뒤
@@ -1203,7 +1203,7 @@ flowchart LR
 
 **OPS-08 구현 상황**
 - 공기계 앱(구현): versionName은 `VERSION`에서 읽음. versionCode = 주×10000 + 부×100 + 수(0.1.0 → 100, 부·수는 0~99). 빌드 일자는 `BuildConfig.BUILD_DATE`. 앱 화면 제목 아래에 "버전 0.1.0 (빌드 2026-12-04)", `/status`에 `app_version`, `build_date`(IFC-05)
-  - 앱 화면 버전 줄 앞에 기기 모델을 표시(예: "Note8 · 버전 …", 2a91864, 0.3.12 예정, 사용자 요청)
+  - 앱 화면 버전 줄 앞에 기기 모델을 표시(예: "Note8 · 버전 …", 2a91864, 0.3.12, 사용자 요청)
 - RPi 서버(구현): 버전은 루트 `VERSION`에서 읽음(`homecam/version.py`. 따로 두던 `__version__`은 없앰). `install.sh`가 설치할 때 `VERSION`과 `BUILD_DATE`를 설치본에 기록하고, `VERSION`이 없으면 멈춤(배포 절차의 복사 명령에 `VERSION` 포함). 저장소에서 바로 실행하면 빌드 일자는 "dev". 시작 로그 1줄, `GET /api/system`(로그인 뒤)의 `version`·`build_date`, 웹 "상태" 탭 맨 아래에 표시
   - 웹 "상태" 탭의 공기계 카드에는 공기계 앱 버전·빌드 일자(IFC-05 `app_version`, `build_date`)를 따로 표시
 - Edge 드라이버(구현): `init.lua` 상수 `DRIVER_VERSION`, `BUILD_DATE`. 드라이버 시작 로그 1줄, 기기 시작 로그, 기기 정보 모델 "homecam-rpi <버전> (<빌드 일자>)"(SmartThings 앱에 보이는지는 미확인). 패키징 전에 `edge-driver/tools/set-version.ps1`로 `VERSION`과 오늘 날짜를 넣음(`-Check`로 확인만 가능)
@@ -1632,8 +1632,11 @@ flowchart LR
       - RPi가 두 대 모두의 이벤트 스트림에 붙음, 경고 로그 없음. PC에 둔 토큰·주소 임시 파일은 지움
       - 웹 실기 확인(두 대 목록, 격자 보기, Tp20 재생)은 사용자 확인 대기
     - 배터리 온도 15분(충전 중, 30fps, 두 화질과 감지 동작, 화면 꺼짐): 30.2℃ → 34.2℃, 오르는 속도가 점점 느려짐. 고화질 꺼짐 없음(문턱 45℃), 비정상 종료 없음. 장시간 최고 온도는 밤샘 기록으로 확인
+    - 연결 끊김(17:39~17:51): 등록 때 RPi 설정에 넣은 Note8 주소가 공유기 DHCP 예약 주소와 달랐음. 설정을 백업하고 예약 주소로 고친 뒤 홈캠 서비스만 다시 시작. 17:51 두 대 모두 이벤트 스트림 연결(OPS-14에 순서 반영)
+    - 전원 모드(운영값): 기기 전원 모드는 "최적화"(기본) + 앱 절전 예외. 초절전 모드는 Wi-Fi와 백그라운드를 막아 쓰지 않음. 사용자가 "최적화"로 바꿈
+    - 앱 0.3.12(5c00adc, 기기 모델 표시): RPi 17:41 배포, 앱 OTA 게시. 두 공기계의 승인 대기
     - Note8 첫 실행 준비(사용자)
-      - 삼성 앱 전원 관리에서 홈캠 앱을 절전 예외에 넣음
+      - 삼성 앱 전원 관리에서 홈캠 앱을 절전 예외에 넣음. 기기 전원 모드는 "최적화"(초절전 모드 쓰지 않음)
       - 출처를 알 수 없는 앱 설치를 허용(OTA용)
       - 자동 시간, Wi-Fi, 충전 유지
       - 운영 전에 USB 디버깅 끔
@@ -1842,6 +1845,7 @@ flowchart LR
 | d197 | 2026-12-06 | v66 | TBD-21 Note8 30fps는 앱 기본값 시험, 운영은 24fps로 맞춤(PM) |
 | d198 | 2026-12-06 | v66 | Note8을 RPi 둘째 공기계로 등록(17:30, 이름 Tp22·Tp20), OPS-14 공기계 추가 절차(add-camera.sh), WEB-05 발열 단계 표시 배포 |
 | d199 | 2026-12-06 | v66 | Note8 운영 전환(17:36, release 0.3.11, 24fps), 배터리 온도 15분, 기기 모델 표시(IFC-05 `device_model`, 앱 화면, WEB-05 기종 줄, 2a91864, 0.3.12 예정) |
+| d200 | 2026-12-06 | v66 | 0.3.12 배포(RPi 17:41, 앱 OTA 게시), WEB-05 기종 줄 e0a06bc, Note8 주소 불일치로 12분 끊김과 OPS-14 순서(DHCP 예약 주소 먼저 확인), Note8 전원 모드 "최적화" |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
