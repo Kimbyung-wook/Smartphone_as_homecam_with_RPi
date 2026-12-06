@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import com.homecam.cam.core.UpdateStage
 import com.homecam.cam.core.UpdateState
@@ -111,16 +112,24 @@ object UpdateManager {
     /** 패키지 이름, 버전, 서명이 지금 앱과 맞는지. 맞으면 null, 아니면 오류 코드. */
     private fun verify(ctx: Context, apk: File): String? {
         val pm = ctx.packageManager
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES
+        // Android 9(API 28)는 받은 APK 파일에 GET_SIGNING_CERTIFICATES를 주면 signingInfo를 채우지 않는다
+        // (AVD API 28에서 같은 키로 서명한 APK가 update_bad_signature로 거절됨). 그때는 예전 방식(GET_SIGNATURES)으로 읽는다
+        val legacy = Build.VERSION.SDK_INT < 30
+        @Suppress("DEPRECATION")
+        val flags = if (legacy) PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNING_CERTIFICATES
         val info: PackageInfo = pm.getPackageArchiveInfo(apk.path, flags) ?: return "update_bad_apk"
         if (info.packageName != ctx.packageName) return "update_bad_apk"
         val want = state.offer?.versionCode ?: return "update_bad_apk"
         if (info.longVersionCode != want.toLong()) return "update_bad_apk"
-        val mine = pm.getPackageInfo(ctx.packageName, flags).signingInfo?.apkContentsSigners?.toSet()
-        val theirs = info.signingInfo?.apkContentsSigners?.toSet()
+        val mine = signers(pm.getPackageInfo(ctx.packageName, flags), legacy)
+        val theirs = signers(info, legacy)
         if (mine.isNullOrEmpty() || mine != theirs) return "update_bad_signature"
         return null
     }
+
+    @Suppress("DEPRECATION")
+    private fun signers(info: PackageInfo, legacy: Boolean) =
+        if (legacy) info.signatures?.toSet() else info.signingInfo?.apkContentsSigners?.toSet()
 
     /** PackageInstaller가 보내는 설치 결과. */
     class InstallReceiver : BroadcastReceiver() {
