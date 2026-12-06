@@ -161,7 +161,7 @@ const player = {
   mode: "live",         // live | lq | hq
   liveQ: "lq",          // 실시간 화질. 기본 저화질, 웹 화면에서 고화질로 바꿀 수 있다
   retry: null, abort: null, objUrl: null, gen: 0,
-  seg: null, ev: null,
+  seg: null, ev: null, onMeta: null, seekDone: null,
 
   setLabel(text, live) {
     $("label").textContent = text; $("label").classList.toggle("live", !!live);
@@ -354,23 +354,51 @@ const player = {
     this.retry = setTimeout(() => { if (this.mode === "live") this.live(); }, 3000);
   },
 
+  // 파일을 새로 열 때와 같은 파일 안에서 옮길 때 모두, 옮기기가 끝날 때까지 타임라인이 영상 위치를 따라가지 않게 한다
+  // (timeline.hold). 안 그러면 옛 위치·0초의 timeupdate가 타임라인을 되돌려 엉뚱한 곳을 재생한다
   playFile(url, startSec) {
     this.stopLive();   // 재생 속도도 1배로 돌린다
+    timeline.hold = true;
     video.srcObject = null;
+    if (this.onMeta) video.removeEventListener("loadedmetadata", this.onMeta);
     video.src = url;
     this.setMsg("불러오는 중…");
     const onMeta = () => {
       video.removeEventListener("loadedmetadata", onMeta);
-      if (startSec > 0 && isFinite(video.duration)) video.currentTime = Math.min(startSec, Math.max(0, video.duration - 0.5));
+      if (this.onMeta !== onMeta) return;
+      this.onMeta = null;
+      this.seekTo(startSec);
       video.play().catch(() => {});
     };
+    this.onMeta = onMeta;
     video.addEventListener("loadedmetadata", onMeta);
   },
 
+  seekTo(sec) {
+    if (this.seekDone) { video.removeEventListener("seeked", this.seekDone); this.seekDone = null; }
+    const to = isFinite(video.duration) ? Math.max(0, Math.min(sec, video.duration - 0.5)) : Math.max(0, sec);
+    if (Math.abs(video.currentTime - to) < 0.05) { timeline.hold = false; return; }
+    timeline.hold = true;
+    const done = () => {
+      video.removeEventListener("seeked", done);
+      if (this.seekDone === done) { this.seekDone = null; timeline.hold = false; }
+    };
+    this.seekDone = done;
+    video.addEventListener("seeked", done);
+    video.currentTime = to;
+  },
+
   segment(seg, atMs) {
+    const sec = Math.max(0, (atMs - seg.start_ms) / 1000);
+    const same = this.mode === "lq" && this.seg && this.seg.id === seg.id && !this.onMeta && video.readyState >= 1;
     this.mode = "lq"; this.seg = seg; this.ev = null;
+    if (same) {   // 같은 파일 안: 다시 받지 않고 그 자리로 옮긴다
+      this.seekTo(sec);
+      video.play().catch(() => {});
+      return;
+    }
     this.setLabel(`녹화 · 저화질 · ${fmtDay(seg.start_ms)}`);
-    this.playFile(`/api/media/${encodeURIComponent(seg.id)}`, Math.max(0, (atMs - seg.start_ms) / 1000));
+    this.playFile(`/api/media/${encodeURIComponent(seg.id)}`, sec);
   },
 
   event(ev) {
@@ -452,6 +480,7 @@ video.addEventListener("playing", () => {
     `(응답 ${T.response}, 첫 데이터 ${T.data}, 첫 프레임 ${T.frame}, 재생 ${T.playing})`);
 });
 video.addEventListener("error", () => {
+  timeline.hold = false;
   if (player.mode !== "live") player.setMsg("녹화를 재생할 수 없습니다");
   else if (player.objUrl) player.scheduleRetry("실시간 영상 재생 오류. 다시 연결 중…");
 });
@@ -488,10 +517,11 @@ const timeline = {
   segs: new Map(), evs: new Map(), audioOff: new Map(), chunks: new Map(),   // 청크: 0=불러오는 중, 1=완료, 시각=마지막으로 읽은(또는 실패한) 때
   fails: new Map(),   // 청크별 연속 실패 수. 실패할수록 다시 묻는 간격을 늘린다(15초 → 최대 5분)
   drag: null, settleTimer: null,
+  hold: false,   // 사용자가 옮긴 자리로 재생을 옮기는 중. 이 동안 영상 위치를 따라가지 않는다
 
   msPerPx() { return ZOOMS[this.zoom]; },
   followNow() { this.live = true; this.center = Date.now(); this.draw(); },
-  follow(t) { this.live = false; if (!this.drag) { this.center = t; this.draw(); } },
+  follow(t) { if (this.drag || this.hold) return; this.live = false; this.center = t; this.draw(); },
   jump(t) { this.live = false; this.center = t; this.ensure(); this.draw(); },
 
   range() {
@@ -573,10 +603,15 @@ const timeline = {
   },
 
   playAtCenter() {
-    if (this.center >= Date.now() - 5000) return player.live();
+    if (this.center >= Date.now() - 5000) { this.hold = false; return player.live(); }
     const s = this.segmentAt(this.center) || this.nearestSegment(this.center);
-    if (s) player.segment(s, Math.max(this.center, s.start_ms));
-    else player.setMsg("이 시각에는 녹화가 없습니다");
+    if (s) return player.segment(s, Math.max(this.center, s.start_ms));
+    if (player.mode !== "live") {   // 옛 자리를 계속 틀면(멈출 때의 timeupdate 포함) 타임라인이 그리로 돌아간다
+      player.seg = player.ev = null;
+      video.pause();
+    }
+    this.hold = false;
+    player.setMsg("이 시각에는 녹화가 없습니다");
   },
 
   draw() {
@@ -657,6 +692,7 @@ const timeline = {
     cv.setPointerCapture(e.pointerId);
     timeline.drag = { x0: e.clientX, x: e.clientX, c0: timeline.center, moved: false };
     clearTimeout(timeline.settleTimer);
+    timeline.hold = true;
   });
   cv.addEventListener("pointermove", (e) => {
     const d = timeline.drag; if (!d) return;
@@ -682,10 +718,14 @@ const timeline = {
     timeline.settleTimer = setTimeout(() => timeline.playAtCenter(), 250);
   };
   cv.addEventListener("pointerup", end);
-  cv.addEventListener("pointercancel", () => { timeline.drag = null; });
+  cv.addEventListener("pointercancel", () => {   // 브라우저가 몸짓을 가져가도 옮긴 자리는 재생한다
+    const d = timeline.drag; timeline.drag = null;
+    if (d && d.moved) timeline.settleTimer = setTimeout(() => timeline.playAtCenter(), 250);
+    else timeline.hold = false;
+  });
   cv.addEventListener("wheel", (e) => {
     e.preventDefault();
-    timeline.live = false;
+    timeline.live = false; timeline.hold = true;
     timeline.center = Math.min(Date.now(), timeline.center + (e.deltaX || e.deltaY) * timeline.msPerPx());
     timeline.ensure(); timeline.draw();
     clearTimeout(timeline.settleTimer);
