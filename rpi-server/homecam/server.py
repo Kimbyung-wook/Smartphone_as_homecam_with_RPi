@@ -146,6 +146,11 @@ class App:
         for p in WEB_DIR.iterdir():
             if p.is_file() and p.suffix in CONTENT_TYPES:
                 self.static[p.name] = (p.read_bytes(), CONTENT_TYPES[p.suffix])
+        # 웹 파일 묶음의 지문. 배포 전에 열어 둔 화면이 옛 app.js 를 계속 쓰지 않게, 웹이 바뀐 것을 보면 다시 읽는다
+        h = hashlib.sha256()
+        for name in sorted(self.static):
+            h.update(name.encode()); h.update(self.static[name][0])
+        self.web_build = h.hexdigest()[:12]
 
     def _on_camera_status(self, info: dict):
         self.audio_log.note(info)
@@ -582,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
             # view: 웹 보기 설정(VIEW-10). 1초마다 읽으므로 다른 시청자가 바꿔도 곧 같아진다
             st = app.state.web_status()
             view = app.view.get(st["camera"].get("upright_rotation"))
-            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]),
+            return self.send_json(200, {**st, "view": view, "ota": app.ota.web_status(st["camera"]), "web_build": app.web_build,
                                         "cam_reject": app.cam.reject_info(),
                                         "hub_reject": app.hub_rejects.info()})
         if path == "/api/diag" and method == "POST":

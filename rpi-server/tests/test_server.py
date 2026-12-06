@@ -593,6 +593,14 @@ class ServerTest(unittest.TestCase):
         finally:
             self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0, "focus_mode": "auto", "focus_x": 0.5, "focus_y": 0.5}, js)
 
+    def test_web_build_in_state(self):
+        """배포 뒤 열려 있던 화면이 다시 읽도록 웹 파일 지문을 상태에 싣는다(바뀌지 않으면 같은 값)."""
+        ck = self.login()
+        a = self.req("GET", "/api/state", headers=ck)[1]["web_build"]
+        b = self.req("GET", "/api/state", headers=ck)[1]["web_build"]
+        self.assertEqual(a, b)
+        self.assertRegex(a, r"^[0-9a-f]{12}$")
+
     def test_record_audio(self):
         """소리 녹음(CAP-09): 설정을 공기계에 그대로 넘기고, 상태에 보이고, 누가 바꿨는지 감사 로그에 남긴다."""
         ck = self.login()

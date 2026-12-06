@@ -722,14 +722,27 @@ setInterval(renderEventList, 2000);
 // ---------------- 상단 상태 표시 ----------------
 function setDot(id, cls) { $(id).className = "dot" + (cls ? " " + cls : ""); }
 let lastState = null;
-// 공기계 소리 녹음 꺼짐 표시(CAP-09). 실시간은 공기계 상태 record_audio, 녹화 재생은 RPi가 기록한 꺼짐 구간으로 판단.
+// RPi 웹 파일이 바뀌면(배포) 화면을 다시 읽는다. 배포 전에 열어 둔 화면이 옛 app.js 로 계속 도는 것을 막는다.
+// 영상통화 중이거나 저장하지 않은 설정이 있으면 미룬다
+const webBuild = {
+  first: null,
+  check(b) {
+    if (!b) return;
+    if (this.first === null) { this.first = b; return; }
+    if (b === this.first) return;
+    if (call.pc || $("settings-form").querySelector(".field.changed")) return;
+    diag.add("reload", { from: this.first, to: b });
+    location.reload();
+  },
+};
+// 공기계 소리 무음 표시(CAP-09, 소리 녹음 꺼짐). 실시간은 공기계 상태 record_audio, 녹화 재생은 RPi가 기록한 꺼짐 구간으로 판단.
 // 브라우저 음소거(소리 켜기 버튼)와 다르다
 const recMute = {
   at: null,   // 녹화 재생 위치(ms). 실시간이면 null
   update() {
-    let off = false, text = "녹음 꺼짐";
+    let off = false, text = "소리 무음";
     if (player.mode === "live") off = lastState?.camera?.record_audio === false;
-    else if (this.at !== null) { off = timeline.audioOffAt(this.at); text = "녹음 꺼짐 구간(무음)"; }
+    else if (this.at !== null) { off = timeline.audioOffAt(this.at); text = "소리 무음 구간"; }
     $("rec-mute").hidden = !off;
     $("rec-mute-text").textContent = text;
   },
@@ -743,6 +756,7 @@ async function pollState() {
     const s = await apiJson("/api/state");
     lastState = s;
     recMute.update();
+    webBuild.check(s.web_build);
     if (s.view) viewRot.apply(s.view);
     focusPick.sync(s.camera || {});
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
@@ -1084,6 +1098,7 @@ function renderStatus(s, sys) {
       ["가장 오래된 저화질", c.lq_oldest_ms ? `${fmtDay(c.lq_oldest_ms)} ${fmtTime(c.lq_oldest_ms, false)}` : null],
       ["렌즈", lensStatusText(c)],
       opt("초점", focusText(c)),
+      opt("소리 무음", c.record_audio === false ? "켬(녹화·실시간 무음)" : c.record_audio === true ? "꺼짐" : null),
       opt("공기계 자세", orientText(c, s.view)),
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
@@ -1349,8 +1364,9 @@ const SETTINGS = [
     // fps 는 고른 고화질·저화질 크기 둘 다 되는 값만(공기계가 알려 준 경우)
     ["프레임", { ...one("fps", 30, [10, 15, 20, 24, 25, 30], (v) => `${v} fps`, (v, c) => !c.fps || c.fps.includes(v)), caps: true }],
     ["thermal_guard", "과열 시 고화질 끄기"],
-    // 끄면 녹화 파일·실시간 보기의 소리만 무음. 소리 감지·영상통화는 그대로(CAP-09)
-    ["record_audio", "소리 녹음 (끄면 녹화·실시간 무음, 소리 감지는 유지)"],
+    // 소리 무음(CAP-09): 화면은 "무음"을 켜는 스위치로 보이고 공기계 값 record_audio 는 반대(켬 = record_audio false).
+    // 녹화 파일·실시간 보기의 소리만 무음. 소리 감지·영상통화는 그대로
+    ["record_audio", "소리 무음 (켜면 녹화·실시간 무음, 소리 감지는 유지)", true],
   ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],
@@ -1592,7 +1608,8 @@ function settingsChanges() {
   const out = {};
   const form = $("settings-form");
   for (const el of form.querySelectorAll("[data-path]")) {
-    const v = el.dataset.kind === "bool" ? el.checked : el.dataset.kind === "num" ? Number(el.value) : el.value;
+    const k = el.dataset.kind;
+    const v = k === "bool" ? el.checked : k === "boolneg" ? !el.checked : k === "num" ? Number(el.value) : el.value;
     const changed = v !== settingsData[el.dataset.path];
     if (changed) out[el.dataset.path] = v;
     el.closest(".field")?.classList.toggle("changed", changed);
@@ -1650,12 +1667,13 @@ async function loadSettings() {
     const fs = document.createElement("fieldset"), lg = document.createElement("legend");
     lg.textContent = title; fs.append(lg);
     const card = document.createElement("div"); card.className = "card"; card.style.margin = "0 16px"; card.append(fs);
-    for (const [a, b] of fields) {
+    for (const [a, b, invert] of fields) {
       let label, input;
       if (typeof b === "string") {   // 켜고 끄기
         if (settingsData[a] === undefined) continue;
         label = b; input = document.createElement("input"); input.type = "checkbox";
-        input.checked = !!settingsData[a]; input.dataset.path = a; input.dataset.kind = "bool";
+        input.checked = invert ? !settingsData[a] : !!settingsData[a];
+        input.dataset.path = a; input.dataset.kind = invert ? "boolneg" : "bool";
       } else {
         if (b.paths.some((p) => settingsData[p] === undefined)) continue;
         if (b.paths[0] === "fps")

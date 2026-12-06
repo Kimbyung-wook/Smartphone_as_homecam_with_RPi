@@ -22,7 +22,9 @@ class RecordAudioLogTest(unittest.TestCase):
             p, c = Path(d) / "record_audio.json", Clock()
             log = RecordAudioLog(p, c)
             log.note({"record_audio": True})
-            c.t = 1010; log.note({"record_audio": False})
+            with self.assertLogs("homecam.audiolog", "INFO") as cm:
+                c.t = 1010; log.note({"record_audio": False})
+            self.assertIn("꺼짐(소리 무음)", cm.output[0])
             c.t = 1015; log.note({"record_audio": False})   # 같은 값은 남기지 않음
             c.t = 1020; log.note({"record_audio": True})
             c.t = 1030; log.note({"record_audio": False})

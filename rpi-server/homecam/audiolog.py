@@ -53,6 +53,7 @@ class RecordAudioLog:
             if self.entries and self.entries[-1][1] == v:
                 return
             self.entries.append([int(self.clock() * 1000), v])
+            log.info("공기계 소리 녹음: %s", "켬" if v else "꺼짐(소리 무음)")
             del self.entries[:-MAX_ENTRIES]
             self._save()
 
