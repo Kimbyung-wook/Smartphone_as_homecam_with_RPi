@@ -54,7 +54,7 @@ flowchart LR
 |---|---|---|
 | 400 | 형식 오류, 범위 밖 값 | `bad_json`, `out_of_range:fps`, `q_must_be_lq_or_hq`, `sdp_required`, `bad_sdp`, `update_mismatch` |
 | 401 | 인증 실패 | `unauthorized` |
-| 403 | 통화 허용 꺼짐, 허용 IP 아님 | `call_not_enabled`, `ip_not_allowed` |
+| 403 | 통화 허용·통화 받기 꺼짐, 허용 IP 아님 | `call_not_enabled`, `ip_not_allowed` |
 | 404 | 없음 | `not_found` |
 | 405 | 메서드 오류 | `method_not_allowed` |
 | 409 | 충돌 | `config_version_conflict`, `call_busy`, `update_not_requested` |
@@ -188,6 +188,7 @@ flowchart LR
   - 비정상 종료 뒤에는 대화상자 없이 바로 다시 시작한다. 그래서 `last_crash`가 있고 `start_reason`이 `restart`이면 스스로 복구한 것이다
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `record_audio`: 녹음 켜기/끄기의 실제 적용 값(IFC-07 `record_audio`). false면 녹화와 실시간의 소리가 무음이다(트랙은 있음)
+- `call_accept`: 통화 받기 설정값(IFC-07 `call_accept`). false면 `call_enabled`와 관계없이 offer를 거절한다
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
 - `upright_rotation`: 지금 나가는 영상(실시간·녹화 프레임 그대로)을 똑바로 보려면 화면에서 시계 방향으로 돌릴 각도(0, 90, 180, 270). 공기계 자세, 카메라 센서 방향, 전면·후면을 공기계가 계산한 값이다. 웹 화면 회전 "자동"은 이 값을 실시간과 녹화 재생에 그대로 쓴다
@@ -262,6 +263,7 @@ flowchart LR
 | `sound_threshold_dbfs` | -35 | -90~0 | 소리 문턱(TBD-14) |
 | `sound_min_ms` | 500 | 100~10000 | 문턱을 넘어야 하는 시간 |
 | `record_audio` | true | — | 녹음. false면 녹화(저화질·고화질)와 실시간 스트림의 소리를 무음으로 바꾼다. 소리 감지(`sound_enabled`)와 영상통화는 계속 마이크를 쓴다 |
+| `call_accept` | true | — | 영상통화 받기(카메라별, 사용자 결정). false면 RPi가 허용(`call_enabled`)해도 `POST /call/offer`를 403 `call_not_enabled`로 거절한다 |
 | `thermal_guard` | true | — | 과열 시 고화질 인코더 끄기(HW-01) |
 | `lens_id` | `""` | `GET /lenses`의 `id`, 또는 `""` | 렌즈(CAM-11). `""`는 기본 렌즈 |
 | `zoom` | 1.0 | 고른 렌즈의 `zoom_min`~`zoom_max` | 줌 배율 |
@@ -277,6 +279,11 @@ flowchart LR
   - 끄면 오디오 트랙을 빼지 않고 무음을 넣는다. init 세그먼트, `X-Codecs`(avc1 + mp4a), 녹화 파일 구조가 그대로라 RPi 중계와 웹 재생(MSE)은 바꿀 것이 없다
   - 녹화 도중에 바꾸면 한 파일 안에 소리 구간과 무음 구간이 이어진다
   - 마이크는 계속 열려 있다(소리 감지·영상통화). Android의 마이크 사용 표시도 그대로 켜져 있다
+- `call_accept`
+  - 바꿔도 다시 시작하지 않는다. 바꾸면 SSE `status`를 바로 보낸다
+  - 끄면 다음 offer부터 거절한다. 진행 중인 통화는 끊지 않는다
+  - RPi도 끈 공기계에 `call_enabled=false`를 보내고 웹의 통화 요청을 거절한다. 공기계 거절은 이중 확인이다
+  - 이 키를 모르는 옛 앱은 RPi가 켬으로 본다
 - 초점(CAM-12)
   - `auto`: 카메라 기본 연속 AF(지금까지와 같음)
   - `point`: 지점을 가운데로 화각의 10%×10% 영역에 초점을 맞춘다. 방식은 `focus_af`
@@ -341,7 +348,7 @@ flowchart LR
   - ICE 후보는 모두 모아 SDP 하나에 넣는다(trickle 없음). STUN/TURN 없이 집 안 host 후보만 쓴다.
   - 공기계 응답
     - 400: sdp가 비어 있음(`sdp_required`), 본문이 JSON이 아님(`bad_json`), SDP를 읽지 못함(`bad_sdp`)
-    - 403: 허용 꺼짐(`call_not_enabled`)
+    - 403: 허용 꺼짐 또는 통화 받기 꺼짐(IFC-07 `call_accept`)(`call_not_enabled`)
     - 409: 이미 통화 중(`call_busy`)
     - 500: 연결 준비 실패(`call_setup_failed`)
 - `POST /call/hangup`: 본문은 `{}`(공기계는 읽지 않음), 응답 `{"ok": true}`
@@ -464,6 +471,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-05 `device_orientation`: 자세 확정을 센서 시각으로 세고, 센서 묶음을 0.5초로, 유지 판정을 2초에서 1초로 줄여 회전 반응을 약 4.6초에서 약 1.8초로 당김(필드 형식 변화 없음, 사용자 결정) |
 | 2026-12-06 | IFC-05 `start_reason` `restart`의 뜻 넓힘(앱 감시 알람 포함), `last_crash` 뒤 자동 복구 설명. 필드 형식 변화 없음(PM 요청: 0.3.7 비정상 종료 뒤 11시간 멈춤) |
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
+| 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |

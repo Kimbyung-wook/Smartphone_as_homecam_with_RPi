@@ -643,6 +643,7 @@ class CamService : Service(), CamBackend {
             put("hq_enabled", pipeline?.hq != null)
             // 녹음 켜기/끄기의 실제 적용 값(IFC-07 `record_audio`). 마이크가 없으면(파이프라인 꺼짐) 설정값
             put("record_audio", pipeline?.audio?.let { !it.muted } ?: cfg.recordAudio)
+            put("call_accept", cfg.callAccept)
             put("call_enabled", callEnabled)
             put("call_active", call.active)
             put("lq_fps", lqFps)
@@ -710,6 +711,11 @@ class CamService : Service(), CamBackend {
             // RPi가 10초 주기를 기다리지 않고 바로 알게 한다(IFC-05 `record_audio`)
             workHandler.post { pushStatus() }
         }
+        if (old.callAccept != c.callAccept) {
+            // 진행 중인 통화는 끊지 않는다. 다음 offer부터 거절한다([callOffer])
+            Log.i(TAG, "call accept ${c.callAccept}")
+            workHandler.post { pushStatus() }
+        }
         workHandler.post { runRetention() }
     }
 
@@ -750,7 +756,9 @@ class CamService : Service(), CamBackend {
 
     override fun eventsHello(): ByteArray = Broadcast.sse("status", status().toString())
 
-    override fun callOffer(sdp: String): CallResult = call.offer(sdp)
+    /** 통화 받기(IFC-07 `call_accept`)가 꺼져 있으면 RPi가 허용했어도 거절한다(이중 확인) */
+    override fun callOffer(sdp: String): CallResult =
+        if (!cfg.callAccept) CallResult.NotAllowed else call.offer(sdp)
 
     override fun callHangup() = call.hangup()
 

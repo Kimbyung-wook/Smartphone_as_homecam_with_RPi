@@ -69,6 +69,24 @@ class ConfigTest {
         }
     }
 
+    @Test fun callAcceptDefaultOnAndToggles() {
+        val c = CamConfig()
+        assertTrue(c.callAccept)
+        assertEquals(true, c.toJson().getBoolean("call_accept"))
+        val off = CamConfig.merge(c, JSONObject("""{"call_accept":false}"""))
+        assertFalse(off.callAccept)
+        assertFalse(c.needsPipelineRestart(off))
+        assertFalse(CamConfig.fromJson(off.toJson()).callAccept)
+        // 예전 파일(필드 없음)은 켬
+        assertTrue(CamConfig.fromJson(JSONObject("""{"version":3}""")).callAccept)
+        try {
+            CamConfig.merge(c, JSONObject("""{"call_accept":1}"""))
+            fail("accepted number")
+        } catch (e: ConfigException) {
+            assertEquals("not_boolean:call_accept", e.code)
+        }
+    }
+
     @Test fun rejectsBadValues() {
         for ((body, code) in listOf(
             """{"nope":1}""" to "unknown_field:nope",

@@ -50,6 +50,11 @@ data class CamConfig(
      * 소리 감지([soundEnabled])와 영상통화는 계속 마이크를 쓴다
      */
     val recordAudio: Boolean = true,
+    /**
+     * 영상통화 받기(카메라별, 사용자 결정). false면 RPi의 허용(IFC-06 `call_enabled`)과 관계없이 offer를 거절한다.
+     * 꺼도 진행 중인 통화는 끊지 않고 다음 offer부터 거절한다
+     */
+    val callAccept: Boolean = true,
     // 동작 유지(CAM-08)
     val thermalGuard: Boolean = true,
 ) {
@@ -69,6 +74,7 @@ data class CamConfig(
         put("sound_enabled", soundEnabled); put("sound_threshold_dbfs", soundThresholdDbfs)
         put("sound_min_ms", soundMinMs)
         put("record_audio", recordAudio)
+        put("call_accept", callAccept)
         put("thermal_guard", thermalGuard)
     }
 
@@ -132,6 +138,7 @@ data class CamConfig(
                     "sound_threshold_dbfs" -> c.copy(soundThresholdDbfs = patch.dbl(key, -90.0, 0.0))
                     "sound_min_ms" -> c.copy(soundMinMs = patch.int(key, 100, 10_000))
                     "record_audio" -> c.copy(recordAudio = patch.bool(key))
+                    "call_accept" -> c.copy(callAccept = patch.bool(key))
                     "thermal_guard" -> c.copy(thermalGuard = patch.bool(key))
                     "version" -> c // 저장된 파일에서 읽을 때만 쓴다(fromJson)
                     else -> throw ConfigException("unknown_field:$key")
