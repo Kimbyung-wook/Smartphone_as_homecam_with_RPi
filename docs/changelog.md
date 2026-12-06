@@ -7,6 +7,10 @@
 
 ## 2026-12-06
 
+### 손님 암호 최소 길이 10자 결정 (requirements v72, design d219)
+- [사용자] 손님 암호 최소 길이 "10자로". 기존 암호는 막지 않고 다음에 바꿀 때부터 적용(PM)
+- [문서] 결정 기록에 넣음. PRT-17의 8자는 RPi 0.3.18 커밋 뒤 고침
+
 ### 0.3.16 스크립트 결함, 0.3.17 배포 (design d218)
 - [PM] 0.3.16(c57a306) RPi 설치 성공. 설치본 `set-web-password.sh`가 코드 위치를 폴더 이름으로 판정해 실패(설정 안 바뀜, 그 실행의 백업 지워짐). `set-admin-password.sh`도 같은 결함
 - [PM] 0.3.17(fc7b530, 17b3e31): `__main__.py`로 코드 위치 판정·설치본 먼저, root python에 `-E -s`, `pw_baseline`(missing/corrupt), 지문 파일 쓰기 실패 WARNING. ScriptPydirTest 추가, pytest 132 통과, 보안 검토 통과
