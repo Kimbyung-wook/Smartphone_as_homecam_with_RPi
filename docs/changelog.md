@@ -7,9 +7,13 @@
 
 ## 2026-12-06
 
+### Note8 시험 순서 (design d186)
+- [PM] 사용자 결정: 시험 순서는 JVM → AVD API 28 → Note8 실기("애뮬레이터에서 충분히 해보고 시험해보자"). 앞서 정한 AVD 시험 생략은 철회되어 정리함
+- [PM] 사용자가 Note8 초기화, 배터리 부풂 없음 확인. HW-01(충전 상한)은 사용자에게 묻는 중
+
 ### 둘째 공기계 Note8 (requirements v63, design d185)
 - [PM] 사용자 결정: 둘째 공기계는 Galaxy Note8(후보 Note8, S8)
-- [PM] minSdk 29 → 28, API 28은 thermal_status -1과 배터리 온도(45℃ 끔, 40℃ 켬), AVD API 28 시험 생략, 처음 USB 설치 뒤 OTA, 앱 0.3.11 예정
+- [PM] minSdk 29 → 28, API 28은 thermal_status -1과 배터리 온도(45℃ 끔, 40℃ 켬), 처음 USB 설치 뒤 OTA, 앱 0.3.11 예정
 - [문서] RISK-10 기종 조건 Android 9 이상, RISK-11(보안 업데이트 종료, 충전 상한 없음, 실기 미확인) 추가
 
 ### 타임라인 탐색 수정 실기 합격 (design d184)
