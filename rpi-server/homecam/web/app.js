@@ -402,6 +402,7 @@ const player = {
   },
 
   event(ev) {
+    clearTimeout(timeline.settleTimer);   // 타임라인에서 고른 자리를 기다리던 재생은 버린다
     if (!ev.hq_id) { this.setMsg("이 이벤트에는 고화질 녹화가 없습니다"); return; }
     this.mode = "hq"; this.ev = ev; this.seg = null;
     this.setLabel(`이벤트 · 고화질 · ${fmtDay(ev.start_ms)} ${fmtTime(ev.start_ms, false)}`);
@@ -501,7 +502,7 @@ $("unmute").addEventListener("click", () => {
   recMute.update();
   video.play().catch(() => {});
 });
-$("go-live").addEventListener("click", () => player.live());
+$("go-live").addEventListener("click", () => { clearTimeout(timeline.settleTimer); timeline.hold = false; player.live(); });
 $("quality").addEventListener("click", () => {
   player.liveQ = player.liveQ === "lq" ? "hq" : "lq";
   player.live();
@@ -583,7 +584,12 @@ const timeline = {
       if (s.start_ms >= seg.end_ms - 1500 && s.id !== seg.id && (!best || s.start_ms < best.start_ms)) best = s;
     return best;
   },
+  // 녹화가 없는 틈에 놓았을 때: 바로 뒤 구간의 처음을 먼저 고른다(앞 구간을 고르면 그 끝 0.5초만 틀고 끝남)
   nearestSegment(t) {
+    let next = null;
+    for (const s of this.segs.values())
+      if (s.start_ms > t && s.start_ms - t < 5 * MIN && (!next || s.start_ms < next.start_ms)) next = s;
+    if (next) return next;
     let best = null, bd = Infinity;
     for (const s of this.segs.values()) {
       const d = t < s.start_ms ? s.start_ms - t : (t >= s.end_ms ? t - s.end_ms : 0);
@@ -602,8 +608,26 @@ const timeline = {
     return best;
   },
 
-  playAtCenter() {
+  // t 앞뒤 5분의 타임라인 청크를 다 받았는지(실패한 청크는 받은 것으로 침. 기다려도 오지 않으므로)
+  loadedAround(t) {
+    for (const x of [t - 5 * MIN, t, t + 5 * MIN]) {
+      const c = Math.floor(x / CHUNK) * CHUNK;
+      if (c > Date.now()) continue;
+      const st = this.chunks.get(c);
+      if (st === undefined || st === 0) return false;
+    }
+    return true;
+  },
+
+  playAtCenter(tries = 0) {
     if (this.center >= Date.now() - 5000) { this.hold = false; return player.live(); }
+    if (!this.segmentAt(this.center) && !this.loadedAround(this.center) && tries < 40) {
+      // 그 시각의 타임라인을 아직 받는 중: 받은 뒤 재생한다(안 그러면 "녹화 없음"이나 옆 구간으로 감)
+      player.setMsg("불러오는 중…");
+      this.ensure();
+      this.settleTimer = setTimeout(() => this.playAtCenter(tries + 1), 250);
+      return;
+    }
     const s = this.segmentAt(this.center) || this.nearestSegment(this.center);
     if (s) return player.segment(s, Math.max(this.center, s.start_ms));
     if (player.mode !== "live") {   // 옛 자리를 계속 틀면(멈출 때의 timeupdate 포함) 타임라인이 그리로 돌아간다
