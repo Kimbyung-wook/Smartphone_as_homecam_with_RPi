@@ -162,7 +162,7 @@ flowchart LR
   - RPi는 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq`를 올린다(알림 반복 방지, NOTI-02).
   - `seq`는 종류별로 공기계가 매긴다. 앱이 다시 시작하면 1부터라 RPi 판정에는 쓰지 않는다.
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
-- 접근 제한(SECR-02): Wi-Fi 주소와 루프백에만 바인드한다. 허용 IP 목록(비어 있으면 토큰이 맞는 첫 IP = RPi를 기억, 공기계 화면에서 고침) 밖은 403 `ip_not_allowed`. 같은 IP에서 10분 안에 토큰 5번 실패면 10분 동안 429. 모든 요청을 `files/access.log`(1MB씩 두 판)에 남기고 SSE `access`로 RPi에 보낸다.
+- 접근 제한(SECR-02): Wi-Fi 주소와 루프백에만 바인드한다. 허용 IP 목록(비어 있으면 토큰이 맞는 첫 IP = RPi를 기억, 공기계 화면에서 고침. 화면에 돌아올 때 입력칸을 저장된 목록으로 다시 채움, 고치는 중이면 그대로) 밖은 403 `ip_not_allowed`. 같은 IP에서 10분 안에 토큰 5번 실패면 10분 동안 429. 모든 요청을 `files/access.log`(1MB씩 두 판)에 남기고 SSE `access`로 RPi에 보낸다.
 - 공기계 화면의 토큰 칸은 가림 표시이고 저장된 토큰을 다시 채우지 않는다(SECR-13). 비워 두고 저장하면 토큰은 그대로다.
 - 상태 필드: `app_version`, `build_date`, `device_model`, `uptime_s`, `start_reason`(boot, update, restart, manual), `last_auto_start`(자동 시작 단계 기록), `last_crash`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)

@@ -18,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.homecam.cam.core.AllowedIpsField
 import com.homecam.cam.core.StartReason
 import com.homecam.cam.core.UpdateStage
 
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var statusView: TextView
     private lateinit var checks: TextView
+    private lateinit var allowedView: EditText
     private lateinit var secrets: Secrets
     private var updateDialog: AlertDialog? = null
     /**
@@ -65,8 +67,9 @@ class MainActivity : Activity() {
         val allowed = EditText(this).apply {
             hint = "허용할 RPi 주소(비우면 처음 접속한 RPi를 기억)"
             inputType = InputType.TYPE_CLASS_TEXT
-            setText(secrets.allowedIps.joinToString(", "))
+            setText(AllowedIpsField.text(secrets.allowedIps))
         }
+        allowedView = allowed
         val port = EditText(this).apply {
             hint = "포트"
             inputType = InputType.TYPE_CLASS_NUMBER
@@ -234,6 +237,9 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // 화면이 떠 있는 동안 서비스가 RPi 주소를 기억했을 수 있다. 고치는 중이 아니면 저장된 목록으로 다시 채운다
+        AllowedIpsField.refill(allowedView.text.toString(), secrets.allowedIps, allowedView.hasFocus())
+            ?.let { allowedView.setText(it) }
         tick()
     }
 

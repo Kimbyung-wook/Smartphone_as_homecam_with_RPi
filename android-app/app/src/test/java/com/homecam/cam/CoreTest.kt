@@ -346,6 +346,21 @@ class DetectorTest {
         assertEquals("unknown", d.shortName(null))
     }
 
+    @Test fun allowedIpsFieldRefill() {
+        val f = com.homecam.cam.core.AllowedIpsField
+        val rpi = setOf("10.0.0.2")
+        // 처음 만든 화면은 빈칸, 그 뒤 서비스가 RPi를 기억함: 돌아오면 채운다
+        assertEquals("10.0.0.2", f.refill("", rpi, focused = false))
+        // 고치는 중이면 덮어쓰지 않는다
+        assertNull(f.refill("", rpi, focused = true))
+        // 이미 같으면 그대로
+        assertNull(f.refill("10.0.0.2", rpi, focused = false))
+        // 여러 개는 정렬해 쉼표로
+        assertEquals("10.0.0.2, 10.0.0.3", f.text(setOf("10.0.0.3", "10.0.0.2")))
+        // 목록이 비워졌으면 빈칸으로
+        assertEquals("", f.refill("10.0.0.2", emptySet(), focused = false))
+    }
+
     @Test fun softwareCodecNames() {
         assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("OMX.google.h264.encoder"))
         assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("c2.android.avc.encoder"))
