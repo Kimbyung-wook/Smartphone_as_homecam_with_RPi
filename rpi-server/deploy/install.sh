@@ -37,6 +37,8 @@ install -m 0755 "$SRC/deploy/make-certs.sh" /opt/homecam/make-certs.sh
 install -m 0755 "$SRC/deploy/publish-apk.sh" /opt/homecam/publish-apk.sh
 # 관리자 암호(손님 모드) 바꾸기: sudo sh /opt/homecam/set-admin-password.sh
 install -m 0755 "$SRC/deploy/set-admin-password.sh" /opt/homecam/set-admin-password.sh
+# 웹(손님) 암호 바꾸기: sudo sh /opt/homecam/set-web-password.sh
+install -m 0755 "$SRC/deploy/set-web-password.sh" /opt/homecam/set-web-password.sh
 
 # 버전(저장소 루트 VERSION 이 단일 기준)과 빌드 일자(설치한 날)
 if [ -f "$SRC/VERSION" ]; then VER="$SRC/VERSION"; else VER="$SRC/../VERSION"; fi

@@ -441,7 +441,7 @@ sudo systemctl restart homecam
    - 공기계용: 몇 초 뒤 웹 상단 "공기계"가 초록, 상태 탭 연결이 "정상"이면 된다. "끊김"이 이어지면 공기계 토큰이 서로 다르다
    - 로그에 토큰 값은 나오지 않는다: `sudo journalctl --namespace=homecam -n 30 --no-pager`
 - 3과 4 사이에는 바꾸는 쪽이 잠깐 끊긴다(허브 명령 거절, 또는 공기계 연결 끊김). 4를 마치면 저절로 돌아온다
-- 웹 비밀번호를 바꿀 때: `hash-password`로 새 해시를 만들어 `[web] password_hash`에 넣고 재시작한다. 해시가 바뀌므로 로그인해 있던 스마트폰은 모두 다시 로그인해야 한다
+- 웹 비밀번호를 바꿀 때: `set-web-password.sh`를 쓴다(5.14)
 
 ### 5.11 다른 서비스가 있는 RPi에 같이 올릴 때
 - 예: 센서 수집기가 이미 도는 RPi. 5.1~5.3(OS, SSH)은 이미 되어 있으므로 건너뛴다
@@ -520,6 +520,21 @@ sudo sh /opt/homecam/set-admin-password.sh
   - 새 판 코드를 RPi에 복사한다(5.4)
   - 저장소 사본에서 `sudo sh deploy/set-admin-password.sh`로 암호를 먼저 넣는다
   - `install.sh`를 실행한다. 관리자 암호가 비어 있으면 `install.sh`가 안내를 내고 멈춘다
+
+### 5.14 웹(손님) 암호 바꾸기
+- 웹 로그인 암호(손님 암호)를 사용자가 RPi에서 직접 바꾼다. 웹 화면에는 바꾸는 기능이 없다
+
+```powershell
+sudo sh /opt/homecam/set-web-password.sh
+```
+
+- 새 암호를 두 번 넣는다(화면에 안 보임)
+  - 8자 이상, 관리자 암호와 달라야 한다
+  - 설정 파일 `[web] password_hash`만 바뀐다. 해시는 화면에 나오지 않는다
+- 홈캠만 다시 시작한다. 모든 기기가 로그아웃되므로 새 암호로 다시 로그인한다
+- 바꾸기 전 설정은 `/root/homecam-config.web.<시각>.bak`(권한 600)에 두고, 이 백업은 최근 2개만 남긴다
+  - 되돌리려면 그 파일을 `/etc/homecam/config.toml`로 복사하고(`root:homecam`, 0640) 홈캠을 다시 시작한다
+- 저장소 사본에서는 `sudo sh deploy/set-web-password.sh`로 실행한다
 
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)

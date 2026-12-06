@@ -101,3 +101,66 @@ class SetAdminPasswordTest(unittest.TestCase):
             web = tomllib.loads(p.read_text(encoding="utf-8"))["web"]
             self.assertTrue(verify_password("admin-pass-67890", web["admin_password_hash"]))
             self.assertTrue(verify_password("web-pass-1234567", web["password_hash"]))       # 웹 암호는 그대로
+
+
+class SetWebPasswordTest(unittest.TestCase):
+    """웹(손님) 암호 명령: 8자 이상, 관리자 암호와 다르게, [web] password_hash 만 바꾸고 해시는 출력하지 않는다."""
+
+    def run_cmd(self, path, a, b):
+        import contextlib
+        import getpass
+        import io
+        from homecam import __main__ as m
+        it = iter([a, b])
+        old = getpass.getpass
+        getpass.getpass = lambda prompt="": next(it)
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = m.main(["set-web-password", "--config", str(path)])
+        finally:
+            getpass.getpass = old
+        self.assertNotIn("scrypt", out.getvalue() + err.getvalue())   # 해시를 화면에 내지 않는다
+        return rc
+
+    def test_set_web_password(self):
+        import os
+        import tempfile
+        import tomllib
+        from pathlib import Path
+        from homecam.auth import hash_password, verify_password
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            text = (Path(__file__).parent.parent / "config.example.toml").read_text(encoding="utf-8")
+            text = text.replace('admin_password_hash = ""', f'admin_password_hash = "{hash_password("admin-pass-12345")}"', 1)
+            text = text.replace('password_hash = ""', f'password_hash = "{hash_password("old-web-pass")}"', 1)
+            p.write_text(text, encoding="utf-8")
+            before = tomllib.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual(self.run_cmd(p, "short", "short"), 2)                       # 8자 미만
+            self.assertEqual(self.run_cmd(p, "new-web-pass", "new-web-pasX"), 2)         # 두 번이 다름
+            self.assertEqual(self.run_cmd(p, "admin-pass-12345", "admin-pass-12345"), 2)  # 관리자 암호와 같음
+            self.assertEqual(tomllib.loads(p.read_text(encoding="utf-8")), before)      # 거절하면 파일 그대로
+            self.assertEqual(self.run_cmd(p, "new-web-pass", "new-web-pass"), 0)
+            after = tomllib.loads(p.read_text(encoding="utf-8"))
+            self.assertTrue(verify_password("new-web-pass", after["web"]["password_hash"]))
+            self.assertFalse(verify_password("old-web-pass", after["web"]["password_hash"]))
+            self.assertEqual(after["web"]["admin_password_hash"], before["web"]["admin_password_hash"])   # 관리자 암호는 그대로
+            # [web] 밖은 한 글자도 바뀌지 않는다(주석 포함)
+            new_text = p.read_text(encoding="utf-8")
+            self.assertEqual([l for l in text.splitlines() if not l.startswith("password_hash")],
+                             [l for l in new_text.splitlines() if not l.startswith("password_hash")])
+            self.assertFalse(os.path.exists(str(p) + ".tmp"))
+            if os.name == "posix":
+                self.assertEqual(os.stat(p).st_mode & 0o777, 0o640)
+
+    def test_web_hash_inserted_when_missing(self):
+        import tempfile
+        import tomllib
+        from pathlib import Path
+        from homecam.__main__ import set_web_hash
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text('[web]\nsession_days = 30\n[hub]\npassword_hash = "x"\n', encoding="utf-8")
+            set_web_hash(str(p), "h1")
+            raw = tomllib.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual((raw["web"]["password_hash"], raw["hub"]["password_hash"]), ("h1", "x"))   # 다른 표는 건드리지 않음

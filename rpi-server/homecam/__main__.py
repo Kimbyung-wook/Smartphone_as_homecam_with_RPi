@@ -1,4 +1,4 @@
-"""python -m homecam {serve,hash-password,gen-token}"""
+"""python -m homecam {serve,hash-password,gen-token,set-admin-password,set-web-password}"""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from . import version
 from .auth import hash_password, verify_password
 
 ADMIN_PW_MIN = 12
+WEB_PW_MIN = 8   # 웹(손님) 암호. hash-password 와 같은 규칙
 
 
 def set_admin_hash(path: str, new_hash: str) -> None:
@@ -39,6 +40,31 @@ def set_admin_hash(path: str, new_hash: str) -> None:
     out = text[:m.start(1)] + body + text[m.end(1):]
     if tomllib.loads(out)["web"].get("admin_password_hash") != new_hash:
         raise ValueError("설정 파일에 넣지 못했습니다")
+    _write_config(path, out)
+
+
+def set_web_hash(path: str, new_hash: str) -> None:
+    """설정 파일 [web] 의 password_hash(웹·손님 암호)만 바꾼다(없으면 [web] 첫 줄에 넣는다). 다른 줄은 그대로."""
+    import re
+    import tomllib
+    text = open(path, encoding="utf-8").read()
+    line = f'password_hash = "{new_hash}"'
+    m = re.search(r"(?m)^\[web\][ \t]*\r?\n(.*?)(?=^\[|\Z)", text, re.S)
+    if not m:
+        raise ValueError("[web] 표가 없습니다")
+    body = m.group(1)
+    if re.search(r"(?m)^password_hash\s*=", body):
+        body = re.sub(r"(?m)^password_hash\s*=[^\r\n]*", lambda _: line, body, count=1)
+    else:
+        body = line + "\n" + body
+    out = text[:m.start(1)] + body + text[m.end(1):]
+    web, old = tomllib.loads(out)["web"], tomllib.loads(text)["web"]
+    if web.get("password_hash") != new_hash or web.get("admin_password_hash") != old.get("admin_password_hash"):
+        raise ValueError("설정 파일에 넣지 못했습니다")
+    _write_config(path, out)
+
+
+def _write_config(path: str, out: str) -> None:
     # 임시 파일은 처음부터 0640 으로 만들고 원래 파일의 소유자·그룹을 맞춘 뒤 바꾼다(토큰·해시가 잠시라도 0644 로 열리지 않게)
     tmp = path + ".tmp"
     try:
@@ -78,7 +104,38 @@ def main(argv=None) -> int:
     sub.add_parser("gen-token", help="허브·공기계용 무작위 토큰 만들기")
     a = sub.add_parser("set-admin-password", help="관리자 암호(손님 모드) 정하기·바꾸기. 설정 파일에 해시를 쓴다")
     a.add_argument("--config", required=True)
+    w = sub.add_parser("set-web-password", help="웹(손님) 암호 바꾸기. 설정 파일에 해시를 쓴다")
+    w.add_argument("--config", required=True)
     args = ap.parse_args(argv)
+
+    if args.cmd == "set-web-password":
+        import tomllib
+        try:
+            web = tomllib.load(open(args.config, "rb")).get("web", {})
+        except (OSError, ValueError) as e:
+            print(f"설정 파일을 읽지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        admin_hash = str(web.get("admin_password_hash", ""))
+        pw = getpass.getpass(f"새 웹(손님) 암호({WEB_PW_MIN}자 이상): ")
+        if len(pw) < WEB_PW_MIN:
+            print(f"{WEB_PW_MIN}자 이상으로 정하세요", file=sys.stderr)
+            return 2
+        if len(pw) > 1024:
+            print("너무 깁니다(1024자까지)", file=sys.stderr)
+            return 2
+        if getpass.getpass("한 번 더: ") != pw:
+            print("두 번 입력한 값이 다릅니다", file=sys.stderr)
+            return 2
+        if admin_hash and verify_password(pw, admin_hash):
+            print("관리자 암호와 같습니다. 다른 암호로 정하세요", file=sys.stderr)
+            return 2
+        try:
+            set_web_hash(args.config, hash_password(pw))
+        except (OSError, ValueError) as e:
+            print(f"저장하지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        print("웹(손님) 암호를 저장했습니다. 홈캠을 다시 시작하면 적용되고, 모든 기기가 다시 로그인해야 합니다")
+        return 0
 
     if args.cmd == "set-admin-password":
         import tomllib
