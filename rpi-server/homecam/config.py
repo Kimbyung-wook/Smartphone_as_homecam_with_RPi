@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +12,18 @@ from pathlib import Path
 
 class ConfigError(Exception):
     pass
+
+
+CAMERA_ID = re.compile(r"[a-z0-9_-]{1,16}")
+
+
+@dataclass
+class CameraConfig:
+    """공기계 하나. id 는 API 의 cam 인자(짧은 영문), name 은 화면 이름."""
+    id: str
+    name: str
+    base_url: str
+    token: str
 
 
 @dataclass
@@ -40,6 +53,9 @@ class Config:
     camera_base_url: str = ""
     camera_timeout_s: float = 15.0
     camera_request_timeout_s: float = 4.0
+    # 공기계 목록(여러 대 지원). 첫 공기계가 camera_token·camera_base_url 과 같다.
+    # 옛 [camera] 하나 설정이면 id "cam1" 하나
+    cameras: list[CameraConfig] = field(default_factory=list)
     # [detect]
     hold_s: float = 30.0
     # [call]
@@ -62,6 +78,26 @@ def _ips(values, key: str) -> list[str]:
     return out
 
 
+def _cameras(raw) -> list[CameraConfig]:
+    """[camera] 하나(옛 설정) 또는 [[camera]] 여러 개. offline_after_s·request_timeout_s 는 첫 공기계 값을 모두에 쓴다."""
+    if isinstance(raw, dict):
+        return [CameraConfig("cam1", str(raw.get("name", "")),
+                             str(raw.get("base_url", "")).rstrip("/"), str(raw.get("token", "")))]
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError("camera 설정이 없습니다")
+    out, seen = [], set()
+    for i, e in enumerate(raw):
+        cid = str(e.get("id", ""))
+        if not CAMERA_ID.fullmatch(cid):
+            raise ConfigError(f"camera[{i}].id 는 영문 소문자·숫자·-·_ 1~16자입니다")
+        if cid in seen:
+            raise ConfigError(f"camera.id 가 겹칩니다: {cid}")
+        seen.add(cid)
+        out.append(CameraConfig(cid, str(e.get("name", "")), str(e.get("base_url", "")).rstrip("/"),
+                                str(e.get("token", ""))))
+    return out
+
+
 def load(path: str | Path) -> Config:
     p = Path(path)
     try:
@@ -71,7 +107,9 @@ def load(path: str | Path) -> Config:
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"설정 파일 형식 오류: {e}") from e
 
-    s, w, h, c = (raw.get(k, {}) for k in ("server", "web", "hub", "camera"))
+    s, w, h = (raw.get(k, {}) for k in ("server", "web", "hub"))
+    cams = _cameras(raw.get("camera", {}))
+    c = raw["camera"][0] if isinstance(raw.get("camera"), list) and raw["camera"] else raw.get("camera", {})
     d, call, log, tls = (raw.get(k, {}) for k in ("detect", "call", "log", "tls"))
     au = raw.get("audit", {})
     cfg = Config(
@@ -88,8 +126,9 @@ def load(path: str | Path) -> Config:
         hub_allow=_ips(h.get("allow"), "hub.allow"),
         hub_token=str(h.get("token", "")),
         hub_require_sig=bool(h.get("require_sig", False)),
-        camera_token=str(c.get("token", "")),
-        camera_base_url=str(c.get("base_url", "")).rstrip("/"),
+        camera_token=cams[0].token,
+        camera_base_url=cams[0].base_url,
+        cameras=cams,
         camera_timeout_s=float(c.get("offline_after_s", 15)),
         camera_request_timeout_s=float(c.get("request_timeout_s", 4)),
         hold_s=float(d.get("hold_s", 30)),
@@ -99,8 +138,9 @@ def load(path: str | Path) -> Config:
         log_level=str(log.get("level", "INFO")).upper(),
         log_live_debug=bool(log.get("live_debug", False)),
     )
-    if cfg.camera_base_url and not cfg.camera_base_url.startswith("http://"):
-        raise ConfigError("camera.base_url 은 http://<공기계 주소>:<포트> 형식입니다")
+    for cam in cfg.cameras:
+        if cam.base_url and not cam.base_url.startswith("http://"):
+            raise ConfigError(f"camera.base_url({cam.id}) 은 http://<공기계 주소>:<포트> 형식입니다")
     if cfg.tls_enabled and cfg.tls_port == cfg.port:
         raise ConfigError("tls.port 는 server.port(허브용 HTTP)와 달라야 합니다")
     if not 10 <= cfg.call_allow_s <= 3600:
@@ -121,10 +161,12 @@ def check_ready(cfg: Config) -> list[str]:
         problems.append("web.password_hash 가 비어 있습니다 (python -m homecam hash-password)")
     if not cfg.hub_token or len(cfg.hub_token) < 24:
         problems.append("hub.token 이 비었거나 짧습니다 (python -m homecam gen-token)")
-    if not cfg.camera_base_url:
-        problems.append("camera.base_url 이 비어 있습니다(공기계 주소, DHCP 예약으로 고정)")
-    if not cfg.camera_token or len(cfg.camera_token) < 24:
-        problems.append("camera.token 이 비었거나 짧습니다 (python -m homecam gen-token)")
+    for cam in cfg.cameras:
+        who = "" if len(cfg.cameras) == 1 else f"({cam.id})"
+        if not cam.base_url:
+            problems.append(f"camera.base_url{who} 이 비어 있습니다(공기계 주소, DHCP 예약으로 고정)")
+        if not cam.token or len(cam.token) < 24:
+            problems.append(f"camera.token{who} 이 비었거나 짧습니다 (python -m homecam gen-token)")
     if cfg.tls_enabled:
         for key, path in (("tls.cert_file", cfg.tls_cert_file), ("tls.key_file", cfg.tls_key_file),
                           ("tls.ca_file", cfg.tls_ca_file)):

@@ -44,6 +44,14 @@ token = ""
 # true 면 허브 쓰기 요청은 서명(X-Hub-Nonce·X-Hub-Sig)만 받고, 토큰을 평문으로 보내는 예전 방식(X-Hub-Token)은 거절한다
 require_sig = false
 
+# 공기계가 여러 대면 [camera] 대신 [[camera]] 를 공기계마다 하나씩 쓴다(첫 번째가 지금의 공기계 역할).
+#   [[camera]]
+#   id = "cam1"          # 영문 소문자·숫자·-·_ 1~16자. 웹 API 의 cam 인자
+#   name = "거실"        # 화면 이름(웹에서 바꾸지 않음)
+#   base_url = "http://<공기계 IP>:<포트>"
+#   token = ""           # 공기계마다 다른 값(gen-token)
+#   offline_after_s·request_timeout_s 는 첫 공기계 값을 모두에 쓴다
+# 지금(1단계)은 실시간 보기·녹화 목록·재생만 공기계별이고, 감지·허브·웹 화면은 첫 공기계 기준이다
 [camera]
 # 공기계 앱의 HTTP 서버 주소. 공기계 IP는 공유기 DHCP 예약으로 고정한다. 예: "http://<공기계 IP>:<포트>"
 base_url = ""

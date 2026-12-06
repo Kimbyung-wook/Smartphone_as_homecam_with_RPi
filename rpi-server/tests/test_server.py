@@ -14,7 +14,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from homecam.auth import hash_password
-from homecam.config import Config
+from homecam.config import CameraConfig, Config
 from homecam.server import App, make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
@@ -751,11 +751,100 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(data[4:8], b"ftyp")   # init 세그먼트부터 시작
             self.assertIn(b"moof", data)
 
+    def test_single_camera_cam_param(self):
+        """옛 [camera] 하나 설정: 공기계 cam1 하나, cam 인자를 안 줘도 주어도 같게 동작, 모르는 id 는 404."""
+        ck = self.login()
+        s, j, _ = self.req("GET", "/api/cams", headers=ck)
+        self.assertEqual((s, [c["id"] for c in j["cams"]]), (200, ["cam1"]))
+        now = int(time.time() * 1000)
+        a = self.req("GET", f"/api/timeline?from={now - 600000}&to={now}", headers=ck)[1]
+        b = self.req("GET", f"/api/timeline?from={now - 600000}&to={now}&cam=cam1", headers=ck)[1]
+        self.assertEqual(a["segments"], b["segments"])
+        self.assertEqual(self.req("GET", "/api/config?cam=cam1", headers=ck)[0], 200)
+        s, j, _ = self.req("GET", "/api/live?cam=nope", headers=ck)
+        self.assertEqual((s, j["error"]), (404, "unknown_cam"))
+        # 감사 로그에 cam 필드를 남기지 않는다(1대 구성의 기록은 그대로)
+        tv = [x for x in self.app.audit.recent(200) if x["ev"] == "timeline_view"]
+        self.assertTrue(tv and all("cam" not in x for x in tv))
+
     def test_static(self):
         s, body, r = self.req("GET", "/")
         self.assertEqual(s, 200)
         self.assertIn(b"<title>", body)
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
+
+
+class MultiCamTest(unittest.TestCase):
+    """공기계 여러 대 1단계(실시간 중계·녹화 목록·재생만 공기계별). 공기계마다 토큰이 다르다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        urls = []
+        cls.fakes = []
+        for i, tok in enumerate((CAM_TOKEN, "d" * 32)):
+            fake = camsim.FakeCamera(6, Path(cls.tmp.name) / str(i), FFMPEG)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(fake, tok))
+            srv.daemon_threads = True
+            urls.append(f"http://127.0.0.1:{start(srv)}")
+            cls.fakes.append(fake)
+        cams = [CameraConfig("living", "거실", urls[0], CAM_TOKEN), CameraConfig("door", "", urls[1], "d" * 32)]
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=hash_password("pw-for-test"),
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=urls[0], cameras=cams)
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+        cls.app.start()
+        assert wait_for(lambda: all(u.events.connected for u in cls.app.units.values())), "이벤트 스트림 연결 안 됨"
+
+    req = ServerTest.req
+    login = ServerTest.login
+
+    def test_cams_and_routing(self):
+        ck = self.login()
+        j = self.req("GET", "/api/cams", headers=ck)[1]
+        self.assertEqual([(c["id"], c["name"]) for c in j["cams"]], [("living", "거실"), ("door", "door")])
+        self.assertTrue(wait_for(lambda: all(c["ok"] for c in self.req("GET", "/api/cams", headers=ck)[1]["cams"])))
+        # 둘째 공기계의 녹화 목록은 그 공기계 토큰으로 받는다(토큰이 틀리면 502)
+        now = int(time.time() * 1000)
+        s, j, _ = self.req("GET", f"/api/timeline?from={now - 3600000}&to={now}&cam=door", headers=ck)
+        self.assertEqual(s, 200)
+        self.assertTrue(j["segments"])
+        seg = j["segments"][-1]["id"]
+        s, _, r = self.req("GET", f"/api/thumb/{seg}?cam=door", headers=ck)
+        self.assertIn(s, (200, 404))   # 썸네일이 없을 수 있음. 502(연결·토큰 오류)가 아니면 됨
+        tv = [x for x in self.app.audit.recent(200) if x["ev"] == "timeline_view" and x.get("cam") == "door"]
+        self.assertTrue(tv)
+        # 받지 않는 API 에 둘째 공기계를 주면 400(첫 공기계로 잘못 가지 않게)
+        s, j, _ = self.req("GET", "/api/config?cam=door", headers=ck)
+        self.assertEqual((s, j["error"]), (400, "cam_not_supported"))
+        # 둘째 공기계의 연결은 첫 공기계 상태·허브 값에 섞이지 않는다
+        self.assertIsNot(self.app.units["door"].state, self.app.state)
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
+    def test_live_per_camera(self):
+        ck = self.login()
+        got = {}
+
+        def watch(cam):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+            c.request("GET", f"/api/live?q=lq&cam={cam}", headers=ck)
+            r = c.getresponse()
+            got[cam] = (r.status, r.read(100_000))
+            c.close()
+        ts = [threading.Thread(target=watch, args=(n,)) for n in ("living", "door")]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(30)
+        for cam in ("living", "door"):
+            self.assertEqual(got[cam][0], 200)
+            self.assertEqual(got[cam][1][4:8], b"ftyp")
+        # 공기계마다 중계가 따로 붙었다
+        self.assertTrue(self.app.units["door"].live["lq"].connected or self.app.units["door"].live["lq"].thread)
+        self.assertIsNot(self.app.units["door"].live["lq"], self.app.live["lq"])
+        ls = [x for x in self.app.audit.recent(200) if x["ev"] == "live_start"]
+        self.assertEqual(sorted(x.get("cam") or "-" for x in ls)[-2:], ["-", "door"])
 
 
 if __name__ == "__main__":

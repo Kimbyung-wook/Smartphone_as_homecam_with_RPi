@@ -36,6 +36,7 @@ class CameraClient:
         self._push_pending = False
         self._push_thread: threading.Thread | None = None
         self.audit = None   # 감사 로그(AuditLog). 공기계가 RPi 를 거절하면 남긴다
+        self.label = ""     # 로그 표시. 둘째 공기계부터 "(id)"
         # 공기계가 RPi 를 거절하는 중이면 {status, code, since}(웹 상태에 보임). 성공 응답이 오면 지운다
         self.reject: dict | None = None
         self._reject_lock = threading.Lock()
@@ -70,7 +71,7 @@ class CameraClient:
             with self._reject_lock:
                 was, self.reject = self.reject, None
             if was:
-                log.info("공기계가 다시 RPi 요청을 받습니다")
+                log.info("공기계%s가 다시 RPi 요청을 받습니다", self.label)
         return resp
 
     def _rejected(self, resp, path: str):
@@ -94,7 +95,7 @@ class CameraClient:
             if new:
                 self.reject = {"status": resp.status, "code": code, "since": time.time()}
         if new:
-            log.warning("공기계가 RPi 요청을 거절합니다: %s %s(%s)", resp.status, code or "-", path)
+            log.warning("공기계%s가 RPi 요청을 거절합니다: %s %s(%s)", self.label, resp.status, code or "-", path)
         if self.audit and self.audit.once(("cam_auth", resp.status, code), 600):
             self.audit.write("cam_auth_rejected", status=resp.status, code=code, path=path)
 
@@ -202,10 +203,10 @@ class CameraEvents:
             except CameraUnavailable as e:
                 reason = str(e)
                 if self.connected or delay == 1.0:
-                    log.info("공기계 이벤트 스트림 끊김: %s", e)
+                    log.info("공기계%s 이벤트 스트림 끊김: %s", self.cam.label, e)
             except (OSError, http.client.HTTPException) as e:
                 reason = type(e).__name__
-                log.info("공기계 이벤트 스트림 끊김: %s", type(e).__name__)
+                log.info("공기계%s 이벤트 스트림 끊김: %s", self.cam.label, type(e).__name__)
             else:
                 reason = "끝남"
             if self.connected and self._audit:
@@ -219,7 +220,7 @@ class CameraEvents:
             if now - self._down_since >= 30 and now - self._last_note >= 60:
                 # 오래 못 붙으면 1분에 한 번 이유를 남긴다(앱 재시작·Wi-Fi·허용 IP 문제 구분)
                 self._last_note = now
-                log.info("공기계에 다시 붙는 중: %d초째, %d번 실패, 마지막 이유: %s",
+                log.info("공기계%s에 다시 붙는 중: %d초째, %d번 실패, 마지막 이유: %s", self.cam.label,
                          now - self._down_since, self._tries, reason)
             if time.monotonic() - started > 30:
                 delay = 1.0
@@ -236,9 +237,9 @@ class CameraEvents:
             self.connected = True
             down = round(time.monotonic() - self._down_since) if self._down_since is not None else None
             if down is None:
-                log.info("공기계 이벤트 스트림 연결")
+                log.info("공기계%s 이벤트 스트림 연결", self.cam.label)
             else:
-                log.info("공기계 이벤트 스트림 연결(끊긴 지 %d초, %d번 실패, 마지막 이유: %s)",
+                log.info("공기계%s 이벤트 스트림 연결(끊긴 지 %d초, %d번 실패, 마지막 이유: %s)", self.cam.label,
                          down, self._tries, self._last_fail)
             fail = dict(down_s=down, tries=self._tries if down is not None else None,
                         last_fail=self._last_fail if down is not None else None)

@@ -276,9 +276,10 @@ class Viewer:
 class LiveRelay:
     """화질 하나(lq 또는 hq)의 중계."""
 
-    def __init__(self, cam, quality: str):
+    def __init__(self, cam, quality: str, name: str = ""):
         self.cam = cam
         self.quality = quality
+        self.tag = f"{quality}/{name}" if name else quality   # 로그 표시(둘째 공기계부터 id 를 붙임)
         self.lock = threading.Lock()
         self.viewers: set[Viewer] = set()
         self.init: InitInfo | None = None
@@ -293,7 +294,7 @@ class LiveRelay:
         with self.lock:
             self.viewers.add(v)
             self.last_viewer = time.monotonic()
-            log.debug("실시간(%s) 시청 #%d 시작, 시청자 %d", self.quality, v.id, len(self.viewers))
+            log.debug("실시간(%s) 시청 #%d 시작, 시청자 %d", self.tag, v.id, len(self.viewers))
             if self.init:
                 v.mime = self.init.mime
                 v.push(self.init.data)
@@ -302,7 +303,7 @@ class LiveRelay:
                 v.started = bool(self.gop)
                 v.ready.set()
             if self.thread is None or not self.thread.is_alive():
-                self.thread = threading.Thread(target=self._run, name=f"live-{self.quality}", daemon=True)
+                self.thread = threading.Thread(target=self._run, name=f"live-{self.tag}", daemon=True)
                 self.thread.start()
         return v
 
@@ -313,8 +314,8 @@ class LiveRelay:
         with self.lock:
             self.last_viewer = time.monotonic()
             if self.thread is None or not self.thread.is_alive():
-                log.debug("실시간(%s) 미리 연결", self.quality)
-                self.thread = threading.Thread(target=self._run, name=f"live-{self.quality}", daemon=True)
+                log.debug("실시간(%s) 미리 연결", self.tag)
+                self.thread = threading.Thread(target=self._run, name=f"live-{self.tag}", daemon=True)
                 self.thread.start()
 
     def leave(self, v: Viewer, reason: str = "브라우저가 끊음"):
@@ -325,7 +326,7 @@ class LiveRelay:
             left = len(self.viewers)
         dur = max(time.monotonic() - v.t0, 0.001)
         log.debug("실시간(%s) 시청 #%d 끝: %s, %.1f초, %.2fMbps, 남은 시청자 %d",
-                  self.quality, v.id, v.reason, dur, v.sent * 8 / dur / 1e6, left)
+                  self.tag, v.id, v.reason, dur, v.sent * 8 / dur / 1e6, left)
 
     def viewer_count(self) -> int:
         with self.lock:
@@ -351,7 +352,7 @@ class LiveRelay:
                 self._stream()
             except (CameraUnavailable, OSError, Mp4Error, http.client.HTTPException) as e:
                 # HTTPException: 공기계가 응답 중간에 끊음(앱 업데이트·재시작 때의 IncompleteRead 등). 예상된 경우라 한 줄만
-                log.info("실시간 영상(%s) 연결 끊김: %s", self.quality, e)
+                log.info("실시간 영상(%s) 연결 끊김: %s", self.tag, e)
             self.connected = False
             self._reset_viewers()
             if self._idle():
@@ -360,7 +361,7 @@ class LiveRelay:
                 delay = 1.0
             time.sleep(delay)
             delay = min(delay * 2, 10.0)
-        log.info("실시간 영상(%s) 중계 멈춤(시청자 없음)", self.quality)
+        log.info("실시간 영상(%s) 중계 멈춤(시청자 없음)", self.tag)
 
     def _reset_viewers(self):
         """공기계 쪽이 끊기면 init 이 바뀔 수 있으므로 시청자를 모두 끊는다(브라우저가 다시 붙음)."""
@@ -382,7 +383,7 @@ class LiveRelay:
             if resp.status != 200:
                 raise CameraUnavailable(f"상태 {resp.status}")
             self.connected = True
-            log.info("실시간 영상(%s) 연결", self.quality)
+            log.info("실시간 영상(%s) 연결", self.tag)
             pending = b""
             init_parts: list[bytes] = []
             while True:
@@ -445,12 +446,12 @@ class LiveRelay:
             av["logged_start"] = True
             edits = {i["kind"]: i["edit"] for i in self.init.tracks.values() if i["edit"]}
             log.info("실시간 영상(%s) 트랙 시각: 영상 시작 %.3f초, 소리 시작 %.3f초(차이 %+.3f초), 편집 목록 %s",
-                     self.quality, av["video_first"], av["audio_first"],
+                     self.tag, av["video_first"], av["audio_first"],
                      av["video_first"] - av["audio_first"], edits or "없음")
             av["logged_skew"] = skew
         elif abs(skew - av["logged_skew"]) > AV_SKEW_LOG_S:
             log.info("실시간 영상(%s) 영상·소리 받은 끝 시각 차이 %+.3f초(전 %+.3f초)",
-                     self.quality, skew, av["logged_skew"])
+                     self.tag, skew, av["logged_skew"])
             av["logged_skew"] = skew
 
     def av_info(self) -> dict:
@@ -486,7 +487,7 @@ class LiveRelay:
             if dead:
                 self.last_viewer = time.monotonic()
         for v in dead:
-            log.info("실시간 영상(%s) 따라오지 못하는 시청자를 끊음(시청 #%d)", self.quality, v.id)
+            log.info("실시간 영상(%s) 따라오지 못하는 시청자를 끊음(시청 #%d)", self.tag, v.id)
 
 
 def _read_exact(resp, n: int) -> bytes:

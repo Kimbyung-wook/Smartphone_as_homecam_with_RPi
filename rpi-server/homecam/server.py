@@ -34,7 +34,7 @@ from .live import LiveRelay
 from .ota import Ota
 from .viewprefs import ViewPrefs
 from .audiolog import RecordAudioLog
-from .config import Config
+from .config import CameraConfig, Config
 from .state import State
 
 log = logging.getLogger(__name__)
@@ -111,6 +111,21 @@ def norm_ip(ip: str) -> str:
     return str(a)
 
 
+class CameraUnit:
+    """공기계 하나에 딸린 연결(여러 대 지원 1단계: 실시간 중계·녹화 목록·재생만 공기계별).
+    첫 공기계는 App.state·App.cam·App.events·App.live 와 같은 객체다(1대 구성은 그대로)."""
+
+    def __init__(self, conf: CameraConfig, state: State, cam: CameraClient, events: CameraEvents,
+                 live: dict[str, LiveRelay]):
+        self.id, self.name = conf.id, conf.name or conf.id
+        self.base_url = conf.base_url
+        self.state, self.cam, self.events, self.live = state, cam, events, live
+
+
+# 공기계를 고르는 cam 인자를 받는 API(그 밖의 API 는 첫 공기계만. 다음 단계에서 넓힌다)
+CAM_PATHS = ("/api/live", "/api/timeline", "/api/media/", "/api/thumb/")
+
+
 class App:
     def __init__(self, cfg: Config, state: State | None = None):
         self.cfg = cfg
@@ -130,6 +145,20 @@ class App:
         self.audit = AuditLog(Path(cfg.state_dir) / "audit" if cfg.state_dir else None,
                               cfg.audit_keep_days, cfg.audit_max_mb * 1024 * 1024)
         self.cam.audit = self.audit
+        # 공기계 목록. 둘째부터는 상태·연결·중계를 따로 둔다. 그 공기계의 감지는 아직 허브·웹 상태에 합치지 않는다
+        confs = cfg.cameras or [CameraConfig("cam1", "", cfg.camera_base_url, cfg.camera_token)]
+        self.units: dict[str, CameraUnit] = {}
+        for i, conf in enumerate(confs):
+            if i == 0:
+                self.units[conf.id] = CameraUnit(conf, self.state, self.cam, self.events, self.live)
+                continue
+            st = State(cfg.hold_s, cfg.camera_timeout_s, cfg.call_allow_s)
+            cc = CameraClient(st, conf.token, conf.base_url, cfg.camera_request_timeout_s)
+            cc.audit = self.audit
+            cc.label = f"({conf.id})"
+            self.units[conf.id] = CameraUnit(conf, st, cc, CameraEvents(cc, st),
+                                             {q: LiveRelay(cc, q, conf.id) for q in ("lq", "hq")})
+        self.primary = next(iter(self.units.values()))
         self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
         self.diag_lock = threading.Lock()
         # 공기계 앱 업데이트(OTA): PM이 <state_dir>/ota 에 올린 APK 를 공기계에 제안하고 보낸다
@@ -152,6 +181,10 @@ class App:
             h.update(name.encode()); h.update(self.static[name][0])
         self.web_build = h.hexdigest()[:12]
 
+    def unit(self, cid: str | None) -> CameraUnit | None:
+        """cam 인자로 공기계를 고른다. 없으면 첫 공기계, 모르는 id 면 None."""
+        return self.primary if not cid else self.units.get(cid)
+
     def _on_camera_status(self, info: dict):
         self.audio_log.note(info)
         self.ota.on_camera_status(info)
@@ -164,8 +197,9 @@ class App:
                          cfg_changed=cfg_changed, ntp=ntp_synced(),
                          hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None)
         self.ota.reload(force=True)
-        if self.cfg.camera_base_url:
-            self.events.start()
+        for u in self.units.values():
+            if u.base_url:
+                u.events.start()
         threading.Thread(target=self._tick_loop, name="call-timer", daemon=True).start()
 
     def _tick_loop(self):
@@ -529,6 +563,11 @@ class Handler(BaseHTTPRequestHandler):
         app.hub_rejects.add(self.client_ip, "unsigned" if token_ok else "token_bad")
         return False
 
+    @property
+    def cam_field(self) -> str | None:
+        """감사 로그의 cam 필드. 첫 공기계면 남기지 않는다(1대 구성의 기록은 그대로)."""
+        return None if self.unit is self.app.primary else self.unit.id
+
     # ---------- 웹 API (IFW) ----------
     def session_token(self) -> str | None:
         raw = self.headers.get("Cookie")
@@ -561,6 +600,16 @@ class Handler(BaseHTTPRequestHandler):
             self.audit_once(("session", why), 600, "no_session" if why == "none" else f"session_{why}",
                             path=path, ua=self.ua)
             return self.send_json(401, {"ok": False, "login": True})
+        # 공기계 고르기(cam 인자). 받는 API 가 아닌데 첫 공기계가 아닌 값을 주면 잘못 간 요청이므로 400
+        cid = self.query.get("cam", [None])[0]
+        self.unit = app.unit(cid)
+        if self.unit is None:
+            return self.send_json(404, {"ok": False, "error": "unknown_cam"})
+        if self.unit is not app.primary and not path.startswith(CAM_PATHS):
+            return self.send_json(400, {"ok": False, "error": "cam_not_supported"})
+        if path == "/api/cams" and method == "GET":
+            return self.send_json(200, {"cams": [{"id": u.id, "name": u.name, "ok": u.state.camera.ok()}
+                                                 for u in app.units.values()]})
         if path == "/api/logout" and method == "POST":
             self.audit("logout", sid=self.sid)
             app.sessions.revoke(self.session_token())
@@ -633,7 +682,8 @@ class Handler(BaseHTTPRequestHandler):
             mid = path[len("/api/media/"):]
             if MEDIA_ID.match(mid):
                 # 재생은 구간 요청이 여러 번 온다. 같은 세션·같은 파일은 30분에 한 번만 남긴다
-                self.audit_once(("media", self.sid, mid), 1800, "rec_view", sid=self.sid, id=mid)
+                self.audit_once(("media", self.sid, self.unit.id, mid), 1800, "rec_view", sid=self.sid, id=mid,
+                                cam=self.cam_field)
             return self.media(f"/recordings/{mid}.mp4", mid)
         if path.startswith("/api/thumb/") and method == "GET":
             mid = path[len("/api/thumb/"):]
@@ -798,9 +848,9 @@ class Handler(BaseHTTPRequestHandler):
         if frm is None or to is None or not 0 < to - frm <= MAX_TIMELINE_SPAN_MS:
             return self.send_json(400, {"ok": False})
         # 타임라인은 화면이 자주 다시 묻는다. 세션·기간(시 단위)마다 10분에 한 번만 남긴다
-        self.audit_once(("timeline", self.sid, frm // 3_600_000, to // 3_600_000), 600, "timeline_view",
-                        sid=self.sid, frm=frm, to=to)
-        cam = self.app.cam
+        self.audit_once(("timeline", self.sid, self.unit.id, frm // 3_600_000, to // 3_600_000), 600, "timeline_view",
+                        sid=self.sid, frm=frm, to=to, cam=self.cam_field)
+        cam = self.unit.cam
         try:
             s1, lq = cam.json("GET", "/recordings", {"q": "lq", "from": frm, "to": to})
             s2, hq = cam.json("GET", "/recordings", {"q": "hq", "from": frm, "to": to})
@@ -820,7 +870,7 @@ class Handler(BaseHTTPRequestHandler):
                         "start_ms": x.get("start_ms"), "end_ms": x.get("end_ms"), "hq_id": x.get("id")}
                        for x in _items(hq)],
             # 소리 녹음이 꺼져 있던 구간(RPi가 공기계 상태로 기록, end_ms null = 지금도 꺼짐)
-            "audio_off": self.app.audio_log.off_ranges(frm, to),
+            "audio_off": self.app.audio_log.off_ranges(frm, to) if self.unit is self.app.primary else [],
         })
 
     def media(self, cam_path: str, media_id: str):
@@ -831,7 +881,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Range"):
             headers["Range"] = self.headers["Range"]
         try:
-            resp = self.app.cam.request(self.command, cam_path, headers=headers, timeout=10)
+            resp = self.unit.cam.request(self.command, cam_path, headers=headers, timeout=10)
         except CameraUnavailable:
             return self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
         conn = resp._homecam_conn
@@ -864,7 +914,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 실시간 영상: fMP4 중계 (IFC-01 → IFW-01) ----------
     def live_stream(self):
         q = self.query.get("q", ["lq"])[0]
-        relay = self.app.live.get(q)
+        relay = self.unit.live.get(q)
         if relay is None:
             return self.send_json(400, {"ok": False})
         viewer = relay.join()
@@ -886,7 +936,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.stream_timeout()
             started = time.monotonic()
-            self.audit("live_start", sid=self.sid, q=q)
+            self.audit("live_start", sid=self.sid, q=q, cam=self.cam_field)
             while True:
                 try:
                     item = viewer.take(timeout=15)
@@ -908,7 +958,7 @@ class Handler(BaseHTTPRequestHandler):
             relay.leave(viewer, reason)
             if started is not None:
                 self.audit("live_end", sid=self.sid, q=q, secs=round(time.monotonic() - started),
-                           bytes=viewer.sent, reason=reason)
+                           bytes=viewer.sent, reason=reason, cam=self.cam_field)
 
     # ---------- 영상통화 시그널링 전달 (IFV-01) ----------
     def call_offer(self):

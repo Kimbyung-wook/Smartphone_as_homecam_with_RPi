@@ -5,10 +5,11 @@
 - 10초마다 흐름별 받은 속도(Mbps)를 찍고, 끝나면 흐름별 평균·가장 긴 공백·멈춤(2초 넘게 데이터 없음)·다시 연결 횟수를 찍는다
 - 비밀번호는 명령줄에 쓰지 않는다. 환경 변수 HOMECAM_PW 로 준다
 
-예) 서버 3개(포트만 다름)에 저화질 시청 2명씩, 첫 서버는 고화질 1명 + 녹화 재생 1명 더
+예) 서버 하나에 공기계 3대(cam id: cam1, b, c). 저화질 시청 2명씩, 첫 공기계는 고화질 1명 + 녹화 재생 1명 더
   python -X utf8 sim/loadview.py --ca .dev-tls/ca.crt --seconds 600 \\
-    --live https://<RPi>:8443,lq,2 --live https://<RPi>:8444,lq,2 --live https://<RPi>:8445,lq,2 \\
+    --live https://<RPi>:8443,lq,2 --live https://<RPi>:8443,lq,2,b --live https://<RPi>:8443,lq,2,c \\
     --live https://<RPi>:8443,hq,1 --media https://<RPi>:8443,1
+  넷째 값(공기계 id)을 빼면 첫 공기계
 """
 
 from __future__ import annotations
@@ -99,7 +100,11 @@ class Flow:
         self.errors[what] = self.errors.get(what, 0) + 1
 
 
-def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event):
+def cam_q(cam: str | None) -> str:
+    return f"&cam={cam}" if cam else ""
+
+
+def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event, cam: str | None = None):
     first = True
     while not stop.is_set():
         if not first:
@@ -108,7 +113,7 @@ def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event):
         first = False
         try:
             c = srv.conn(timeout=20)
-            c.request("GET", f"/api/live?q={q}", headers={"Cookie": srv.login()})
+            c.request("GET", f"/api/live?q={q}{cam_q(cam)}", headers={"Cookie": srv.login()})
             r = c.getresponse()
             if r.status != 200:
                 r.read()
@@ -127,7 +132,7 @@ def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event):
             flow.err(type(e).__name__)
 
 
-def media_worker(srv: Server, flow: Flow, stop: threading.Event, rate_bps: int):
+def media_worker(srv: Server, flow: Flow, stop: threading.Event, rate_bps: int, cam: str | None = None):
     """가장 최근의 끝난 저화질 녹화를 실제 재생 속도(rate_bps)로 받는다. 끝나면 처음부터 다시."""
     first = True
     while not stop.is_set():
@@ -136,7 +141,7 @@ def media_worker(srv: Server, flow: Flow, stop: threading.Event, rate_bps: int):
         first = False
         try:
             now = int(time.time() * 1000)
-            s, j = srv.get_json(f"/api/timeline?from={now - 3_600_000}&to={now}")
+            s, j = srv.get_json(f"/api/timeline?from={now - 3_600_000}&to={now}{cam_q(cam)}")
             segs = [x for x in (j or {}).get("segments", []) if x.get("id") and x.get("end_ms", now) < now - 5000]
             if s != 200 or not segs:
                 flow.err(f"타임라인 {s}")
@@ -144,7 +149,7 @@ def media_worker(srv: Server, flow: Flow, stop: threading.Event, rate_bps: int):
                 continue
             seg = segs[-1]
             c = srv.conn(timeout=20)
-            c.request("GET", f"/api/media/{seg['id']}", headers={"Cookie": srv.login()})
+            c.request("GET", f"/api/media/{seg['id']}{('?cam=' + cam) if cam else ''}", headers={"Cookie": srv.login()})
             r = c.getresponse()
             if r.status not in (200, 206):
                 r.read()
@@ -171,8 +176,8 @@ def media_worker(srv: Server, flow: Flow, stop: threading.Event, rate_bps: int):
 
 def main():
     ap = argparse.ArgumentParser(description="부하 시험용 시청 흉내")
-    ap.add_argument("--live", action="append", default=[], help="URL,화질(lq|hq),시청 수")
-    ap.add_argument("--media", action="append", default=[], help="URL,재생 수(저화질 녹화를 실제 속도로)")
+    ap.add_argument("--live", action="append", default=[], help="URL,화질(lq|hq),시청 수[,공기계 id]")
+    ap.add_argument("--media", action="append", default=[], help="URL,재생 수[,공기계 id](저화질 녹화를 실제 속도로)")
     ap.add_argument("--media-mbps", type=float, default=1.0, help="녹화 재생 속도(Mbps)")
     ap.add_argument("--seconds", type=int, default=600)
     ap.add_argument("--ca", help="RPi CA 인증서 파일")
@@ -186,19 +191,21 @@ def main():
     flows: list[Flow] = []
     threads = []
     for spec in args.live:
-        url, q, n = spec.split(",")
+        url, q, n, *rest = spec.split(",")
+        cam = rest[0] if rest else None
         srv = servers.setdefault(url, Server(url, ctx))
         for i in range(int(n)):
-            f = Flow(f"{srv.port} 실시간 {q} #{i + 1}")
+            f = Flow(f"{srv.port}{'/' + cam if cam else ''} 실시간 {q} #{i + 1}")
             flows.append(f)
-            threads.append(threading.Thread(target=live_worker, args=(srv, q, f, stop), daemon=True))
+            threads.append(threading.Thread(target=live_worker, args=(srv, q, f, stop, cam), daemon=True))
     for spec in args.media:
-        url, n = spec.split(",")
+        url, n, *rest = spec.split(",")
+        cam = rest[0] if rest else None
         srv = servers.setdefault(url, Server(url, ctx))
         for i in range(int(n)):
-            f = Flow(f"{srv.port} 녹화 재생 #{i + 1}")
+            f = Flow(f"{srv.port}{'/' + cam if cam else ''} 녹화 재생 #{i + 1}")
             flows.append(f)
-            threads.append(threading.Thread(target=media_worker, args=(srv, f, stop, int(args.media_mbps * 1e6)),
+            threads.append(threading.Thread(target=media_worker, args=(srv, f, stop, int(args.media_mbps * 1e6), cam),
                                             daemon=True))
     for s in servers.values():
         s.login()
