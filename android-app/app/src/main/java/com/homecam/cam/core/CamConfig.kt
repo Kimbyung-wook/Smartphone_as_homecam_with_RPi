@@ -44,6 +44,12 @@ data class CamConfig(
     val soundEnabled: Boolean = true,
     val soundThresholdDbfs: Double = -35.0,
     val soundMinMs: Int = 500,
+    /**
+     * 녹음(사용자 결정). false면 녹화(저화질·고화질)와 실시간 스트림의 소리를 무음으로 바꾼다.
+     * 오디오 트랙은 그대로 두므로 파일 구조·코덱 문자열이 바뀌지 않고, 바꿔도 파이프라인을 다시 시작하지 않는다.
+     * 소리 감지([soundEnabled])와 영상통화는 계속 마이크를 쓴다
+     */
+    val recordAudio: Boolean = true,
     // 동작 유지(CAM-08)
     val thermalGuard: Boolean = true,
 ) {
@@ -62,6 +68,7 @@ data class CamConfig(
         put("motion_zones", motionZones)
         put("sound_enabled", soundEnabled); put("sound_threshold_dbfs", soundThresholdDbfs)
         put("sound_min_ms", soundMinMs)
+        put("record_audio", recordAudio)
         put("thermal_guard", thermalGuard)
     }
 
@@ -124,6 +131,7 @@ data class CamConfig(
                     "sound_enabled" -> c.copy(soundEnabled = patch.bool(key))
                     "sound_threshold_dbfs" -> c.copy(soundThresholdDbfs = patch.dbl(key, -90.0, 0.0))
                     "sound_min_ms" -> c.copy(soundMinMs = patch.int(key, 100, 10_000))
+                    "record_audio" -> c.copy(recordAudio = patch.bool(key))
                     "thermal_guard" -> c.copy(thermalGuard = patch.bool(key))
                     "version" -> c // 저장된 파일에서 읽을 때만 쓴다(fromJson)
                     else -> throw ConfigException("unknown_field:$key")

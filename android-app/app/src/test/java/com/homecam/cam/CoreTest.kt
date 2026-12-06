@@ -48,6 +48,27 @@ class ConfigTest {
         assertEquals(c.lqRetentionDays, m.lqRetentionDays)
     }
 
+    @Test fun recordAudioDefaultOnAndToggles() {
+        val c = CamConfig()
+        assertTrue(c.recordAudio)
+        assertEquals(true, c.toJson().getBoolean("record_audio"))
+        val off = CamConfig.merge(c, JSONObject("""{"record_audio":false}"""))
+        assertFalse(off.recordAudio)
+        // 소리 감지 설정과는 따로 움직인다
+        assertTrue(off.soundEnabled)
+        // 바꿔도 파이프라인을 다시 시작하지 않는다
+        assertFalse(c.needsPipelineRestart(off))
+        assertFalse(CamConfig.fromJson(off.toJson()).recordAudio)
+        // 예전 파일(필드 없음)은 켬
+        assertTrue(CamConfig.fromJson(JSONObject("""{"version":3}""")).recordAudio)
+        try {
+            CamConfig.merge(c, JSONObject("""{"record_audio":"no"}"""))
+            fail("accepted string")
+        } catch (e: ConfigException) {
+            assertEquals("not_boolean:record_audio", e.code)
+        }
+    }
+
     @Test fun rejectsBadValues() {
         for ((body, code) in listOf(
             """{"nope":1}""" to "unknown_field:nope",

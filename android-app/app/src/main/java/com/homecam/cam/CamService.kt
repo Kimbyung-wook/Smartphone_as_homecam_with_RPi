@@ -701,6 +701,11 @@ class CamService : Service(), CamBackend {
                 pushStatus()
             }
         }
+        if (old.recordAudio != c.recordAudio) {
+            // 녹음 켜기/끄기는 무음으로 바꾸기만 하므로 파이프라인을 다시 시작하지 않는다(실시간 연결 유지)
+            pipeline?.audio?.muted = !c.recordAudio
+            Log.i(TAG, "record audio ${c.recordAudio}")
+        }
         workHandler.post { runRetention() }
     }
 

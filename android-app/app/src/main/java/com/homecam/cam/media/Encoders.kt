@@ -173,7 +173,13 @@ class AudioCapture(
     /** [clockUs]가 BOOTTIME(elapsedRealtime)이면 true, MONOTONIC(nanoTime)이면 false */
     private val clockIsRealtime: () -> Boolean,
     private val pcmTap: (ShortArray, Int, Int) -> Unit,
+    muted: Boolean = false,
 ) {
+    /**
+     * true면 인코더에 무음을 넣는다(설정 `record_audio` false). 소리 감지([pcmTap])에는 실제 소리를 그대로 넘긴다.
+     * 다음 AAC 프레임(약 21ms)부터 바로 적용되고, 트랙과 인코더는 그대로다
+     */
+    @Volatile var muted: Boolean = muted
     val sampleRate = SAMPLE_RATE
     private val record: AudioRecord
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -292,6 +298,7 @@ class AudioCapture(
                             view.position(0); view.limit(size)
                             view.asShortBuffer().get(pcm, 0, count)
                             pcmTap(pcm, count, sampleRate)
+                            if (muted) for (i in 0 until size) inBuf.put(i, 0)
                         }
                         val count = size / 2
                         val nowUs = clockUs()

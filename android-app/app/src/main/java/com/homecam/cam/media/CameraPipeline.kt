@@ -175,7 +175,7 @@ class CameraPipeline(
         val hqE = if (withHq) {
             VideoEncoder("hq", hqS.width, hqS.height, cfg.hqBitrate, cfg.fps, hqSink, HQ_PROFILES).also { hq = it }
         } else null
-        if (withAudio) audio = AudioCapture(audioSink, clockUs, { clockIsRealtime }, pcmTap)
+        if (withAudio) audio = AudioCapture(audioSink, clockUs, { clockIsRealtime }, pcmTap, muted = !cfg.recordAudio)
 
         val r = ImageReader.newInstance(ANALYSIS_W, ANALYSIS_H, ImageFormat.YUV_420_888, 3).also { reader = it }
         r.setOnImageAvailableListener({ rd ->
