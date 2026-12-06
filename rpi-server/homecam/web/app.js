@@ -16,8 +16,64 @@ function liveTarget(gaps) {
   return Math.min(LIVE_TARGET_MAX_S, Math.max(LIVE_TARGET_MIN_S, worst * 1.5 + 0.15));
 }
 
+// ---------------- 공기계 고르기(여러 대) ----------------
+// 공기계마다 다른 API(영상·녹화·설정·상태·회전·통화)에는 고른 공기계를 cam 인자로 붙인다.
+// 공기계가 한 대면 붙이지 않는다(1대 구성의 요청은 그대로). 고른 공기계는 보는 기기마다 기억한다
+const CAM_API = /^\/api\/(live|media\/|thumb\/|timeline|state|config|lenses|view|call\/)/;
+const camSel = {
+  id: null,      // 고른 공기계 id. null = 첫 공기계(cam 인자 없음)
+  list: [],      // [{id, name, ok, call_accept}] (/api/state cams)
+  init() {
+    try { this.id = localStorage.getItem("homecam.cam") || null; } catch (_) { /* 기본: 첫 공기계 */ }
+  },
+  url(path) {
+    if (!this.id || !CAM_API.test(path)) return path;
+    return `${path}${path.includes("?") ? "&" : "?"}cam=${encodeURIComponent(this.id)}`;
+  },
+  name() {
+    if (this.list.length < 2) return "";
+    const c = this.list.find((x) => x.id === (this.id || this.list[0].id));
+    return c ? c.name : "";
+  },
+  // /api/state 의 공기계 목록으로 고르기 칸을 맞춘다. 고른 공기계가 없어졌으면 첫 공기계로
+  sync(cams) {
+    const list = Array.isArray(cams) ? cams : [];
+    const sel = $("cam-pick");
+    const key = JSON.stringify(list.map((c) => [c.id, c.name]));
+    if (key !== this.key) {
+      this.key = key;
+      sel.replaceChildren(...list.map((c) => new Option(c.name, c.id)));
+      this.list = list;
+      if (player.labelText) player.setLabel(player.labelText, player.labelLive);   // 이름을 붙여 다시 쓴다
+    }
+    this.list = list;
+    sel.hidden = list.length < 2;
+    for (const o of sel.options) {
+      const c = list.find((x) => x.id === o.value);
+      o.textContent = c ? `${c.name}${c.ok === false ? " (끊김)" : ""}` : o.textContent;
+    }
+    if (list.length < 2) { if (this.id) this.choose(null); return; }
+    if (this.id && !list.some((c) => c.id === this.id)) return this.choose(list[0].id);
+    sel.value = this.id || list[0].id;
+    sel.disabled = !!call.pc;   // 통화 중에는 바꾸지 않는다
+  },
+  choose(id) {
+    if (id === this.id) return;
+    this.id = id;
+    try { if (id) localStorage.setItem("homecam.cam", id); else localStorage.removeItem("homecam.cam"); } catch (_) { /* 기억 못 해도 동작 */ }
+    lastState = null;
+    timeline.reset();
+    renderEventList();
+    player.live();
+    pollState();
+    if ($("tab-settings").classList.contains("on")) loadSettings();
+  },
+};
+camSel.init();
+$("cam-pick").addEventListener("change", (e) => camSel.choose(e.target.value));
+
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: "same-origin", ...opts });
+  const r = await fetch(camSel.url(path), { credentials: "same-origin", ...opts });
   if (r.status === 401) { location.replace("/login"); throw new Error("login"); }
   return r;
 }
@@ -159,12 +215,15 @@ for (const k of ["waiting", "stalled", "playing", "pause", "emptied", "abort", "
 video.addEventListener("error", () => diag.add("error", { code: video.error && video.error.code, msg: video.error && String(video.error.message).slice(0, 120) }));
 const player = {
   mode: "live",         // live | lq | hq
-  liveQ: "lq",          // 실시간 화질. 기본 저화질, 웹 화면에서 고화질로 바꿀 수 있다
+  liveQ: (() => { try { return localStorage.getItem("homecam.q") === "hq" ? "hq" : "lq"; } catch (_) { return "lq"; } })(),
+                        // 실시간 화질. 기본 저화질. 고른 화질은 보는 기기마다 기억한다
   retry: null, abort: null, objUrl: null, gen: 0,
   seg: null, ev: null, onMeta: null, seekDone: null,
 
   setLabel(text, live) {
-    $("label").textContent = text; $("label").classList.toggle("live", !!live);
+    this.labelText = text; this.labelLive = live;
+    const n = camSel.name();
+    $("label").textContent = n ? `${n} · ${text}` : text; $("label").classList.toggle("live", !!live);
     recMute.at = null; recMute.update();
     const q = $("quality");
     q.hidden = !live;
@@ -398,7 +457,7 @@ const player = {
       return;
     }
     this.setLabel(`녹화 · 저화질 · ${fmtDay(seg.start_ms)}`);
-    this.playFile(`/api/media/${encodeURIComponent(seg.id)}`, sec);
+    this.playFile(camSel.url(`/api/media/${encodeURIComponent(seg.id)}`), sec);
   },
 
   event(ev) {
@@ -407,7 +466,7 @@ const player = {
     this.mode = "hq"; this.ev = ev; this.seg = null;
     this.setLabel(`이벤트 · 고화질 · ${fmtDay(ev.start_ms)} ${fmtTime(ev.start_ms, false)}`);
     timeline.jump(ev.start_ms);
-    this.playFile(`/api/media/${encodeURIComponent(ev.hq_id)}`, 0);
+    this.playFile(camSel.url(`/api/media/${encodeURIComponent(ev.hq_id)}`), 0);
   },
 };
 
@@ -505,6 +564,7 @@ $("unmute").addEventListener("click", () => {
 $("go-live").addEventListener("click", () => { clearTimeout(timeline.settleTimer); timeline.hold = false; player.live(); });
 $("quality").addEventListener("click", () => {
   player.liveQ = player.liveQ === "lq" ? "hq" : "lq";
+  try { localStorage.setItem("homecam.q", player.liveQ); } catch (_) { /* 기억 못 해도 동작 */ }
   player.live();
 });
 
@@ -521,6 +581,12 @@ const timeline = {
   hold: false,   // 사용자가 옮긴 자리로 재생을 옮기는 중. 이 동안 영상 위치를 따라가지 않는다
 
   msPerPx() { return ZOOMS[this.zoom]; },
+  // 공기계를 바꾸면 받아 둔 녹화 목록을 비우고 실시간으로 돌아간다
+  reset() {
+    this.segs.clear(); this.evs.clear(); this.audioOff.clear(); this.chunks.clear(); this.fails.clear();
+    clearTimeout(this.settleTimer); this.hold = false; this.drag = null;
+    this.followNow(); this.ensure();
+  },
   followNow() { this.live = true; this.center = Date.now(); this.draw(); },
   follow(t) { if (this.drag || this.hold) return; this.live = false; this.center = t; this.draw(); },
   jump(t) { this.live = false; this.center = t; this.ensure(); this.draw(); },
@@ -826,7 +892,11 @@ async function pollState() {
   if (pollBusy || document.hidden) return;
   pollBusy = true;
   try {
+    const want = camSel.id;
     const s = await apiJson("/api/state");
+    if (camSel.id !== want) return;   // 그사이 공기계를 바꿈. 옛 공기계 값은 버린다
+    camSel.sync(s.cams);
+    if (camSel.id !== want) return;
     lastState = s;
     recMute.update();
     webBuild.check(s.web_build);
@@ -857,7 +927,8 @@ const call = {
   pc: null, local: null, offered: false, timer: null, startedAt: 0, lostTimer: null, ending: false,
 
   canStart() {
-    return !!(lastState && lastState.call_enabled) && !this.pc;
+    // call_ok: 허용 창이 열려 있고 이 공기계의 통화 받기가 켜짐(옛 RPi 면 call_enabled 만)
+    return !!(lastState && (lastState.call_ok ?? lastState.call_enabled)) && !this.pc;
   },
 
   refreshButton() {
@@ -871,8 +942,11 @@ const call = {
       return;
     }
     btn.disabled = !this.canStart();
-    hint.textContent = lastState && lastState.call_enabled
-      ? `지금 걸 수 있습니다 (${lastState.call_allow_remaining_s}초 남음)`
+    const n = camSel.name();
+    hint.textContent = lastState && lastState.call_enabled && lastState.call_ok === false
+      ? `${n || "이 공기계"}는 통화 받기가 꺼져 있습니다(설정 탭)`
+      : lastState && lastState.call_enabled
+      ? `${n ? `${n}에 ` : ""}지금 걸 수 있습니다 (${lastState.call_allow_remaining_s}초 남음)`
       : "SmartThings에서 \"영상통화 허용\"을 켜면 1분 동안 걸 수 있습니다";
   },
 
@@ -1157,6 +1231,10 @@ function focusText(c) {
 function renderStatus(s, sys) {
   if (s) {
     const c = s.camera || {};
+    $("st-camera-title").textContent = camSel.name() ? `공기계 · ${camSel.name()}` : "공기계";
+    const many = (s.cams || []).length > 1;
+    $("st-cams-card").hidden = !many;
+    if (many) kv($("st-cams"), s.cams.map((x) => [x.name, `${x.ok === true ? "정상" : x.ok === false ? "끊김" : "확인 중"}${x.call_accept === false ? " · 통화 받기 꺼짐" : ""}`]));
     kv($("st-camera"), [
       ["연결", c.ok === true ? "정상" : c.ok === false ? "끊김" : "확인 중"],
       ["RPi 허용", camRejectText(s.cam_reject)],
@@ -1189,8 +1267,10 @@ function renderStatus(s, sys) {
       ["허브 요청", hubRejectText(s.hub_reject)],
       ["허브 마지막 조회", hubPollText(s.hub_last_poll_s)],
     ]);
+    const camName = (id) => ((s.cams || []).find((x) => x.id === (id || (s.cams || [])[0]?.id)) || {}).name;
     kv($("st-recent"), (s.recent || []).slice(0, 10).map((r) => [
-      `${fmtDay(r.time_ms)} ${fmtTime(r.time_ms)}`, r.kind === "motion" ? "움직임" : "소리",
+      `${fmtDay(r.time_ms)} ${fmtTime(r.time_ms)}`,
+      `${r.kind === "motion" ? "움직임" : "소리"}${(s.cams || []).length > 1 ? ` · ${camName(r.cam)}` : ""}`,
     ]));
     if (!(s.recent || []).length) kv($("st-recent"), [["없음", ""]]);
   }
@@ -1440,6 +1520,8 @@ const SETTINGS = [
     // 소리 무음(CAP-09): 화면은 "무음"을 켜는 스위치로 보이고 공기계 값 record_audio 는 반대(켬 = record_audio false).
     // 녹화 파일·실시간 보기의 소리만 무음. 소리 감지·영상통화는 그대로
     ["record_audio", "소리 무음 (켜면 녹화·실시간 무음, 소리 감지는 유지)", true],
+    // 통화 받기(카메라별, call_accept). 공기계 앱이 이 값을 모르면 칸이 나오지 않는다
+    ["call_accept", "통화 받기 (영상통화 허용이 켜진 동안 이 공기계로 통화)"],
   ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],

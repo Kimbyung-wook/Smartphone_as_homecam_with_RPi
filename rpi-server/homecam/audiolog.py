@@ -23,8 +23,9 @@ MAX_ENTRIES = 1000
 
 
 class RecordAudioLog:
-    def __init__(self, path: Path | None, clock=time.time):
+    def __init__(self, path: Path | None, clock=time.time, label: str = ""):
         self.path = path
+        self.label = label   # 로그에 붙일 공기계 표시(둘째 공기계부터 "(id)")
         self.clock = clock
         self.lock = threading.Lock()
         self.entries: list[list] = []   # [바뀐 시각(ms), 켬/끔] 시간 순
@@ -53,7 +54,7 @@ class RecordAudioLog:
             if self.entries and self.entries[-1][1] == v:
                 return
             self.entries.append([int(self.clock() * 1000), v])
-            log.info("공기계 소리 녹음: %s", "켬" if v else "꺼짐(소리 무음)")
+            log.info("공기계%s 소리 녹음: %s", self.label, "켬" if v else "꺼짐(소리 무음)")
             del self.entries[:-MAX_ENTRIES]
             self._save()
 

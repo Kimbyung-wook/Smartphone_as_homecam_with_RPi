@@ -11,6 +11,8 @@
 <body>
 <header class="top">
   <h1>홈캠</h1>
+  <!-- 공기계가 두 대 이상일 때만 보인다. 이름은 RPi 설정 파일 값 -->
+  <select class="cam-pick" id="cam-pick" aria-label="공기계 고르기" hidden></select>
   <div class="pills">
     <span class="pill" title="공기계 연결"><span class="dot" id="dot-cam"></span>공기계</span>
     <span class="pill" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
@@ -105,7 +107,8 @@
   </dialog>
 
   <section class="tab" id="tab-status">
-    <div class="card"><h2>공기계</h2><dl class="kv" id="st-camera"></dl></div>
+    <div class="card" id="st-cams-card" hidden><h2>공기계 목록</h2><dl class="kv" id="st-cams"></dl></div>
+    <div class="card"><h2 id="st-camera-title">공기계</h2><dl class="kv" id="st-camera"></dl></div>
     <div class="card"><h2>감지와 SmartThings</h2><dl class="kv" id="st-detect"></dl></div>
     <div class="card"><h2>RPi</h2><dl class="kv" id="st-rpi"></dl></div>
     <div class="card"><h2>최근 감지</h2><dl class="kv" id="st-recent"></dl></div>

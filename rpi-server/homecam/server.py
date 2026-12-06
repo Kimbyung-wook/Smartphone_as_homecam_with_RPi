@@ -177,7 +177,7 @@ class App:
                 # 파일 이름: 첫 공기계는 지금 그대로, 둘째부터 -<id>
                 u = CameraUnit(conf, st, cc, CameraEvents(cc, st), {q: LiveRelay(cc, q, conf.id) for q in ("lq", "hq")},
                                Ota(cc, st, sd / "ota" if sd else None),
-                               RecordAudioLog(sd / f"record_audio-{conf.id}.json" if sd else None),
+                               RecordAudioLog(sd / f"record_audio-{conf.id}.json" if sd else None, label=f"({conf.id})"),
                                ViewPrefs(sd / f"view-{conf.id}.json" if sd else None))
             u.events.on_connect = u.ota.on_connect
             u.events.on_status = u.on_status
@@ -938,6 +938,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- 실시간 영상: fMP4 중계 (IFC-01 → IFW-01) ----------
     def live_stream(self):
         q = self.query.get("q", ["lq"])[0]
+        # agg: 조각을 모아 쓰는 간격(ms, 0~500). 격자 보기가 쓴다. 지연이 그만큼 늘 수 있다
+        agg = min(max(self._int_q("agg") or 0, 0), 500) / 1000
         relay = self.unit.live.get(q)
         if relay is None:
             return self.send_json(400, {"ok": False})
@@ -961,7 +963,8 @@ class Handler(BaseHTTPRequestHandler):
             self.stream_timeout()
             started = time.monotonic()
             self.audit("live_start", sid=self.sid, q=q, cam=self.cam_field)
-            while True:
+            ended = False
+            while not ended:
                 try:
                     item = viewer.take(timeout=15)
                 except Exception:
@@ -970,6 +973,19 @@ class Handler(BaseHTTPRequestHandler):
                 if item is None:
                     reason = "서버가 끊음"
                     break
+                if agg:
+                    # 조각 모아 쓰기(격자 보기): agg 초 동안 온 조각을 한 번에 쓴다(쓰기·TLS 레코드 수를 줄임)
+                    parts, until = [item], time.monotonic() + agg
+                    while (left := until - time.monotonic()) > 0:
+                        try:
+                            nxt = viewer.take(timeout=left)
+                        except Exception:
+                            break
+                        if nxt is None:
+                            reason, ended = "서버가 끊음", True
+                            break
+                        parts.append(nxt)
+                    item = b"".join(parts)
                 try:
                     self.wfile.write(item)
                     self.wfile.flush()
