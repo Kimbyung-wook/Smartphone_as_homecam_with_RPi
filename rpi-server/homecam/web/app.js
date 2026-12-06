@@ -2256,9 +2256,13 @@ const grid = {
   sync(cams) {
     const many = cams.length > 1;
     $("grid-btn").hidden = !many;
-    if (!many) { if (this.on) this.exit(); return; }
-    if (!this.on && !this.asked && this.want() && !call.pc) { this.asked = true; this.enter(); }
-    this.asked = true;
+    if (!many) { if (this.on) this.exit(); }
+    else {
+      if (!this.on && !this.asked && this.want() && !call.pc) this.enter();
+      this.asked = true;
+    }
+    // 격자를 기억해 첫 실시간을 미뤘는데 격자로 들어가지 않았으면(공기계 1대 등) 이제 한 대 실시간을 붙인다
+    if (this.pending) { this.pending = false; if (!this.on && !call.pc) player.live(); }
     if (this.on) this.layout(cams);
   },
   layout(cams) {
@@ -2304,13 +2308,16 @@ $("grid-btn").addEventListener("click", () => { if (grid.on) { grid.exit(); play
 window.addEventListener("resize", () => { for (const c of grid.cells.values()) c.fit(); });
 
 // ---------------- 시작 ----------------
-player.live();   // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다
+// 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.
+// 격자를 기억하고 있으면 한 대 실시간을 붙이지 않고, 상태를 읽은 뒤 grid.sync 가 격자나 한 대 실시간을 연다
+if (grid.want()) grid.pending = true; else player.live();
 timeline.ensure();
 timeline.draw();
 pollState();
 document.addEventListener("visibilitychange", () => {
   if (call.pc) return;   // 통화 중에는 실시간 영상을 다시 붙이지 않는다
   if (grid.on) return grid.pause(document.hidden);
+  if (grid.pending) return;
   if (document.hidden && player.mode === "live") player.stopLive();
   else if (!document.hidden && player.mode === "live") player.live();
 });
