@@ -7,6 +7,9 @@
 
 ## 2026-12-06
 
+### 소리 녹음 필드 이름 정정 (design d152)
+- [PM] 필드 이름은 `audio_record`(RPi 제안). IFC-07 PUT `/config`(boolean, 기본 true), IFC-05 상태에 실제 적용 값. 앱·RPi 최종 보고 대기
+
 ### 소리 녹음 구현 방식 (design d151)
 - [PM] 사용자 결정 "괜찮아, 그대로 진행해줘": 무음 대체(트랙 유지, PCM 0), 인코더 재시작 없음. 용량은 같고 마이크 사용 표시는 켜진 채로 둠
 - [앱] IFC-07 `record_audio`(boolean, 기본 true), 커밋 ed3d0a3. RPi 웹 스위치는 구현 중, 0.3.9로 함께 배포 예정
