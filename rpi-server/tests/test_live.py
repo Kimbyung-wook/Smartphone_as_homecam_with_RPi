@@ -27,6 +27,22 @@ class RelayIdleTest(unittest.TestCase):
         # 끊긴 브라우저가 다시 붙을 시간(10초)이 있어야 한다
         self.assertFalse(r._idle())
 
+    def test_incomplete_read_is_one_info_line(self):
+        # 공기계가 응답 중간에 끊으면(앱 업데이트 재시작) 트레이스백 없이 INFO 한 줄, 시청자는 다시 붙게 끊는다
+        import http.client
+        r = self.relay()
+        v = r.join()
+
+        def stream():
+            r._idle = lambda: True           # 다음 바퀴에서 멈춤
+            raise http.client.IncompleteRead(b"x" * 10, 20)
+        r._stream = stream
+        with self.assertLogs("homecam.live", "INFO") as cm:
+            r._run()
+        self.assertEqual(v.reason, "공기계 연결 끊김")
+        self.assertTrue(any("연결 끊김: IncompleteRead" in m for m in cm.output))
+        self.assertFalse(any("Traceback" in m for m in cm.output))
+
     def test_reset_is_not_idle(self):
         r = self.relay()
         v = r.join()

@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import http.client
 import itertools
 import logging
 import queue
@@ -348,7 +349,8 @@ class LiveRelay:
             started = time.monotonic()
             try:
                 self._stream()
-            except (CameraUnavailable, OSError, Mp4Error) as e:
+            except (CameraUnavailable, OSError, Mp4Error, http.client.HTTPException) as e:
+                # HTTPException: 공기계가 응답 중간에 끊음(앱 업데이트·재시작 때의 IncompleteRead 등). 예상된 경우라 한 줄만
                 log.info("실시간 영상(%s) 연결 끊김: %s", self.quality, e)
             self.connected = False
             self._reset_viewers()
