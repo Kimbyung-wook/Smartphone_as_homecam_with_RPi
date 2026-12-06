@@ -1242,7 +1242,7 @@ function renderStatus(s, sys) {
       ["RPi 허용", camRejectText(s.cam_reject)],
       ["마지막 소식", fmtAgo(c.last_seen_s)],
       ["배터리 온도", c.battery_temp_c != null ? `${c.battery_temp_c}℃` : null],
-      ["발열 단계", c.thermal_status],
+      ["발열 단계", thermalText(c.thermal_status)],
       ["배터리", c.battery_pct != null ? `${c.battery_pct}%${c.plugged ? " (전원 연결)" : ""}` : null],
       ["남은 저장 공간", fmtBytes(c.storage_free_bytes)],
       ["녹화 용량 한도", fmtBytes(c.quota_bytes)],
@@ -1609,6 +1609,13 @@ function lensName(l) {
 }
 function lensLabel(l) {
   return `${lensName(l)}${l.default ? " (기본)" : ""}`;   // 줌 범위는 줌 목록에 보인다
+}
+// 발열 단계(Android PowerManager 0~6). 음수(-1)는 공기계가 알려 주지 않음(Android 9 이하). 그때 앱은 배터리 온도로 판단한다
+const THERMAL_NAMES = ["없음", "약함", "보통", "심함", "위험", "긴급", "종료 직전"];
+function thermalText(v) {
+  if (typeof v !== "number") return null;
+  if (v < 0) return "모름 (이 공기계는 알려 주지 않음, 배터리 온도로 판단)";
+  return THERMAL_NAMES[v] ? `${v} (${THERMAL_NAMES[v]})` : String(v);
 }
 function lensStatusText(c) {
   if (c.lens_id == null && c.zoom == null) return null;
