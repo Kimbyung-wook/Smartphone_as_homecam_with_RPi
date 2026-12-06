@@ -329,6 +329,7 @@ cd /opt/homecam && python3 -m homecam hash-password
 cd /opt/homecam && python3 -m homecam gen-token
 ```
 
+- `hash-password`는 웹(손님) 암호를 받는다. 10자 이상(5.14와 같은 규칙)
 - `gen-token`은 두 번 돌려 허브용과 공기계용을 따로 만든다. 두 값은 서로 달라야 한다
 - 설정 파일을 연다
 
@@ -529,7 +530,8 @@ sudo sh /opt/homecam/set-web-password.sh
 ```
 
 - 새 암호를 두 번 넣는다(화면에 안 보임)
-  - 8자 이상, 관리자 암호와 달라야 한다
+  - 10자 이상, 관리자 암호와 달라야 한다(0.3.17까지는 8자)
+  - 이미 쓰고 있는 10자 미만 암호는 로그인·서버 시작에서 막지 않는다. 다음에 바꿀 때부터 10자 규칙이 적용된다
   - 설정 파일 `[web] password_hash`만 바뀐다. 해시는 화면에 나오지 않는다
 - 홈캠만 다시 시작한다. 모든 기기가 로그아웃되므로 새 암호로 다시 로그인한다
 - 다시 시작할 때 감사 로그에 `pw_changed`(`kind` = `web`, `how` = `changed`)가 남는다. 관리자 암호도 같다(`kind` = `admin`, `how` = `set`/`changed`/`cleared`)

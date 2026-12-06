@@ -16,7 +16,7 @@ from . import version
 from .auth import hash_password, verify_password
 
 ADMIN_PW_MIN = 12
-WEB_PW_MIN = 8   # 웹(손님) 암호. hash-password 와 같은 규칙
+WEB_PW_MIN = 10   # 웹(손님) 암호. hash-password 와 같은 규칙(사용자 결정 0.3.18: 8 → 10자). 이미 쓰는 암호는 막지 않고 바꿀 때부터 적용
 
 
 def set_admin_hash(path: str, new_hash: str) -> None:
@@ -167,9 +167,9 @@ def main(argv=None) -> int:
         return 0
 
     if args.cmd == "hash-password":
-        pw = getpass.getpass("비밀번호: ")
-        if len(pw) < 8:
-            print("8자 이상으로 정하세요", file=sys.stderr)
+        pw = getpass.getpass(f"웹(손님) 암호({WEB_PW_MIN}자 이상): ")
+        if len(pw) < WEB_PW_MIN:
+            print(f"{WEB_PW_MIN}자 이상으로 정하세요", file=sys.stderr)
             return 2
         if getpass.getpass("한 번 더: ") != pw:
             print("두 번 입력한 값이 다릅니다", file=sys.stderr)

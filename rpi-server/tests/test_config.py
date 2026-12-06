@@ -104,7 +104,7 @@ class SetAdminPasswordTest(unittest.TestCase):
 
 
 class SetWebPasswordTest(unittest.TestCase):
-    """웹(손님) 암호 명령: 8자 이상, 관리자 암호와 다르게, [web] password_hash 만 바꾸고 해시는 출력하지 않는다."""
+    """웹(손님) 암호 명령: 10자 이상, 관리자 암호와 다르게, [web] password_hash 만 바꾸고 해시는 출력하지 않는다."""
 
     def run_cmd(self, path, a, b):
         import contextlib
@@ -136,7 +136,8 @@ class SetWebPasswordTest(unittest.TestCase):
             text = text.replace('password_hash = ""', f'password_hash = "{hash_password("old-web-pass")}"', 1)
             p.write_text(text, encoding="utf-8")
             before = tomllib.loads(p.read_text(encoding="utf-8"))
-            self.assertEqual(self.run_cmd(p, "short", "short"), 2)                       # 8자 미만
+            self.assertEqual(self.run_cmd(p, "short", "short"), 2)                       # 10자 미만
+            self.assertEqual(self.run_cmd(p, "nine-char", "nine-char"), 2)               # 9자는 거절
             self.assertEqual(self.run_cmd(p, "new-web-pass", "new-web-pasX"), 2)         # 두 번이 다름
             self.assertEqual(self.run_cmd(p, "admin-pass-12345", "admin-pass-12345"), 2)  # 관리자 암호와 같음
             self.assertEqual(tomllib.loads(p.read_text(encoding="utf-8")), before)      # 거절하면 파일 그대로
@@ -195,3 +196,38 @@ class ScriptPydirTest(unittest.TestCase):
             for script in ("set-admin-password.sh", "set-web-password.sh"):
                 self.assertEqual(self.pydir(script, opt), opt.as_posix(), script)            # /opt 가 아니라 /opt/homecam
                 self.assertEqual(self.pydir(script, repo / "deploy"), (repo / "deploy").as_posix() + "/..", script)
+
+
+class WebPasswordLengthTest(unittest.TestCase):
+    """웹(손님) 암호 최소 길이 10자(사용자 결정 0.3.18). set-web-password 와 hash-password 가 같은 규칙."""
+
+    def run_main(self, args, pw):
+        import contextlib
+        import getpass
+        import io
+        from homecam import __main__ as m
+        old = getpass.getpass
+        getpass.getpass = lambda prompt="": pw
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                return m.main(args), out.getvalue()
+        finally:
+            getpass.getpass = old
+
+    def test_hash_password_9_rejected_10_ok(self):
+        from homecam.auth import verify_password
+        self.assertEqual(self.run_main(["hash-password"], "123456789")[0], 2)
+        rc, out = self.run_main(["hash-password"], "1234567890")
+        self.assertEqual(rc, 0)
+        self.assertTrue(verify_password("1234567890", out.strip()))
+
+    def test_set_web_password_10_ok(self):
+        import tomllib
+        from homecam.auth import hash_password, verify_password
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text('[web]\npassword_hash = "%s"\n' % hash_password("old-pass"), encoding="utf-8")   # 기존 8자 암호도 읽힘
+            self.assertEqual(self.run_main(["set-web-password", "--config", str(p)], "123456789")[0], 2)
+            self.assertEqual(self.run_main(["set-web-password", "--config", str(p)], "1234567890")[0], 0)
+            self.assertTrue(verify_password("1234567890", tomllib.loads(p.read_text(encoding="utf-8"))["web"]["password_hash"]))
