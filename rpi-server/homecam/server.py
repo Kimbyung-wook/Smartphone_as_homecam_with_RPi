@@ -616,6 +616,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 before = self.config_now()
                 status = self.cam_json("PUT", "/config", body)
+                if status == 200:
+                    self.app.events.refresh_status()   # 바뀐 값(소리 녹음 등)을 화면과 기록에 바로 반영
                 self.audit("config_change", sid=self.sid, keys=sorted(k for k in body if k != "version")[:40],
                            changes=config_changes(before, body), result=status)
                 return

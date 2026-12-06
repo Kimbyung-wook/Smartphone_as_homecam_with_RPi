@@ -615,6 +615,25 @@ class ServerTest(unittest.TestCase):
         finally:
             self.req("PUT", "/api/config", {"record_audio": True}, js)
 
+    def test_record_audio_without_status_push(self):
+        """앱 0.3.9 처럼 바꿔도 status 를 바로 보내지 않아도, RPi가 저장 직후 상태를 읽어 바로 반영한다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        orig = self.fake.publish
+        self.fake.publish = lambda ev, data: None if ev == "status" else orig(ev, data)
+        try:
+            self.assertEqual(self.req("PUT", "/api/config", {"record_audio": False}, js)[0], 200)
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("record_audio") is False, 2.0))
+            self.assertEqual(self.req("PUT", "/api/config", {"record_audio": True}, js)[0], 200)
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("record_audio") is True, 2.0))
+            # 짧게 껐다 켠 구간도 남는다
+            now = int(time.time() * 1000)
+            j = self.req("GET", f"/api/timeline?from={now - 60000}&to={now + 1000}", headers=ck)[1]
+            self.assertIsInstance(j["audio_off"][-1]["end_ms"], int)
+        finally:
+            self.fake.publish = orig
+            self.req("PUT", "/api/config", {"record_audio": True}, js)
+
     def test_web_diag_logged(self):
         # 첫 화면 진단: 로그인한 화면만, INFO 한 줄(제어 문자 없음), 크기 제한
         self.assertEqual(self.req("POST", "/api/diag", {"x": 1}, {"Content-Type": "application/json"})[0], 401)

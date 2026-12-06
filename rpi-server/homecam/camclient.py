@@ -272,6 +272,11 @@ class CameraEvents:
         finally:
             conn.close()
 
+    def refresh_status(self):
+        """설정을 바꾼 직후 상태를 바로 한 번 읽는다(백그라운드). 공기계 SSE status 는 10초마다라
+        짧게 껐다 켠 소리 녹음(record_audio) 같은 변화가 빠질 수 있다(앱 0.3.9 는 바꿀 때 바로 보내지 않음)"""
+        threading.Thread(target=self._fetch_status, name="camera-status", daemon=True).start()
+
     def _fetch_status(self) -> bool:
         try:
             status, obj = self.cam.json("GET", "/status")
