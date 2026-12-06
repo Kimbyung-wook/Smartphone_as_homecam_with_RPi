@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d150)
+# 공기계 홈캠 설계 (d151)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v53
@@ -130,7 +130,7 @@ flowchart LR
 | CAM-10 | 앱 업데이트 | RPi가 보낸 새 버전 제안을 받음(IFC-12). 새 버전이면 공기계 화면에 알림과 "업데이트할까요?" 확인 창. 사람이 승인하면 SSE `update_request`와 상태 `update_state` = `requested`로 알리고, RPi가 보낸 APK의 크기·SHA-256과 패키지 이름·버전·서명 키를 확인한 뒤 Android PackageInstaller로 설치(시스템 설치 확인 창은 건너뛸 수 없음). 자동 설치 없음. 설치 중 녹화가 잠깐 멈추는 것은 허용. 흐름은 FLOW-08 | CFG-06 |
 | CAM-11 | 렌즈 선택 | 그 공기계에서 쓸 수 있는 렌즈(초광각, 일반, 망원 N배 등)와 디지털 줌 범위를 찾아 RPi에 알림(IFC-07). 숨겨진 렌즈는 실제로 열어 두 화질 동시 인코딩이 되는 것만 목록에 넣음. 고른 렌즈·줌 배율은 공기계 설정으로 저장(재부팅 뒤 유지). 렌즈를 바꾸면 카메라를 다시 시작(녹화 약 3초 이내 끊김 허용, 줌만 바꾸면 안 끊김). 고른 렌즈가 없어지면 기본 렌즈(일반 렌즈)로 돌아가고 상태(IFC-05)에 표시. 세부는 아래 | CAP-07 |
 | CAM-12 | 초점 | 초점 방식 세 가지를 카메라에 적용(PM 결정, 앱 담당, 앱 74ee185·c6d0457, 0.3.6(v0.3.6, 75554d8) 배포됨. 실기 합격(사용자, 2026-12-05)). 설정 `focus_mode`(auto/point/far, 기본 auto), `focus_x`·`focus_y`(0~1, 기본 0.5, IFC-07). 자동: 연속 AF. 지점 지정: AF 영역(화각의 10%×10%)으로 초점을 맞춤. 방식은 설정 `focus_af`(once/video/picture, 기본 once). once는 그 영역에서 한 번 끝까지 훑어 맞춘 뒤 고정하고, 지점·방식·줌을 바꿀 때, 카메라를 다시 시작할 때, 30분마다 다시 훑음(훑는 1초 안팎은 녹화 초점이 흔들림). 0.3.5의 연속 AF + 영역 방식은 영역을 받고도 끝까지 훑지 않아 가까운 대상에 맞지 않아서 바꿈(PM 결정, 0.3.6). 상태(IFC-05)에 `focus_af`와 진단 `focus_diag`(실제 AF 방식, 요청한·실제 AF 영역, 화각, 크롭, 줌, 마지막 훑기 시각). 먼 곳: AF를 끄고 초점 거리 0 디옵터. 초점만 바꾸면 파이프라인을 다시 시작하지 않음. 좌표 기준: 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위가 (0,0). 프레임 기준이라 화면 회전(WEB-09)이 바뀌어도 같은 대상. 공기계 자체를 다른 방향으로 세우면 프레임에 담기는 장면이 바뀌므로 저장한 지점이 다른 대상을 가리킨다(지점을 다시 지정, WEB-11 안내). 지원 여부는 카메라 특성에서 바로 읽어 렌즈를 다시 시험하지 않음(`GET /lenses`, IFC-05). 재부팅 뒤 유지 | CAP-08 |
-| CAM-13 | 소리 녹음 | 소리 녹음 설정(기본 켬, PM 결정)을 받아 끄면 녹화 파일(저화질, 고화질)과 실시간 보기에 소리를 넣지 않음. 마이크는 계속 열어 소리 감지(CAM-02)와 영상통화에 씀(사용자 결정, 앱 담당, 구현 전). 설정 이름과 전달 방식(IFC)은 앱·RPi 담당이 정해 알림 | CAP-09 |
+| CAM-13 | 소리 녹음 | 소리 녹음 설정 `record_audio`(IFC-07, 기본 켬, PM 결정)를 받아 끄면 녹화 파일(저화질, 고화질)과 실시간 보기에 소리를 넣지 않음. 방식은 무음 대체(사용자 결정 2026-12-06, 앱 ed3d0a3, 0.3.9 배포 예정): 음성 트랙은 그대로 두고 PCM을 0으로 바꿈. 인코더를 다시 시작하지 않고 다음 음성 프레임부터 적용. 마이크는 계속 열어 소리 감지(CAM-02)에는 원래 소리를 넘기고, 영상통화에도 씀. 사용자가 받아들인 대가: 무음이어도 AAC 96kbps 고정이라 용량은 같음(저화질 상시 녹화 하루 약 1GB, 고화질은 이벤트 때만), 마이크가 계속 열려 Android 마이크 사용 표시가 켜져 있음 | CAP-09 |
 
 **CAM-11 렌즈 선택** (사용자 결정, 세부는 PM 결정, 앱 담당 구현. 원문 `android-app/IFC.md` IFC-07·IFC-05)
 - 고정 목록을 두지 않는다. 공기계 기종이 바뀌어도 앱이 찾은 목록을 쓴다
@@ -472,7 +472,7 @@ flowchart LR
 | WEB-09 | 화면 회전 | 설정 탭에서 자동(공기계 자세) 또는 0°·90°·180°·270° 중 고름. 웹 표시만 돌리고 설정값은 RPi에 저장해 가족 모두 같게 봄. WEB-04(공기계 설정, IFC-07)와 따로 둠. 세부는 아래 | VIEW-10 |
 | WEB-10 | 테마 | 설정 탭 맨 아래 "화면" 카드에서 자동(기본)·라이트·다크 중 고름. 고른 값은 그 기기에 기억(RPi에 저장하지 않음, WEB-09와 다름). 로그인 화면 포함. 세부는 아래 | VIEW-11 |
 | WEB-11 | 초점 | 설정 탭에서 초점 방식(자동·지점 지정·먼 곳)을 고름(PM 결정, RPi 877b1e0·9513a1b·0a56f35 배포됨, 앱 0.3.6. 실기 합격(사용자, 2026-12-05)). 지점 지정은 실시간 영상에서 눌러 고르고, 표시 회전(WEB-09)을 되돌린 좌표로 `PUT /config`(IFC-07)에 보냄. 공기계 상태가 지원하지 않는다고 한 방식은 고를 수 없게 표시. 바꾸면 감사 로그(SRV-11) 설정 변경에 남음. 세부는 아래 | CAP-08 |
-| WEB-12 | 소리 녹음 | 설정 탭의 스위치로 소리 녹음을 켜고 끔. 기본 켬. 설정은 RPi에 저장하고 가족 모두에게 같게 적용. SmartThings 스위치는 두지 않음(사용자 결정, RPi 담당, 구현 전) | CAP-09 |
+| WEB-12 | 소리 녹음 | 설정 탭의 스위치로 소리 녹음을 켜고 끔. 기본 켬. 설정은 RPi에 저장하고 가족 모두에게 같게 적용. SmartThings 스위치는 두지 않음(사용자 결정, RPi 담당, 구현 중, 0.3.9와 함께 배포 예정). 공기계에는 IFC-07 `record_audio`로 보냄 | CAP-09 |
 
 - 공통: 스마트폰 화면 크기에 맞춘다(CFG-04). 로그인이 필요하다(SEC-02).
 - WEB-01 화질: 실시간 시청은 기본 저화질이고, "고화질로 보기"로 고화질로 바꿀 수 있다(PM 확정, RPi·앱 구현, PC에서 확인). 고화질 실시간의 Wi-Fi·RPi 부하는 실기 시험 항목(RISK-04)
@@ -678,7 +678,7 @@ flowchart LR
 | IFC-04 | `GET`/`HEAD /recordings/{id}.mp4`, `GET /recordings/{id}/thumb.jpg` | Range 지원(206, 416). RPi는 그대로 중계하고 저장하지 않음(REC-07) |
 | IFC-05 | `GET /status`, SSE `status` | 상태 JSON. SSE로는 연결 직후, 10초마다, 영상통화가 시작·끝날 때 바로 보냄(전송 시점은 `IFC.md`의 IFC-02 SSE 규칙). `app_version`(X.Y.Z), `build_date`(YYYY-MM-DD, 한국 시각) 포함(OPS-08). `start_reason`: 서비스 시작 이유 진단 값. `boot`(재부팅 뒤 자동 시작), `update`(앱 업데이트 뒤 자동 시작), `restart`(시스템 재시작 또는 앱 감시 알람이 다시 살림, 0.3.8부터 감시 알람 포함), `manual`(공기계 화면의 "시작"). 자동 시작이 됐는지 adb 없이 가림(PM 결정, 앱 8847c57, 0.3.4 배포됨. RPi는 상태 탭과 감사 로그에 표시, fd7e0ec, 배포됨). 자동 시작 진단(CAM-08, 앱 0fcabad, 0.3.4 배포됨. RPi 표시는 2.2절, a501139 배포됨): `last_auto_start`(`trigger`: boot/update/restart, `received_ms`, `launch`: ok/no_overlay/failed:<예외 이름>, `notified`, `activity_ms`, `service_ms`, `service_reason`), `last_crash`(`ts_ms`, `type`, `where`. 메시지 없음). 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(실제), `focus_x`, `focus_y`, `focus_modes`(지금 렌즈), `focus_state`, `focus_distance_dpt`, `focus_af`, `focus_diag`(0.3.6) |
 | IFC-06 | `GET`/`PUT /call-enable` | `{"enabled": bool}`. 앱 시작 때 false. RPi가 SSE 연결 직후와 값이 바뀔 때마다 PUT. 허용 시간이 끝나면 RPi가 `{"enabled": false}`를 PUT하고, 공기계는 받은 값만 따른다 |
-| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y` |
+| IFC-07 | `GET`/`PUT /config` | 바꿀 필드만 PUT. `version` 포함. PUT에 `version`이 있고 다르면 409, 성공하면 `version` + 1. 모르는 필드나 범위 밖 값은 400. 공기계에 저장된 설정 파일에 지금 없는 필드가 있으면 읽을 때 그 필드만 버린다. 렌즈 선택 필드 `lens_id`, `zoom`(목록은 `GET /lenses`, CAM-11). 렌즈별 지원 크기·fps는 `GET /lenses`의 `hq_sizes`·`lq_sizes`(CFG-07). 목록 밖 크기도 받고 지원하지 않으면 바꿔 씀(실제 값은 IFC-05). 화질 항목, `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작해, 녹화 파일 하나가 끊기고 실시간(`/live`) 연결도 끊김. 초점(CAM-12, 74ee185, 0.3.5 배포됨): `focus_mode`(auto/point/far), `focus_x`·`focus_y`(0~1), `focus_af`(once/video/picture, 기본 once, 0.3.6). 오류 `focus_unsupported`(지금 렌즈가 지원하지 않음), `bad_focus_mode`, `out_of_range:focus_x`·`out_of_range:focus_y`. 소리 녹음(CAM-13, 앱 ed3d0a3): `record_audio`(boolean, 기본 true). 파이프라인을 다시 시작하지 않음 |
 | IFC-08 | SSE `heartbeat` | 5초 동안 보낸 것이 없을 때 보냄. RPi는 15초 동안 아무 소식이 없으면 `camera_ok` = false(PM 확정). RPi가 켜진 직후 15초는 null |
 | IFC-09 | `X-Cam-Token` | 위 공통 규칙 |
 | IFC-10 | 주소 | 공기계 주소는 DHCP 예약으로 고정 |
@@ -1582,6 +1582,7 @@ flowchart LR
 | d148 | 2026-12-06 | v51 | CAM-08 비정상 종료 수정과 자동 복구(앱 0.3.8, 감시 알람, REL-01 보강). IFC-05 `restart` 뜻 넓힘(형식 그대로). 8.3절 설치 전 |
 | d149 | 2026-12-06 | v52 | CAP-09 소리 녹음 켜기/끄기: CAM-13(앱), WEB-12(웹 설정 스위치), FLOW-02, 대응표. 앱 0.3.8 실기: 비정상 종료 수정 합격, 감시 알람 경로는 확인 전 |
 | d150 | 2026-12-06 | v53 | CAP-09 기본값 켬(PM 결정): CAM-13, WEB-12, 대응표 |
+| d151 | 2026-12-06 | v53 | CAP-09 구현 방식(사용자 결정): 무음 대체, IFC-07 `record_audio`(앱 ed3d0a3). CAM-13, WEB-12, IFC-07, 대응표 |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |
@@ -1594,7 +1595,7 @@ flowchart LR
 | CAP-06 | ARC-11, CAM-01~08 | |
 | CAP-07 | CAM-11, IFC-07, WEB-04, WEB-05, RT-15 | 권장. 목록은 공기계 앱이 찾음 |
 | CAP-08 | CAM-12, WEB-11, IFC-05(`focus_*`), IFC-07(`focus_*`, `GET /lenses` `focus_modes`), SRV-11 | 권장. 지원하지 않는 방식은 고를 수 없음. 실기 합격(앱 0.3.6, RPi 0a56f35) |
-| CAP-09 | CAM-13, WEB-12, FLOW-02 | 권장(PM 제안). 기본 켬. 소리 감지·영상통화는 그대로. 인터페이스는 앱·RPi 담당이 정함 |
+| CAP-09 | CAM-13, WEB-12, IFC-07(`record_audio`), FLOW-02 | 권장(PM 제안). 기본 켬. 무음 대체(트랙 유지). 소리 감지·영상통화는 그대로. IFC-07 `record_audio` |
 | REC-01 | CAM-03, FLOW-02, STO-01 | |
 | REC-02 | CAM-03, FLOW-02, STO-01, SRV-04 | 고화질 시작은 공기계가 정함 |
 | REC-03 | CAM-03, FLOW-02, CAM-13 | 끄기는 CAP-09 |
