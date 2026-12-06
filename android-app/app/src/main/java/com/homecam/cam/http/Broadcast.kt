@@ -75,6 +75,10 @@ class Broadcast(
                 out.write(data)
                 out.flush()
             }
+        } catch (_: InterruptedException) {
+            // 서버를 멈추면(Wi-Fi 주소가 바뀌어 다시 열기, 서비스 중지) 이 스레드가 interrupt를 받는다. 정상 종료로 본다.
+            // 잡지 않으면 앱 프로세스가 죽는다(0.3.7 실기). 스레드 풀이 알 수 있게 표시는 되살린다
+            Thread.currentThread().interrupt()
         } finally {
             subs.remove(sub)
         }

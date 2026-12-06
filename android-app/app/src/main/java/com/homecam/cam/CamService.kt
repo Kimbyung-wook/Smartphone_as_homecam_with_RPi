@@ -61,6 +61,7 @@ import java.net.InetAddress
 import com.homecam.cam.media.LensProbe
 import com.homecam.cam.core.LensInfo
 import com.homecam.cam.core.OrientationFilter
+import com.homecam.cam.core.Recovery
 import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
@@ -186,6 +187,7 @@ class CamService : Service(), CamBackend {
             ACTION_STOP -> {
                 secrets = Secrets(this)
                 secrets.autoStart = false
+                Watchdog.cancel(this)
                 shutdown("사용자 중지")
                 return START_NOT_STICKY
             }
@@ -213,6 +215,8 @@ class CamService : Service(), CamBackend {
         Launcher.cancelTapToStart(this)
         secrets = Secrets(this)
         secrets.autoStart = true
+        // 앱이 죽거나 시스템이 정리해도 사람 손 없이 다시 살린다(Recovery)
+        Watchdog.schedule(this, Recovery.CHECK_MS)
         configStore = ConfigStore(this)
         cfg = configStore.load()
         recRoot = File(getExternalFilesDir(null), "rec").apply { mkdirs() }
@@ -303,7 +307,8 @@ class CamService : Service(), CamBackend {
         val addrs = listOfNotNull(wifiAddress()) + InetAddress.getLoopbackAddress()
         boundAddrs = addrs
         Log.i(TAG, "http bind: ${if (addrs.size > 1) "wifi + loopback" else "loopback only (no wifi)"}")
-        server = HttpServer(secrets.port, api::handle, bindAddresses = addrs, streamBodyPaths = setOf("/update/apk")).also {
+        server = HttpServer(secrets.port, api::handle, bindAddresses = addrs, streamBodyPaths = setOf("/update/apk"),
+            onError = { e -> Log.w(TAG, "http connection error", e) }).also {
             try {
                 it.start()
             } catch (e: Exception) {
@@ -346,7 +351,7 @@ class CamService : Service(), CamBackend {
             if (!running) return@post
             val want = listOfNotNull(wifiAddress()) + InetAddress.getLoopbackAddress()
             if (want != boundAddrs) {
-                Log.i(TAG, "wifi address changed, reopening http server")
+                Log.i(TAG, "wifi address changed (${boundAddrs.size} -> ${want.size} addrs), reopening http server")
                 server?.stop()
                 server = null
                 startServer()

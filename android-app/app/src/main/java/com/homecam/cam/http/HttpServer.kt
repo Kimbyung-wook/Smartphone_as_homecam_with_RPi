@@ -66,6 +66,8 @@ class HttpServer(
     private val bindAddresses: List<InetAddress> = emptyList(),
     /** 본문을 스트림으로 넘길 경로(업데이트 APK처럼 큰 본문). */
     private val streamBodyPaths: Set<String> = emptySet(),
+    /** 연결을 처리하다 잡지 못한 예외(기록용). 연결은 닫고 서버는 계속 돈다 */
+    private val onError: ((Exception) -> Unit)? = null,
 ) {
     private var servers: List<ServerSocket> = emptyList()
     private var pool: ExecutorService? = null
@@ -103,7 +105,14 @@ class HttpServer(
                 }
                 active.incrementAndGet()
                 p.execute {
-                    try { serve(s) } finally { active.decrementAndGet() }
+                    try {
+                        serve(s)
+                    } catch (e: Exception) {
+                        // 연결 하나의 오류가 앱 프로세스를 죽이지 않게 한다(잡지 않은 예외는 Android에서 앱 종료)
+                        try { onError?.invoke(e) } catch (_: Exception) {}
+                    } finally {
+                        active.decrementAndGet()
+                    }
                 }
             }
         }, "http-accept").apply { isDaemon = true; start() }

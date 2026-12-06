@@ -238,6 +238,42 @@ class ApiTest {
         }
     }
 
+    /**
+     * 서버를 멈추면(Wi-Fi 주소가 바뀌어 다시 열 때, 서비스 중지) 스트림을 보내던 스레드가 interrupt를 받는다.
+     * 잡지 않은 예외로 올라가면 앱 프로세스가 죽는다(0.3.7 실기 `last_crash` InterruptedException, Broadcast.pump).
+     */
+    @Test fun stoppingServerWithOpenStreamsDoesNotCrash() {
+        val uncaught = java.util.Collections.synchronizedList(ArrayList<Throwable>())
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught.add(e) }
+        try {
+            val socks = (1..3).map {
+                Socket("127.0.0.1", server.localPort).apply {
+                    soTimeout = 5_000
+                    getOutputStream().write("GET /events/stream HTTP/1.1\r\nHost: x\r\nX-Cam-Token: $token\r\n\r\n".toByteArray())
+                }
+            }
+            // 첫 status 이벤트를 받을 때까지 기다린다(pump가 poll에서 기다리는 상태)
+            for (s in socks) {
+                val sb = StringBuilder()
+                val input = s.getInputStream()
+                while (!sb.contains("event: status")) {
+                    val c = input.read()
+                    if (c < 0) break
+                    sb.append(c.toChar())
+                }
+            }
+            Thread.sleep(200)
+            server.stop()
+            Thread.sleep(500)
+            socks.forEach { it.close() }
+            assertEquals("uncaught: $uncaught", 0, uncaught.size)
+            assertEquals(0, backend.events.count)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(prev)
+        }
+    }
+
     @Test fun eventStreamSendsStatusThenDetect() {
         Thread {
             Thread.sleep(300)

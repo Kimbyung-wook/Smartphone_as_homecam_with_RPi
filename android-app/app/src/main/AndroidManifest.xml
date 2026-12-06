@@ -50,6 +50,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- 서비스 감시 알람(앱이 죽어도 다시 살림). 자기 알람만 받으므로 외부에 열지 않는다 -->
+        <receiver
+            android:name=".WatchdogReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".UpdateManager$InstallReceiver"
             android:exported="false" />

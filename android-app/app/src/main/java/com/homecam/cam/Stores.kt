@@ -1,10 +1,12 @@
 package com.homecam.cam
 
 import android.content.Context
+import android.os.Process
 import android.util.Log
 import com.homecam.cam.core.CamConfig
 import org.json.JSONObject
 import java.io.File
+import kotlin.system.exitProcess
 
 /**
  * 비밀값과 접속 설정. 앱 전용 SharedPreferences에만 둔다(PRT-10). 문서와 저장소에는 적지 않는다.
@@ -92,17 +94,32 @@ class DiagStore(context: Context) {
     companion object {
         @Volatile private var installed = false
 
-        /** 프로세스마다 한 번, 비정상 종료를 기록하는 처리기를 건다(기록 뒤 원래 처리기로 넘김) */
+        /**
+         * 프로세스마다 한 번, 비정상 종료를 기록하는 처리기를 건다. 기록 뒤 프로세스를 바로 끝낸다(대화상자 없음).
+         * 자동 시작이 켜져 있으면 다시 시작 알람([Watchdog])도 건다. 시스템의 서비스 재시작에 기대지 않는다
+         */
         fun installCrashHandler(context: Context) {
             if (installed) return
             synchronized(this) {
                 if (installed) return
                 installed = true
                 val app = context.applicationContext
-                val prev = Thread.getDefaultUncaughtExceptionHandler()
                 Thread.setDefaultUncaughtExceptionHandler { t, e ->
-                    try { DiagStore(app).crash = com.homecam.cam.core.CrashRecord.of(e, System.currentTimeMillis()) } catch (_: Throwable) {}
-                    prev?.uncaughtException(t, e)
+                    try {
+                        val now = System.currentTimeMillis()
+                        val diag = DiagStore(app)
+                        val prevCrash = diag.crash?.tsMs
+                        diag.crash = com.homecam.cam.core.CrashRecord.of(e, now)
+                        if (Secrets(app).autoStart) {
+                            Watchdog.schedule(app, com.homecam.cam.core.Recovery.delayAfterCrash(prevCrash, now))
+                        }
+                    } catch (_: Throwable) {}
+                    // 원래 처리기로 넘기면 Android가 "앱이 중지됨" 대화상자를 띄우고, 사람이 닫을 때까지
+                    // 프로세스가 죽지도 다시 뜨지도 않은 채 멈춘다(에뮬레이터에서 확인, 0.3.7 실기 11시간 멈춤 추정 원인).
+                    // 지켜보는 사람이 없는 공기계이므로 기록만 남기고 바로 끝낸다. 시스템 재시작과 감시 알람이 다시 살린다
+                    try { Log.e("Homecam", "uncaught exception in ${t.name}; exiting for restart", e) } catch (_: Throwable) {}
+                    Process.killProcess(Process.myPid())
+                    exitProcess(10)
                 }
             }
         }

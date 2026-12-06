@@ -1,5 +1,6 @@
 package com.homecam.cam
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,9 +8,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.homecam.cam.core.AutoStartTrace
+import com.homecam.cam.core.Recovery
 import com.homecam.cam.core.StartReason
 
 /**
@@ -81,6 +84,48 @@ object Launcher {
 
     fun cancelTapToStart(context: Context) {
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFY_ID)
+    }
+}
+
+/**
+ * 서비스 감시 알람([Recovery]). 앱 프로세스가 죽어도 알람은 남아 있다가 수신기를 새 프로세스에서 부른다.
+ * 알람 하나를 같은 PendingIntent로 덮어쓰므로, 비정상 종료 직후 알람을 걸면 평소 확인 알람을 대신한다.
+ * 사용자가 "중지"를 누르면 끈다. 앱을 강제 중지하면 Android가 알람을 지운다(사용자 뜻으로 본다).
+ */
+object Watchdog {
+    private const val ACTION = "com.homecam.cam.WATCHDOG"
+    private const val REQUEST = 4
+
+    private fun intent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, REQUEST,
+        Intent(context, WatchdogReceiver::class.java).setAction(ACTION),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    fun schedule(context: Context, delayMs: Long) {
+        try {
+            val am = context.getSystemService(AlarmManager::class.java) ?: return
+            // 잠자기 중에도 울리는 부정확 알람. 정확 알람은 별도 권한이 필요해 쓰지 않는다
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, intent(context))
+        } catch (e: Exception) {
+            Log.w("Homecam", "watchdog schedule failed", e)
+        }
+    }
+
+    fun cancel(context: Context) {
+        try { context.getSystemService(AlarmManager::class.java)?.cancel(intent(context)) } catch (_: Exception) {}
+    }
+}
+
+class WatchdogReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        DiagStore.installCrashHandler(context)
+        if (!Secrets(context).autoStart) return
+        if (!CamService.running) {
+            Log.i("Homecam", "watchdog: service not running, restarting")
+            Launcher.launchActivity(context, StartReason.RESTART)
+        }
+        Watchdog.schedule(context, Recovery.CHECK_MS)
     }
 }
 

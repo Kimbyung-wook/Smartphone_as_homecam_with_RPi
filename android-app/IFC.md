@@ -174,7 +174,7 @@ flowchart LR
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
 - `start_reason`: 이번에 서비스가 시작된 까닭. 자동 시작이 됐는지 adb 없이 가리는 진단 값(PM 결정)
-  - `boot`: 재부팅 뒤 자동 시작, `update`: 앱 업데이트 뒤 자동 시작, `restart`: 시스템이 서비스를 다시 살림, `manual`: 사람이 공기계 화면에서 "시작"을 누름
+  - `boot`: 재부팅 뒤 자동 시작, `update`: 앱 업데이트 뒤 자동 시작, `restart`: 비정상 종료나 시스템 정리 뒤 다시 살림(시스템의 서비스 재시작 또는 앱 감시 알람), `manual`: 사람이 공기계 화면에서 "시작"을 누름
 - `last_auto_start`: 마지막 자동 시작의 단계별 기록(PM 결정). 자동 시작 요청이 없었으면 null
   - `trigger`: 무엇으로 시작했나. `boot`, `update`, `restart`(`start_reason`과 같은 값)
   - `received_ms`: 공기계가 시스템 알림(재부팅·업데이트)을 받은 시각
@@ -185,6 +185,7 @@ flowchart LR
   - `service_ms`, `service_reason`: 그 뒤 처음 서비스가 시작된 시각과 까닭. 알림이나 "시작" 버튼으로 켰으면 `manual`
   - 읽는 법: `activity_ms`가 있고 `service_reason`이 `trigger`와 같으면 자동 시작 성공. `activity_ms`가 null이고 `service_reason`이 `manual`이면 자동 시작이 막혀 사람이 켠 것
 - `last_crash`: 앱의 마지막 비정상 종료. 없으면 null. `{"ts_ms", "type"(예외 이름), "where"(앱 코드의 첫 위치, 예: "CamService.startAll:210")}`. 예외 메시지는 넣지 않는다
+  - 비정상 종료 뒤에는 대화상자 없이 바로 다시 시작한다. 그래서 `last_crash`가 있고 `start_reason`이 `restart`이면 스스로 복구한 것이다
 - `hq_enabled`: 과열로 고화질 인코더를 껐으면 false
 - `update_state`, `update_version`, `update_error`: 앱 업데이트 진행(IFC-12)
 - `hq_width`, `hq_height`, `lq_width`, `lq_height`, `fps`: 지금 촬영 파이프라인이 실제로 쓰는 값. 설정한 크기를 지원하지 않아 바꿔 쓰면 바뀐 값이라 `/config`와 다를 수 있다(예: 설정 848×480 → 실제 720×480). 카메라가 꺼져 있으면 null
@@ -454,6 +455,7 @@ sequenceDiagram
 | 2026-12-05 | IFC-12 앱 업데이트 추가: `PUT /update/offer`, `PUT /update/apk`, IFC-05 `update_*` 필드, SSE `update_request`. RPi 담당과 합의(PM 요청, CFG-06) |
 | 2026-12-05 | IFC-07 `focus_af`(지점 초점 AF 방식, 기본 once = 한 번 훑어 맞춘 뒤 고정), IFC-05 `focus_af`·`focus_diag` 추가(실기에서 지점 초점이 움직이지 않는 것처럼 보인 문제, PM 요청) |
 | 2026-12-05 | IFC-05 `device_orientation`: 자세 확정을 센서 시각으로 세고, 센서 묶음을 0.5초로, 유지 판정을 2초에서 1초로 줄여 회전 반응을 약 4.6초에서 약 1.8초로 당김(필드 형식 변화 없음, 사용자 결정) |
+| 2026-12-06 | IFC-05 `start_reason` `restart`의 뜻 넓힘(앱 감시 알람 포함), `last_crash` 뒤 자동 복구 설명. 필드 형식 변화 없음(PM 요청: 0.3.7 비정상 종료 뒤 11시간 멈춤) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |
