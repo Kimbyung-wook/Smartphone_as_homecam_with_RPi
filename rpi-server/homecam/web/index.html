@@ -8,16 +8,18 @@
 <script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="guest">
 <header class="top">
   <h1>홈캠</h1>
   <!-- 공기계가 두 대 이상일 때만 보인다. 이름은 RPi 설정 파일 값 -->
   <select class="cam-pick" id="cam-pick" aria-label="공기계 고르기" hidden></select>
   <button type="button" class="grid-btn" id="grid-btn" aria-pressed="false" hidden>모두 보기</button>
+  <!-- 관리자일 때만(손님 모드). 남은 시간이 지나면 손님으로 돌아간다 -->
+  <span class="admin-pill" id="admin-pill" hidden>관리자 <b id="admin-left"></b><button type="button" id="demote">손님으로</button></span>
   <div class="pills">
     <span class="pill" title="공기계 연결"><span class="dot" id="dot-cam"></span>공기계</span>
-    <span class="pill" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
-    <span class="pill" title="소리"><span class="dot" id="dot-sound"></span>소리</span>
+    <span class="pill pill-det" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
+    <span class="pill pill-det" title="소리"><span class="dot" id="dot-sound"></span>소리</span>
     <span class="pill pill-call" id="pill-call" title="영상통화 허용 남은 시간" hidden>통화 허용 <b id="call-left"></b></span>
   </div>
 </header>
@@ -46,6 +48,13 @@
     <div class="callbar">
       <button type="button" class="primary" id="call-start" disabled>영상통화</button>
       <span class="hint" id="call-hint">SmartThings에서 "영상통화 허용"을 켜면 1분 동안 걸 수 있습니다</span>
+    </div>
+
+    <!-- 손님일 때만 보인다(손님 모드): 영상통화·타임라인·이벤트 자리 -->
+    <div class="guest-bar" id="guest-bar">
+      <svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+      <span id="guest-bar-text">녹화·영상통화·설정·상태는 관리자 암호가 필요합니다</span>
+      <button type="button" id="guest-bar-btn">관리자로</button>
     </div>
 
     <div class="timeline-wrap">
@@ -102,6 +111,16 @@
       <button type="button" class="primary" id="settings-save" disabled>저장</button>
     </div>
   </section>
+
+  <dialog id="elevate-dialog" class="notice">
+    <form id="elevate-form">
+      <h2>관리자 암호</h2>
+      <p class="note">녹화·영상통화·설정·상태는 관리자만 씁니다. 맞게 넣으면 이 기기에서 30분 동안 관리자입니다. 틀리면 로그아웃됩니다.</p>
+      <input type="password" id="elevate-pw" autocomplete="current-password" aria-label="관리자 암호" maxlength="1024">
+      <p class="note elevate-msg" id="elevate-msg" role="status"></p>
+      <div class="form-actions"><button type="button" id="elevate-cancel">취소</button><button type="submit" class="primary">확인</button></div>
+    </form>
+  </dialog>
 
   <dialog id="mismatch-dialog" class="notice">
     <h2>공기계가 다른 값으로 촬영 중입니다</h2>
@@ -168,8 +187,8 @@
 
 <nav class="tabs">
   <button type="button" class="on" data-tab="view">보기</button>
-  <button type="button" data-tab="settings">설정</button>
-  <button type="button" data-tab="status">상태</button>
+  <button type="button" data-tab="settings"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>설정</button>
+  <button type="button" data-tab="status"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>상태</button>
 </nav>
 <script src="/app.js"></script>
 </body>

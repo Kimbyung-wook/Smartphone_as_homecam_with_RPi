@@ -5,6 +5,9 @@
 - 로그아웃한 세션 목록은 <state_dir>/revoked.json 에 둔다(재시작 뒤에도 무효 유지)
 - "다른 기기 모두 로그아웃"은 무작위 키를 새로 만든다(잃어버린 스마트폰의 세션 끊기)
 - scrypt 는 한 번에 하나만 돈다(동시 로그인으로 메모리가 모자라지 않게, SECR-05)
+- 손님 모드: 쿠키 안에 역할(g 손님 / a 관리자)과 관리자 만료 시각을 넣고 서명이 모든 칸을 덮는다.
+  관리자 암호 해시도 서명 키에 넣어, 두 암호 중 하나만 바꿔도 모든 쿠키가 무효가 된다.
+  예전 세 칸 쿠키(만료.nonce.서명)는 손님으로 본다
 """
 
 from __future__ import annotations
@@ -81,8 +84,10 @@ class Sessions:
     - state_dir 이 있으면 무작위 키를 파일에 두어 재시작해도 로그인이 유지된다
     - state_dir 이 없으면(이 PC 시험) 메모리에만 둔다"""
 
-    def __init__(self, password_hash: str, days: int, clock=time.time, state_dir: Path | None = None):
+    def __init__(self, password_hash: str, days: int, clock=time.time, state_dir: Path | None = None,
+                 admin_hash: str = ""):
         self.password_hash = password_hash
+        self.admin_hash = admin_hash
         self.max_age = days * 86400
         self.clock = clock
         self.dir = Path(state_dir) if state_dir else None
@@ -122,7 +127,9 @@ class Sessions:
         return raw
 
     def _derive(self) -> bytes:
-        return hmac.new(self._rand, b"homecam-session\0" + self.password_hash.encode(), hashlib.sha256).digest()
+        extra = b"\0admin\0" + self.admin_hash.encode() if self.admin_hash else b""
+        return hmac.new(self._rand, b"homecam-session\0" + self.password_hash.encode() + extra,
+                        hashlib.sha256).digest()
 
     def rotate(self):
         """다른 기기 모두 로그아웃: 키를 바꾸면 지금까지 낸 쿠키가 모두 무효가 된다."""
@@ -165,8 +172,13 @@ class Sessions:
     def _sign(self, payload: str) -> str:
         return _b64(hmac.new(self.key, payload.encode(), hashlib.sha256).digest())
 
-    def create(self) -> str:
-        payload = f"{int(self.clock()) + self.max_age}.{secrets.token_urlsafe(12)}"
+    def create(self, role: str = "g", admin_until: int = 0, expires: int | None = None) -> str:
+        """새 세션 쿠키. role: g 손님 / a 관리자(admin_until 까지). expires 를 주면 그 만료를 이어 쓴다."""
+        if role not in ("g", "a"):
+            raise ValueError(role)
+        exp = int(expires) if expires else int(self.clock()) + self.max_age
+        adm = int(admin_until) if role == "a" else 0
+        payload = f"{exp}.{secrets.token_urlsafe(12)}.{role}.{adm}"
         return f"{payload}.{self._sign(payload)}"
 
     def valid(self, token: str | None) -> bool:
@@ -174,28 +186,48 @@ class Sessions:
 
     def check(self, token: str | None) -> str:
         """ok / none(쿠키 없음) / bad(서명 틀림·형식 틀림) / expired(만료) / revoked(로그아웃한 세션)."""
+        return self.parse(token)[0]
+
+    def parse(self, token: str | None) -> tuple[str, dict | None]:
+        """(check 결과, 세션 정보). 정보: exp, nonce, role(g/a), admin_until. 예전 세 칸 쿠키는 손님."""
         if not token:
-            return "none"
+            return "none", None
         if len(token) > 200:
-            return "bad"
+            return "bad", None
         parts = token.split(".")
-        if len(parts) != 3:
-            return "bad"
-        payload = f"{parts[0]}.{parts[1]}"
-        if not hmac.compare_digest(self._sign(payload), parts[2]):
-            return "bad"
-        try:
-            if int(parts[0]) <= self.clock():
-                return "expired"
-        except ValueError:
-            return "bad"
+        if len(parts) == 3:
+            exp_s, nonce, sig = parts
+            role, adm_s = "g", "0"
+            payload = f"{exp_s}.{nonce}"
+        elif len(parts) == 5:
+            exp_s, nonce, role, adm_s, sig = parts
+            payload = f"{exp_s}.{nonce}.{role}.{adm_s}"
+        else:
+            return "bad", None
+        if not hmac.compare_digest(self._sign(payload), sig):
+            return "bad", None
+        # 서명이 맞아도 칸 모양을 엄격하게 본다(숫자·역할 값)
+        if not (exp_s.isdigit() and adm_s.isdigit() and role in ("g", "a") and nonce):
+            return "bad", None
+        if role == "g" and adm_s != "0":
+            return "bad", None
+        info = {"exp": int(exp_s), "nonce": nonce, "role": role, "admin_until": int(adm_s)}
+        if info["exp"] <= self.clock():
+            return "expired", info
         with self._lock:
-            return "revoked" if parts[1] in self._revoked else "ok"
+            return ("revoked" if nonce in self._revoked else "ok"), info
+
+    def admin_left(self, info: dict | None) -> int:
+        """관리자 남은 초. 손님이거나 관리자 시간이 끝났으면 0."""
+        if not info or info.get("role") != "a":
+            return 0
+        return max(0, int(info["admin_until"] - self.clock()))
 
     def revoke(self, token: str | None):
         if not self.valid(token):
             return
-        exp, nonce, _ = token.split(".")
+        parts = token.split(".")
+        exp, nonce = parts[0], parts[1]
         with self._lock:
             now = self.clock()
             self._revoked = {k: v for k, v in self._revoked.items() if v > now}
@@ -210,9 +242,12 @@ class LoginLimiter:
     모든 IP를 합쳐 1분에 20회 넘게 틀리면 잠시 모두 막는다(여러 기기에서 오는 시도, SECR-05)."""
 
     def __init__(self, max_attempts: int = 5, lock_s: float = 300, global_max: int = 20,
-                 global_window_s: float = 60, clock=time.monotonic):
+                 global_window_s: float = 60, clock=time.monotonic, max_lock_s: float | None = None):
+        """max_lock_s 를 주면 같은 IP 가 다시 잠길 때마다 잠금 시간을 두 배로 늘린다(그 값까지). 성공하면 처음으로."""
         self.max_attempts = max_attempts
         self.lock_s = lock_s
+        self.max_lock_s = max_lock_s
+        self._strikes: dict[str, int] = {}
         self.global_max = global_max
         self.global_window_s = global_window_s
         self.clock = clock
@@ -240,11 +275,39 @@ class LoginLimiter:
             if n >= self.max_attempts and now >= until:
                 n = 0
             n += 1
-            self._fails[ip] = (n, now + self.lock_s)
+            lock = self.lock_s
+            if self.max_lock_s and n >= self.max_attempts:
+                # 다시 잠길 때마다 두 배(잠금이 걸리는 그 실패에서만 센다)
+                k = self._strikes.get(ip, 0) + (1 if n == self.max_attempts else 0)
+                self._strikes[ip] = k
+                lock = min(self.lock_s * 2 ** max(0, k - 1), self.max_lock_s)
+            elif self.max_lock_s and self._strikes.get(ip):
+                lock = min(self.lock_s * 2 ** self._strikes[ip], self.max_lock_s)   # 풀린 뒤 실패도 넉넉히 기억
+            self._fails[ip] = (n, now + lock)
             if len(self._fails) > 1000:
                 self._fails.clear()
+                self._strikes.clear()
             self._recent.append(now)
+
+    def remaining(self, ip: str) -> int:
+        """이 IP 가 막혀 있으면 남은 초(IP 잠금과 전체 잠금 중 긴 쪽), 아니면 0. 화면 표시용."""
+        with self._lock:
+            now = self.clock()
+            left = 0.0
+            n, until = self._fails.get(ip, (0, 0.0))
+            if n >= self.max_attempts and now < until:
+                left = until - now
+            recent = [t for t in self._recent if t > now - self.global_window_s]
+            if len(recent) >= self.global_max:
+                left = max(left, recent[len(recent) - self.global_max] + self.global_window_s - now)
+            return int(left + 0.999)
+
+    def failures(self, ip: str) -> int:
+        """이 IP 의 지금 연속 실패 횟수(감사 로그용)."""
+        with self._lock:
+            return self._fails.get(ip, (0, 0.0))[0]
 
     def succeeded(self, ip: str):
         with self._lock:
             self._fails.pop(ip, None)
+            self._strikes.pop(ip, None)

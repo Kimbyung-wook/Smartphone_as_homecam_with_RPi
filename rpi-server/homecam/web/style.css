@@ -267,3 +267,20 @@ ul.audit li.deny .what { color: var(--bad); }
 .grid .cell-msg[hidden] { display: none; }
 .grid-more { margin: 0 8px 8px; font-size: 12px; color: var(--muted); }
 body.grid-on #player, body.grid-on .callbar, body.grid-on .timeline-wrap, body.grid-on .events { display: none; }
+
+/* 손님 모드: 손님은 실시간 보기만. 영상통화·타임라인·이벤트·감지 표시·초점 고르기를 숨기고 잠금 줄을 보인다 */
+.guest-bar { display: none; align-items: center; gap: 8px; margin: 10px 16px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 13px; color: var(--muted); }
+.guest-bar span { flex: 1; overflow-wrap: anywhere; }
+.guest-bar button[hidden] { display: none; }
+.lock-ico { display: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -2px; margin-right: 4px; }
+.guest-bar .lock-ico { display: inline-block; flex: none; width: 16px; height: 16px; margin: 0; }
+body.guest .guest-bar { display: flex; }
+body.guest nav.tabs .lock-ico { display: inline-block; }
+body.guest .callbar, body.guest .timeline-wrap, body.guest .events, body.guest .pill-det,
+body.guest #pill-call, body.guest #btn-focus { display: none !important; }
+body.grid-on .guest-bar { display: none; }
+.admin-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.admin-pill[hidden] { display: none; }
+.admin-pill button { min-height: 28px; padding: 2px 8px; font-size: 12px; }
+#elevate-pw { width: 100%; min-height: 40px; font-size: 16px; }
+.elevate-msg { min-height: 1.2em; color: var(--bad); }

@@ -12,6 +12,9 @@ port = 8081
 [web]
 # python3 -m homecam hash-password 로 만든 값
 password_hash = ""
+# 관리자 암호(손님 모드) 해시. 웹 암호로 로그인하면 손님(실시간 보기만), 이 암호를 넣으면 30분 동안 관리자.
+# 비어 있으면 모든 세션이 손님이다. sudo sh /opt/homecam/set-admin-password.sh 로 정한다(12자 이상, 웹 암호와 다르게)
+admin_password_hash = ""
 session_days = 30
 
 [tls]

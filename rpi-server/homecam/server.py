@@ -42,6 +42,20 @@ log = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).parent / "web"
 COOKIE = "homecam_session"
 # 공기계 녹화 ID 형식(IFC). 경로 문자(., /)는 받지 않는다(SECR-15)
+# 손님 모드: 손님 세션이 쓸 수 있는 웹 API(메서드, 경로). 여기 없는 경로는 모두 관리자 전용(기본 거부).
+# 새 API 를 만들면 일부러 넣지 않는 한 관리자 전용이 된다.
+# 통화 끊기는 손님도 된다: 관리자 시간이 통화 중에 끝나도 끊을 수 있어야 한다(끊기만 하고 걸지는 못함)
+GUEST_API = frozenset({
+    ("POST", "/api/logout"), ("GET", "/api/cams"), ("GET", "/api/live"),
+    ("GET", "/api/state"), ("HEAD", "/api/state"), ("GET", "/api/view"),
+    ("GET", "/api/ca.crt"), ("POST", "/api/diag"),
+    ("POST", "/api/elevate"), ("POST", "/api/demote"), ("POST", "/api/call/hangup"),
+})
+ADMIN_S = 30 * 60          # 관리자로 올린 뒤 유지 시간(절대). 지나면 손님으로 내려간다
+ADMIN_SESSION_FAILS = 1    # 한 세션에서 관리자 암호를 이만큼 틀리면 그 세션을 끊는다(사용자 결정: 한 번)
+# 손님용 /api/state 에 남기는 공기계 값(실시간 보기에 필요한 것만). 배터리·앱·기종·OTA·감지 이력 등은 뺀다
+GUEST_CAMERA_KEYS = ("ok", "record_audio", "upright_rotation", "orientation_state")
+GUEST_CAMS_KEYS = ("id", "name", "ok", "rot")
 MEDIA_ID = re.compile(r"^(lq|hq)_\d{1,16}_\d{1,16}(_(m|s|ms)_\d{1,16})?$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
@@ -143,8 +157,20 @@ class App:
         self.cfg = cfg
         self.state = state or State(cfg.hold_s, cfg.camera_timeout_s, cfg.call_allow_s)
         self.sessions = Sessions(cfg.password_hash or "unset", cfg.session_days,
-                                 state_dir=Path(cfg.state_dir) if cfg.state_dir else None)
+                                 state_dir=Path(cfg.state_dir) if cfg.state_dir else None,
+                                 admin_hash=cfg.admin_password_hash)
         self.limiter = LoginLimiter()
+        # 관리자 암호 시도 제한(로그인과 따로): IP 5회면 15분 잠금, 다시 잠길 때마다 두 배(최대 24시간),
+        # 전체 15분에 10회. 세션은 연속 3회 틀리면 끊는다
+        self.admin_limiter = LoginLimiter(max_attempts=5, lock_s=900, global_max=10, global_window_s=900,
+                                          max_lock_s=86400)
+        self.admin_fails: dict[str, int] = {}
+        self.call_nonce: str | None = None   # 마지막으로 영상통화를 건 세션(손님이 된 뒤에도 그 세션만 끊을 수 있게)
+        if cfg.admin_password_hash:
+            log.info("손님 모드 켜짐: 웹 암호는 손님(실시간 보기), 관리자 암호로 30분 동안 관리자")
+        else:
+            log.warning("손님 모드: 관리자 암호가 없어 모든 웹 세션이 손님입니다(녹화·통화·설정·상태를 쓸 수 없음). "
+                        "복구: sudo sh /opt/homecam/set-admin-password.sh 로 암호를 넣으면 다시 시작합니다")
         self.login_lock = threading.Lock()   # 차단 확인 → 비밀번호 확인 → 실패 기록을 한 번에 하나씩
         self.hub_nonces = HubNonces()
         self.hub_rejects = HubRejects()   # 웹 상태 경고용: 최근에 거절한 허브 요청(IP 는 로그인한 화면에만)
@@ -210,7 +236,8 @@ class App:
         hub_self, hub_empty = self.hub_allow_check()
         self.audit.write("server_start", version=self.version.get("version"), cfg=cfg_hash,
                          cfg_changed=cfg_changed, ntp=ntp_synced(),
-                         hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None)
+                         hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None,
+                         guest_mode="on" if self.cfg.admin_password_hash else "no_admin_password")
         for u in self.units.values():
             u.ota.reload(force=True)
         for u in self.units.values():
@@ -337,8 +364,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- 감사 로그 ----------
     def audit(self, ev: str, **fields):
-        """이 요청의 출발지·포트 종류와 함께 감사 로그에 남긴다. 토큰·비밀번호·쿠키 값은 넘기지 않는다."""
+        """이 요청의 출발지·포트 종류와 함께 감사 로그에 남긴다. 토큰·비밀번호·쿠키 값은 넘기지 않는다.
+        웹 요청은 세션 역할(guest/admin)을 같이 남긴다(손님 모드)."""
         port = "hub" if getattr(self, "path", "").startswith("/hub/") else "web"
+        role = getattr(self, "role", None)
+        if port == "web" and role and "role" not in fields:
+            fields["role"] = role
         self.app.audit.write(ev, self.client_ip, port=port, **fields)
 
     def audit_once(self, key: tuple, window_s: float, ev: str, **fields):
@@ -617,12 +648,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(403, {"ok": False})
         if path == "/api/login" and method == "POST":
             return self.login()
-        why = app.sessions.check(self.session_token())
+        why, info = app.sessions.parse(self.session_token())
         if why != "ok":
             # 로그인 없이 온 요청(none)과 만료·위조·로그아웃한 쿠키. 같은 곳·같은 이유는 10분에 한 번만
             self.audit_once(("session", why), 600, "no_session" if why == "none" else f"session_{why}",
                             path=path, ua=self.ua)
             return self.send_json(401, {"ok": False, "login": True})
+        # 손님 모드: 역할은 서명된 쿠키 안의 값만 본다(쿼리·헤더·본문의 역할 값은 보지 않음).
+        # 관리자 암호가 없으면 모두 손님. 관리자 시간이 지난 쿠키는 손님으로 본다
+        self.sess = info
+        self.admin_left_s = app.sessions.admin_left(info) if app.cfg.admin_password_hash else 0
+        self.role = "admin" if self.admin_left_s > 0 else "guest"
+        if info["role"] == "a" and self.role == "guest":
+            self.audit_once(("admin_expired", info["nonce"]), 86400, "admin_expired", sid=self.sid)
+        if (method, path) not in GUEST_API and self.role != "admin":
+            where = re.sub(r"^(/api/(?:media|thumb)/).*", r"\1*", path)[:80]
+            self.audit_once(("role_denied", self.sid, method, where), 600, "role_denied", sid=self.sid,
+                            method=method, path=where)
+            return self.send_json(403, {"ok": False, "elevate": True, "admin_set": bool(app.cfg.admin_password_hash),
+                                        "error": "관리자 암호가 필요합니다"})
+        if path == "/api/elevate" and method == "POST":
+            return self.elevate()
+        if path == "/api/demote" and method == "POST":
+            return self.demote()
         # 공기계 고르기(cam 인자, 모든 API). 없으면 첫 공기계
         cid = self.query.get("cam", [None])[0]
         self.unit = app.unit(cid)
@@ -638,7 +686,8 @@ class Handler(BaseHTTPRequestHandler):
             # 다른 기기 모두 로그아웃(잃어버린 스마트폰 등, SECR-07). 이 기기는 새 쿠키로 계속 쓴다
             self.read_body(1024)
             app.sessions.rotate()
-            token = app.sessions.create()
+            # 이 기기는 지금 역할(관리자)과 관리자 만료를 그대로 이어 쓴다
+            token = app.sessions.create("a", info["admin_until"], info["exp"])
             self.audit("logout_others", sid=session_id(token), ua=self.ua)
             log.warning("다른 기기 모두 로그아웃")
             return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
@@ -658,7 +707,17 @@ class Handler(BaseHTTPRequestHandler):
             u = self.unit
             st = app.state.web_status(u.state.camera)
             view = u.view.get(st["camera"].get("upright_rotation"))
-            return self.send_json(200, {**st, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
+            role = {"role": self.role, "admin_left_s": self.admin_left_s,
+                    "admin_set": bool(app.cfg.admin_password_hash)}
+            if self.role != "admin":
+                role["admin_lock_s"] = app.admin_limiter.remaining(self.client_ip)   # 관리자 시도 잠김(화면 표시)
+            if self.role != "admin":
+                # 손님: 실시간 보기에 필요한 값만. 감지(재실 추정)·배터리·앱·기종·OTA·허브·통화 허용·거절 정보는 뺀다
+                return self.send_json(200, {
+                    **role, "cam": u.id, "view": view, "web_build": app.web_build, "camera_ok": st["camera_ok"],
+                    "cams": [{k: c[k] for k in GUEST_CAMS_KEYS} for c in self.cams()],
+                    "camera": {k: st["camera"][k] for k in GUEST_CAMERA_KEYS if k in st["camera"]}})
+            return self.send_json(200, {**st, **role, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
                                         "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,
                                         "cam_reject": u.cam.reject_info(),
                                         "hub_reject": app.hub_rejects.info()})
@@ -721,6 +780,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.call_offer()
         if path == "/api/call/hangup" and method == "POST":
             self.read_body(1024)
+            if self.role != "admin" and self.sess["nonce"] != app.call_nonce:
+                # 손님은 자기 세션이 건 통화만 끊는다(관리자 시간이 통화 중에 끝난 경우)
+                return self.send_json(403, {"ok": False, "elevate": True, "error": "관리자 암호가 필요합니다"})
             if "cam" not in self.query and app.call_cam in app.units:
                 self.unit = app.units[app.call_cam]   # cam 을 주지 않으면 마지막으로 통화를 건 공기계
             self.audit("call_hangup", sid=self.sid, cam=self.cam_field)
@@ -761,9 +823,80 @@ class Handler(BaseHTTPRequestHandler):
             self.audit("login_fail", ua=self.ua, ms_taken=int((time.monotonic() - t0) * 1000))
             return self.send_json(401, {"ok": False, "error": "비밀번호가 맞지 않습니다"})
         token = app.sessions.create()
-        self.audit("login_ok", sid=session_id(token), ua=self.ua)
+        self.audit("login_ok", sid=session_id(token), ua=self.ua, role="guest")
         self.warm_live()
         self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})
+
+    def elevate(self):
+        """관리자로 올리기(손님 모드). 유효한 손님 세션에서만. 성공하면 새 nonce 의 관리자 쿠키를 주고
+        이전 쿠키는 무효로 한다(세션 고정 방지). 관리자 시간은 ADMIN_S(절대)."""
+        app = self.app
+        ip = self.client_ip
+        body = self.read_json(4096)
+        if body is None:
+            return
+        old = self.session_token()
+        if self.role == "admin":
+            return self.send_json(200, {"ok": True, "admin_left_s": self.admin_left_s})
+        if not app.cfg.admin_password_hash:
+            log.warning("관리자 암호가 없어 관리자로 올릴 수 없습니다(set-admin-password.sh)")
+            self.audit_once(("elevate_unset",), 600, "elevate_fail", sid=self.sid, why="unset", ua=self.ua)
+            return self.send_json(403, {"ok": False, "admin_set": False, "error": "관리자 암호가 정해지지 않았습니다"})
+        nonce = self.sess["nonce"]
+        fails = 0
+        before = app.admin_limiter.failures(ip)   # 이 주소의 직전 연속 실패 횟수(맞혀 낸 흔적, 감사 로그)
+        with app.login_lock:   # 로그인과 같은 잠금: scrypt 는 한 번에 하나만
+            why = app.admin_limiter.blocked(ip)
+            if why is None:
+                pw = body.get("password")
+                ok = isinstance(pw, str) and 0 < len(pw) <= 1024 and verify_password(pw, app.cfg.admin_password_hash)
+                if ok:
+                    app.admin_limiter.succeeded(ip)
+                    app.admin_fails.pop(nonce, None)
+                else:
+                    app.admin_limiter.failed(ip)
+                    if len(app.admin_fails) > 1000:
+                        app.admin_fails.clear()
+                    fails = app.admin_fails[nonce] = app.admin_fails.get(nonce, 0) + 1
+        if why is not None:
+            left = app.admin_limiter.remaining(ip)
+            if self.app.audit.once(("admin_lock_log", ip, why), 60):
+                log.warning("관리자 암호 시도 잠김(%s, %d초 남음): %s", "전체" if why == "global" else "IP", left, ip)
+            self.audit_once(("elevate429", why), 60, "elevate_blocked", sid=self.sid, why=f"locked_{why}",
+                            lock_s=left, ua=self.ua)
+            return self.send_json(429, {"ok": False, "lock_s": left, "error": "잠시 뒤에 다시 시도하세요"})
+        if not ok:
+            log.warning("관리자 암호 틀림: %s", ip)
+            self.audit("elevate_fail", sid=self.sid, why="wrong", fails=fails, ua=self.ua)
+            if fails >= ADMIN_SESSION_FAILS:
+                app.sessions.revoke(old)
+                app.admin_fails.pop(nonce, None)
+                self.audit("elevate_session_revoked", sid=self.sid, why="locked_session", fails=fails, ua=self.ua)
+                return self.send_json(401, {"ok": False, "login": True, "why": "admin_wrong",
+                                            "error": "관리자 암호가 틀려 로그아웃되었습니다"},
+                                      {"Set-Cookie": self.cookie("", 0)})
+            return self.send_json(403, {"ok": False, "error": "관리자 암호가 맞지 않습니다",
+                                        "left": ADMIN_SESSION_FAILS - fails})
+        until = int(app.sessions.clock()) + ADMIN_S
+        token = app.sessions.create("a", until, self.sess["exp"])
+        app.sessions.revoke(old)
+        self.audit("elevate_ok", sid=self.sid, new_sid=session_id(token), fails=before, ua=self.ua)
+        log.info("관리자로 올림: %s", ip)
+        self.send_json(200, {"ok": True, "admin_left_s": ADMIN_S},
+                       {"Set-Cookie": self.cookie(token, max(0, self.sess["exp"] - int(app.sessions.clock())))})
+
+    def demote(self):
+        """손님으로 내리기. 새 손님 쿠키를 주고 관리자 쿠키는 무효로 한다."""
+        app = self.app
+        self.read_body(1024)
+        if self.sess["role"] != "a":
+            return self.send_json(200, {"ok": True})
+        old = self.session_token()
+        token = app.sessions.create("g", 0, self.sess["exp"])
+        app.sessions.revoke(old)
+        self.audit("demote", sid=self.sid, new_sid=session_id(token))
+        self.send_json(200, {"ok": True},
+                       {"Set-Cookie": self.cookie(token, max(0, self.sess["exp"] - int(app.sessions.clock())))})
 
     def warm_live(self):
         """웹 화면이 곧 실시간 영상(기본 저화질)을 요청한다. 공기계 연결을 미리 시작한다(첫 화면 단축)."""
@@ -1016,6 +1149,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(sdp, str) or len(sdp) > 60_000:
             return self.send_json(400, {"ok": False})
         self.app.call_cam = self.unit.id
+        self.app.call_nonce = self.sess["nonce"]
         status = self.cam_json("POST", "/call/offer", {"sdp": sdp})
         self.audit("call_start", sid=self.sid, result=status, cam=self.cam_field)
 

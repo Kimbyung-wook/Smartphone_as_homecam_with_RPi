@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import logging
+import os
 import secrets
 import signal
 import sys
@@ -12,7 +13,53 @@ import threading
 
 from . import config as config_mod
 from . import version
-from .auth import hash_password
+from .auth import hash_password, verify_password
+
+ADMIN_PW_MIN = 12
+
+
+def set_admin_hash(path: str, new_hash: str) -> None:
+    """설정 파일 [web] 의 admin_password_hash 를 바꾼다(없으면 password_hash 줄 뒤에 넣는다). 다른 줄은 그대로."""
+    import re
+    import tomllib
+    text = open(path, encoding="utf-8").read()
+    line = f'admin_password_hash = "{new_hash}"'
+    m = re.search(r"(?m)^\[web\][ \t]*\r?\n(.*?)(?=^\[|\Z)", text, re.S)
+    if not m:
+        raise ValueError("[web] 표가 없습니다")
+    body = m.group(1)
+    if re.search(r"(?m)^admin_password_hash\s*=", body):
+        body = re.sub(r"(?m)^admin_password_hash\s*=.*$", lambda _: line, body, count=1)
+    elif re.search(r"(?m)^password_hash\s*=.*$", body):
+        body = re.sub(r"(?m)^(password_hash\s*=.*)$",
+                      lambda mm: mm.group(1) + "\n# 관리자 암호(손님 모드). sudo sh /opt/homecam/set-admin-password.sh 로 바꾼다\n" + line,
+                      body, count=1)
+    else:
+        body = line + "\n" + body
+    out = text[:m.start(1)] + body + text[m.end(1):]
+    if tomllib.loads(out)["web"].get("admin_password_hash") != new_hash:
+        raise ValueError("설정 파일에 넣지 못했습니다")
+    # 임시 파일은 처음부터 0640 으로 만들고 원래 파일의 소유자·그룹을 맞춘 뒤 바꾼다(토큰·해시가 잠시라도 0644 로 열리지 않게)
+    tmp = path + ".tmp"
+    try:
+        os.unlink(tmp)   # 지난번에 남은 것
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o640)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(out)
+        os.chmod(tmp, 0o640)   # umask 와 상관없이
+        if hasattr(os, "chown"):
+            st = os.stat(path)
+            os.chown(tmp, st.st_uid, st.st_gid)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def main(argv=None) -> int:
@@ -29,7 +76,38 @@ def main(argv=None) -> int:
     s.add_argument("--dev", action="store_true", help="필수 비밀값이 비어 있어도 실행(이 PC 시험용)")
     sub.add_parser("hash-password", help="웹 로그인 비밀번호 해시 만들기")
     sub.add_parser("gen-token", help="허브·공기계용 무작위 토큰 만들기")
+    a = sub.add_parser("set-admin-password", help="관리자 암호(손님 모드) 정하기·바꾸기. 설정 파일에 해시를 쓴다")
+    a.add_argument("--config", required=True)
     args = ap.parse_args(argv)
+
+    if args.cmd == "set-admin-password":
+        import tomllib
+        try:
+            web = tomllib.load(open(args.config, "rb")).get("web", {})
+        except (OSError, ValueError) as e:
+            print(f"설정 파일을 읽지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        web_hash = str(web.get("password_hash", ""))
+        if not web_hash:
+            print("웹 암호(web.password_hash)를 먼저 정하세요", file=sys.stderr)
+            return 2
+        pw = getpass.getpass(f"관리자 암호({ADMIN_PW_MIN}자 이상): ")
+        if len(pw) < ADMIN_PW_MIN:
+            print(f"{ADMIN_PW_MIN}자 이상으로 정하세요", file=sys.stderr)
+            return 2
+        if getpass.getpass("한 번 더: ") != pw:
+            print("두 번 입력한 값이 다릅니다", file=sys.stderr)
+            return 2
+        if verify_password(pw, web_hash):
+            print("웹(손님) 암호와 같습니다. 다른 암호로 정하세요", file=sys.stderr)
+            return 2
+        try:
+            set_admin_hash(args.config, hash_password(pw))
+        except (OSError, ValueError) as e:
+            print(f"저장하지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        print("관리자 암호를 저장했습니다. 홈캠을 다시 시작하면 적용되고, 모든 기기가 다시 로그인해야 합니다")
+        return 0
 
     if args.cmd == "hash-password":
         pw = getpass.getpass("비밀번호: ")

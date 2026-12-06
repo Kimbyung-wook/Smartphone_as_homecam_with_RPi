@@ -25,7 +25,8 @@
 ### 1.1 웹 API
 | 경로 | 내용 |
 |---|---|
-| `POST /api/login`, `POST /api/logout` | 로그인(비밀번호 하나) |
+| `POST /api/login`, `POST /api/logout` | 로그인(웹 비밀번호). 로그인한 세션은 손님 |
+| `POST /api/elevate`, `POST /api/demote` | 관리자 암호로 관리자 되기(30분), 손님으로 돌아가기. 손님이 관리자 전용 API를 부르면 403 `elevate: true`(5.13) |
 | `GET /api/state`, `GET /api/system` | 감지·공기계 상태, RPi 상태(버전·빌드 일자, HTTPS 인증서 남은 날, CA 지문 포함) |
 | `GET /api/ca.crt` | 스마트폰에 설치할 공개 CA 인증서 내려받기(로그인 뒤에만) |
 | `GET /api/timeline?from=&to=` | 저화질 구간과 고화질 이벤트(최대 2일 범위) |
@@ -338,6 +339,7 @@ sudo nano /etc/homecam/config.toml
 | 위치 | 넣을 값 |
 |---|---|
 | `[web] password_hash` | `hash-password` 결과 |
+| `[web] admin_password_hash` | 직접 고치지 않는다. `set-admin-password.sh`로 넣는다(5.13). `[web]` 밖에 두면 서버가 시작하지 않는다 |
 | `[hub] allow` | `["<SmartThings 허브 IP>"]`(5.2절에서 고정한 허브 주소 하나). [hub] allow에는 SmartThings 허브의 IP를 적는다(RPi 자신의 IP가 아님). 틀리면 허브 조회가 403으로 거부되고 연결 이상이 열린다 |
 | `[hub] token` | 허브용 토큰. SmartThings 드라이버 설정 `hubToken`에도 같은 값 |
 | `[camera] base_url` | `http://<공기계 주소>:8080` |
@@ -497,6 +499,27 @@ sudo sh /opt/homecam/publish-apk.sh ~/homecam-app.apk <버전 예: 0.4.0>
 - 멈추기: `sudo sh /opt/homecam/publish-apk.sh --remove`
 - 로그: `sudo journalctl --namespace=homecam -f`에서 "앱 업데이트"
 - 이 PC 시험: camsim은 `/update/offer`, `/update/apk`를 앱과 같은 규칙으로 받는다. 승인은 `POST /sim/update-approve`(X-Cam-Token)로 흉내 낸다
+
+### 5.13 손님 모드(관리자 암호)
+- 웹 비밀번호로 로그인하면 손님이다. 손님은 실시간 보기·소리·공기계 고르기·격자만 쓴다
+- 녹화·영상통화·설정·상태는 관리자 암호를 넣어야 쓴다. 관리자는 30분 뒤 손님으로 돌아간다
+  - 관리자 암호를 한 번이라도 틀리면 그 세션은 바로 로그아웃된다(다시 로그인부터)
+  - 같은 주소에서 5번 틀리면 15분 잠기고, 다시 잠길 때마다 두 배(최대 하루). 잠긴 동안 손님 화면에 남은 시간이 보인다
+- 관리자 암호 정하기·바꾸기(RPi에서, 사용자가 직접 입력)
+
+```powershell
+sudo sh /opt/homecam/set-admin-password.sh
+```
+
+  - 12자 이상, 웹 비밀번호와 달라야 한다. 설정 파일에는 해시만 들어간다
+  - 바꾸면 모든 기기가 다시 로그인해야 한다
+  - 바꾸기 전 설정은 `/root/homecam-config.admin.<시각>.bak`(권한 600)에 두고, 이 백업은 최근 2개만 남긴다
+- 관리자 암호가 비어 있으면 모두 손님이고 관리자로 올릴 수 없다
+  - 서버 시작 로그에 경고가 남고, 손님 화면에 위 명령이 보인다. 명령으로 암호를 넣으면 서비스가 다시 시작한다
+- 배포 순서(옛 판에서 올릴 때)
+  - 새 판 코드를 RPi에 복사한다(5.4)
+  - 저장소 사본에서 `sudo sh deploy/set-admin-password.sh`로 암호를 먼저 넣는다
+  - `install.sh`를 실행한다. 관리자 암호가 비어 있으면 `install.sh`가 안내를 내고 멈춘다
 
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)

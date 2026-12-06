@@ -15,6 +15,16 @@ LAN=${HOMECAM_LAN:?"HOMECAM_LAN 에 집 네트워크 대역(CIDR)을 넣으세�
 [ "$(id -u)" = 0 ] || { echo "sudo 로 실행하세요"; exit 1; }
 python3 -c 'import sys; assert sys.version_info >= (3, 11)' || { echo "python3 3.11 이상이 필요합니다"; exit 1; }
 
+# 손님 모드: 이미 쓰던 설정에 관리자 암호가 없으면 아무것도 바꾸기 전에 멈춘다(관리자 기능을 쓸 수 없게 되므로).
+# 새로 설치(설정 파일 없음)는 계속하고, 끝에 안내한다
+if [ -f /etc/homecam/config.toml ] && ! python3 -c '
+import sys, tomllib
+sys.exit(0 if tomllib.load(open("/etc/homecam/config.toml", "rb")).get("web", {}).get("admin_password_hash") else 1)'; then
+  echo "관리자 암호가 아직 없습니다(손님 모드). 먼저 정한 뒤 다시 실행하세요:"
+  echo "  sudo sh $SRC/deploy/set-admin-password.sh"
+  exit 1
+fi
+
 id homecam >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin homecam
 
 # 코드
@@ -25,6 +35,8 @@ find /opt/homecam -name '__pycache__' -prune -exec rm -rf {} +
 install -m 0755 "$SRC/deploy/make-certs.sh" /opt/homecam/make-certs.sh
 # 공기계 앱 업데이트(OTA) 올리기: sudo sh /opt/homecam/publish-apk.sh <APK> <버전>
 install -m 0755 "$SRC/deploy/publish-apk.sh" /opt/homecam/publish-apk.sh
+# 관리자 암호(손님 모드) 바꾸기: sudo sh /opt/homecam/set-admin-password.sh
+install -m 0755 "$SRC/deploy/set-admin-password.sh" /opt/homecam/set-admin-password.sh
 
 # 버전(저장소 루트 VERSION 이 단일 기준)과 빌드 일자(설치한 날)
 if [ -f "$SRC/VERSION" ]; then VER="$SRC/VERSION"; else VER="$SRC/../VERSION"; fi
@@ -45,6 +57,7 @@ if [ ! -f /etc/homecam/config.toml ]; then
     sed -i "0,/^port = 8081\r\?\$/s//port = $HOMECAM_HUB_PORT/" /etc/homecam/config.toml
   fi
   echo "/etc/homecam/config.toml 을 만들었습니다. 비밀번호 해시와 토큰, 허브 IP, [tls] san_ips 를 채우세요."
+  echo "관리자 암호(손님 모드)는 sudo sh /opt/homecam/set-admin-password.sh 로 정하세요."
 fi
 
 # HTTPS 인증서 폴더(TBD-06). 서버 인증서·키는 서비스가 읽고(root:homecam 750),

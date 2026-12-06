@@ -21,6 +21,13 @@ def cfg_of(text):
         return load(p)
 
 
+def load_text(text):
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "c.toml"
+        p.write_text(text, encoding="utf-8")
+        return load(p)
+
+
 class CameraConfigTest(unittest.TestCase):
     def test_single_legacy(self):
         c = cfg_of('[camera]\nbase_url = "http://cam:8080/"\ntoken = "%s"\noffline_after_s = 20\n' % ("c" * 32))
@@ -43,6 +50,54 @@ class CameraConfigTest(unittest.TestCase):
                 cfg_of(text)
             self.assertIn(msg, str(cm.exception))
 
+    def test_admin_hash_only_in_web(self):
+        cam = '[camera]\nbase_url = "http://a:1"\n'
+        self.assertEqual(cfg_of(cam).admin_password_hash, "")
+        good = load_text('[web]\npassword_hash = "x"\nadmin_password_hash = "y"\n' + cam)
+        self.assertEqual(good.admin_password_hash, "y")
+        # [web] 밖(맨 위, 다른 표, [[camera]] 안)에 두면 손님 모드가 꺼진 채로 돌지 않게 시작을 막는다
+        for text in ('admin_password_hash = "y"\n[web]\npassword_hash = "x"\n' + cam,
+                     '[web]\npassword_hash = "x"\n[hub]\nadmin_password_hash = "y"\n' + cam,
+                     '[web]\npassword_hash = "x"\n[[camera]]\nid = "a"\nadmin_password_hash = "y"\n'):
+            with self.assertRaises(ConfigError) as cm:
+                load_text(text)
+            self.assertIn("[web]", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SetAdminPasswordTest(unittest.TestCase):
+    """관리자 암호(손님 모드) 명령: 12자 이상, 웹 암호와 다르게, 설정 [web] 에 해시만 쓴다."""
+
+    def run_cmd(self, path, a, b):
+        import getpass
+        from homecam import __main__ as m
+        it = iter([a, b])
+        old = getpass.getpass
+        getpass.getpass = lambda prompt="": next(it)
+        try:
+            return m.main(["set-admin-password", "--config", str(path)])
+        finally:
+            getpass.getpass = old
+
+    def test_set_admin_password(self):
+        import tempfile
+        import tomllib
+        from pathlib import Path
+        from homecam.auth import hash_password, verify_password
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text((Path(__file__).parent.parent / "config.example.toml").read_text(encoding="utf-8")
+                         .replace('password_hash = ""', f'password_hash = "{hash_password("web-pass-1234567")}"', 1),
+                         encoding="utf-8")
+            self.assertEqual(self.run_cmd(p, "short", "short"), 2)
+            self.assertEqual(self.run_cmd(p, "web-pass-1234567", "web-pass-1234567"), 2)
+            self.assertEqual(self.run_cmd(p, "admin-pass-12345", "admin-pass-1234X"), 2)
+            self.assertEqual(tomllib.loads(p.read_text(encoding="utf-8"))["web"]["admin_password_hash"], "")
+            self.assertEqual(self.run_cmd(p, "admin-pass-12345", "admin-pass-12345"), 0)
+            self.assertEqual(self.run_cmd(p, "admin-pass-67890", "admin-pass-67890"), 0)   # 바꾸기
+            web = tomllib.loads(p.read_text(encoding="utf-8"))["web"]
+            self.assertTrue(verify_password("admin-pass-67890", web["admin_password_hash"]))
+            self.assertTrue(verify_password("web-pass-1234567", web["password_hash"]))       # 웹 암호는 그대로

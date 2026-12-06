@@ -2,6 +2,7 @@
 // 홈캠 웹 화면: 실시간(fMP4·MSE), 저화질 타임라인과 이벤트 꺾쇠, 이벤트 고화질 재생, 영상통화(WebRTC), 설정, 상태.
 
 const $ = (id) => document.getElementById(id);
+const mins = (s) => Math.max(1, Math.ceil(s / 60));   // 남은 초 → 분(올림, 최소 1)
 const MIN = 60 * 1000, HOUR = 60 * MIN;
 // 실시간 재생 위치(VIEW-03). 재생 위치는 받은 끝보다 "버퍼 목표"만큼 뒤에 둔다.
 // 버퍼 목표는 최근 10초 동안 데이터가 온 가장 긴 간격으로 정한다(조각 길이는 공기계가 정함: 0.1~0.5초,
@@ -75,15 +76,94 @@ $("cam-pick").addEventListener("change", (e) => camSel.choose(e.target.value));
 
 async function api(path, opts = {}) {
   const r = await fetch(camSel.url(path), { credentials: "same-origin", ...opts });
-  if (r.status === 401) { location.replace("/login"); throw new Error("login"); }
+  if (r.status === 401) {
+    // 관리자 암호가 틀려 끊긴 경우 로그인 화면에 까닭을 보인다(주소에 넣지 않고 이 탭의 sessionStorage 로)
+    const j = await r.clone().json().catch(() => ({}));
+    if (j.why === "admin_wrong") try { sessionStorage.setItem("homecam.logoutWhy", "admin_wrong"); } catch (_) {}
+    location.replace("/login");
+    throw new Error("login");
+  }
   return r;
 }
 async function apiJson(path, opts) {
   const r = await api(path, opts);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || `오류 ${r.status}`), { status: r.status, code: j.code });
+  if (!r.ok) throw Object.assign(new Error(j.error || `오류 ${r.status}`), { status: r.status, code: j.code, elevate: !!j.elevate });
   return j;
 }
+
+// ---------------- 손님 모드(관리자 암호) ----------------
+// 웹 암호로 로그인하면 손님(실시간 보기·소리·공기계 고르기·격자). 녹화·영상통화·설정·상태는 관리자 암호를 넣어야 쓴다.
+// 역할은 RPi가 서명한 쿠키 안에만 있다(이 화면은 /api/state 의 role 로 알기만 함). 관리자는 30분 뒤 손님으로 돌아간다
+const role = {
+  admin: false, set: true, leftS: 0, lockS: 0, after: null,
+  apply(s) {
+    const was = this.admin;
+    this.admin = s.role ? s.role === "admin" : true;   // 옛 RPi(역할 없음)는 모두 관리자
+    this.set = s.role ? !!s.admin_set : true;
+    this.leftS = s.admin_left_s || 0;
+    document.body.classList.toggle("guest", !this.admin);
+    $("admin-pill").hidden = !(this.admin && s.role);
+    $("admin-left").textContent = `${Math.max(1, Math.ceil(this.leftS / 60))}분`;
+    this.lockS = s.admin_lock_s || 0;   // 관리자 암호를 여러 번 틀려 잠긴 남은 시간(RPi가 알려 줌)
+    $("guest-bar-btn").hidden = !this.set;
+    $("guest-bar-btn").disabled = this.lockS > 0;
+    $("guest-bar-text").textContent = !this.set
+      ? "관리자 암호가 아직 정해지지 않아 실시간 보기만 쓸 수 있습니다. "
+        + "RPi에서 sudo sh /opt/homecam/set-admin-password.sh 로 암호를 넣으면 다시 시작합니다"
+      : this.lockS > 0 ? `관리자 암호를 여러 번 틀려 잠겼습니다(${mins(this.lockS)}분 남음)`
+      : "녹화·영상통화·설정·상태는 관리자 암호가 필요합니다";
+    if (was && !this.admin) this.dropped();
+  },
+  dropped() {   // 관리자 → 손님(시간 끝, 손님으로). 녹화 재생·설정·상태에서 실시간 보기로 돌아온다
+    const view = document.querySelector('nav.tabs button[data-tab="view"]');
+    if (!$("tab-view").classList.contains("on")) view.click();
+    if (player.mode !== "live" && player.mode !== "grid" && !grid.on) player.live();
+  },
+  ask(after) {   // 관리자 암호 창. 맞으면 after() 를 부른다
+    if (!this.set || this.lockS > 0) return;
+    this.after = after || null;
+    $("elevate-pw").value = "";
+    $("elevate-msg").textContent = "";
+    $("elevate-dialog").showModal();
+    $("elevate-pw").focus();
+  },
+  async submit() {
+    const msg = $("elevate-msg");
+    msg.textContent = "확인 중…";
+    let r, j = {};
+    try {
+      r = await api("/api/elevate", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("elevate-pw").value }) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      msg.textContent = e.message === "login" ? "" : "RPi에 연결하지 못했습니다";
+      return;
+    }
+    $("elevate-pw").value = "";
+    if (r.ok) {
+      $("elevate-dialog").close();
+      this.apply({ role: "admin", admin_set: true, admin_left_s: j.admin_left_s || 1800 });
+      pollState();
+      const after = this.after; this.after = null;
+      if (after) after();
+      return;
+    }
+    if (r.status === 429 && j.lock_s) this.apply({ role: "guest", admin_set: this.set, admin_lock_s: j.lock_s });
+    msg.textContent = r.status === 429
+      ? (j.lock_s ? `여러 번 틀려 막혔습니다. ${mins(j.lock_s)}분 뒤에 다시 시도하세요` : "여러 번 틀려 잠시 막혔습니다. 잠시 뒤에 다시 시도하세요")
+      : (j.error || `오류 ${r.status}`);
+  },
+  async demote() {
+    try { await api("/api/demote", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); } catch (_) {}
+    this.apply({ role: "guest", admin_set: this.set, admin_left_s: 0 });
+    pollState();
+  },
+};
+$("elevate-form").addEventListener("submit", (e) => { e.preventDefault(); role.submit(); });
+$("elevate-cancel").addEventListener("click", () => { role.after = null; $("elevate-dialog").close(); });
+$("guest-bar-btn").addEventListener("click", () => role.ask());
+$("demote").addEventListener("click", () => role.demote());
 const pad = (n) => String(n).padStart(2, "0");
 function fmtTime(ms, withSec = true) {
   const d = new Date(ms);
@@ -112,6 +192,7 @@ const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValu
 
 // ---------------- 탭 ----------------
 document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.tab !== "view" && !role.admin) return role.ask(() => b.click());   // 설정·상태는 관리자만
   document.querySelectorAll("nav.tabs button").forEach((x) => x.classList.toggle("on", x === b));
   document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("on", s.id === `tab-${b.dataset.tab}`));
   if (b.dataset.tab === "settings") loadSettings();
@@ -598,6 +679,7 @@ const timeline = {
   },
 
   ensure() {
+    if (!role.admin) return;   // 손님은 녹화 목록을 읽지 않는다(RPi도 403)
     const [a, b] = this.range();
     const now = Date.now();
     for (let c = Math.floor((a - CHUNK / 2) / CHUNK) * CHUNK; c < b + CHUNK / 2; c += CHUNK) {
@@ -900,6 +982,7 @@ async function pollState() {
     if (camSel.id !== want) return;
     grid.sync(camSel.list);
     lastState = s;
+    role.apply(s);
     recMute.update();
     webBuild.check(s.web_build);
     if (s.view) viewRot.apply(s.view);
@@ -1285,6 +1368,7 @@ function renderStatus(s, sys) {
       ["서버 메모리", fmtBytes(sys.server_rss_bytes)],
       ["전압 부족 기록", sys.throttled == null ? null : sys.throttled === "0x0" ? "없음" : sys.throttled],
       ["켜진 시간", sys.uptime_s != null ? `${Math.floor(sys.uptime_s / 86400)}일 ${Math.floor(sys.uptime_s % 86400 / 3600)}시간` : null],
+      ["손님 모드", !lastState?.role ? null : role.set ? "켜짐" : "꺼짐(관리자 암호 없음)"],
     ]);
     if (sys.version) $("app-version").textContent = `홈캠 ${sys.version} · 빌드 ${sys.build_date}`;
     const t = sys.tls || {};
@@ -1877,6 +1961,7 @@ $("settings-save").addEventListener("click", async () => {
     updateSaveBar(e.message === "login" ? "" : e.status === 409
       ? "다른 곳에서 먼저 바꿨습니다. 다시 읽기를 누른 뒤 저장하세요"
       : e.code === "lenses_not_ready" ? "공기계가 렌즈를 시험하는 중입니다. 잠시 뒤 다시 저장하세요"
+      : e.elevate ? "관리자 시간이 끝나 저장하지 못했습니다. 관리자 암호를 다시 넣은 뒤 저장하세요(고친 값은 남아 있음)"
       : `저장하지 못했습니다: ${e.code || e.message}`);
   }
 });

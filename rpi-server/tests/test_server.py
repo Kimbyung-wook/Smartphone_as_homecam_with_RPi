@@ -39,6 +39,10 @@ def wait_for(cond, timeout=5.0):
     return False
 
 
+ADMIN_PW = "admin-pw-for-test-12"
+PW_HASH = hash_password("pw-for-test")
+ADMIN_HASH = hash_password(ADMIN_PW)
+
 class ServerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -47,7 +51,7 @@ class ServerTest(unittest.TestCase):
         cam_srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(cls.fake, CAM_TOKEN))
         cam_srv.daemon_threads = True
         cam_port = start(cam_srv)
-        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=hash_password("pw-for-test"),
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
                          hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
                          camera_base_url=f"http://127.0.0.1:{cam_port}")
         cls.app = App(cls.cfg)
@@ -70,8 +74,15 @@ class ServerTest(unittest.TestCase):
         except ValueError:
             return r.status, raw, r
 
-    def login(self):
+    def login_guest(self):
         s, _, r = self.req("POST", "/api/login", {"password": "pw-for-test"}, {"Content-Type": "application/json"})
+        self.assertEqual(s, 200)
+        return {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+
+    def login(self):
+        """로그인한 뒤 관리자로 올린 쿠키(손님 모드 이전 시험은 모두 관리자 기능을 쓴다)."""
+        ck = self.login_guest()
+        s, _, r = self.req("POST", "/api/elevate", {"password": ADMIN_PW}, {**ck, "Content-Type": "application/json"})
         self.assertEqual(s, 200)
         return {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
 
@@ -606,9 +617,15 @@ class ServerTest(unittest.TestCase):
         ck = self.login()
         js = {**ck, "Content-Type": "application/json"}
         try:
-            self.assertIs(self.req("GET", "/api/config", headers=ck)[1]["record_audio"], True)   # 기본 켬
+            # 공기계(camsim) 중계가 PC 부하로 잠깐 502 를 낼 수 있어(12번에 1번 KeyError) 200 이 올 때까지 기다린다
+            got = {}
+            self.assertTrue(wait_for(lambda: got.update(r=self.req("GET", "/api/config", headers=ck)) or got["r"][0] == 200),
+                            got.get("r", [None])[0])
+            self.assertIs(got["r"][1]["record_audio"], True)   # 기본 켬
             s, j, _ = self.req("PUT", "/api/config", {"record_audio": False}, js)
-            self.assertEqual((s, j["record_audio"]), (200, False))
+            if s == 502:
+                s, j, _ = self.req("PUT", "/api/config", {"record_audio": False}, js)
+            self.assertEqual((s, j.get("record_audio")), (200, False), j)
             self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("record_audio") is False))
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual(ch["record_audio"], [True, False])
@@ -774,6 +791,229 @@ class ServerTest(unittest.TestCase):
         self.assertIn("default-src 'self'", r.getheader("Content-Security-Policy"))
 
 
+class GuestModeTest(unittest.TestCase):
+    """손님 모드: 웹 암호로 로그인하면 손님, 관리자 암호로 그 세션을 관리자로 올린다(30분)."""
+    setUpClass = classmethod(ServerTest.setUpClass.__func__)   # 같은 구성의 서버를 따로 띄운다
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+
+    ADMIN_PATHS = [
+        ("GET", "/api/timeline?from=0&to=1"), ("GET", "/api/media/lq_1_2"), ("HEAD", "/api/media/lq_1_2"),
+        ("GET", "/api/thumb/lq_1_2"), ("POST", "/api/call/offer"), ("GET", "/api/config"), ("PUT", "/api/config"),
+        ("GET", "/api/lenses"), ("GET", "/api/system"), ("GET", "/api/audit"), ("GET", "/api/audit/days"),
+        ("GET", "/api/audit/download"), ("POST", "/api/logout-others"), ("PUT", "/api/view"),
+        ("GET", "/api/no-such-api"),   # 표에 없는 경로는 관리자 전용(기본 거부)
+    ]
+
+    def elevate(self, ck, pw=ADMIN_PW):
+        return self.req("POST", "/api/elevate", {"password": pw}, {**ck, "Content-Type": "application/json"})
+
+    @staticmethod
+    def ck_of(r):
+        return {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+
+    def test_guest_blocked_on_admin_paths(self):
+        ck = self.login_guest()
+        for method, path in self.ADMIN_PATHS:
+            body = {} if method in ("POST", "PUT") else None
+            s, j, _ = self.req(method, path, body, {**ck, "Content-Type": "application/json"})
+            self.assertEqual(s, 403, (method, path))
+            if method != "HEAD":
+                self.assertTrue(j["elevate"], (method, path))
+        # 손님에게 허용한 것
+        for path in ("/api/cams", "/api/state", "/api/view"):
+            self.assertEqual(self.req("GET", path, headers=ck)[0], 200, path)
+        self.assertEqual(self.req("POST", "/api/diag", {"stage": "load"}, {**ck, "Content-Type": "application/json"})[0], 200)
+        # 같은 세션·같은 경로의 거부는 10분에 한 번만 남긴다
+        denied = [x for x in self.app.audit.recent(300) if x["ev"] == "role_denied" and x.get("path") == "/api/media/*"]
+        self.assertEqual(len(denied), 2)   # GET·HEAD 각 한 번(같은 sid)
+        self.assertTrue(all(x["role"] == "guest" for x in denied))
+
+    def test_guest_state_is_reduced(self):
+        ck = self.login_guest()
+        j = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertEqual((j["role"], j["admin_left_s"], j["admin_set"]), ("guest", 0, True))
+        for k in ("recent", "ota", "cam_reject", "hub_reject", "call_ok", "call_enabled", "call_allow_remaining_s",
+                  "motion", "sound", "motion_seq", "hub_last_poll_s"):
+            self.assertNotIn(k, j)
+        self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state"})
+        self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot"})
+        full = self.req("GET", "/api/state", headers=self.login())[1]
+        self.assertEqual(full["role"], "admin")
+        self.assertGreater(full["admin_left_s"], 1790)
+        self.assertIn("recent", full)
+        self.assertIn("app_version", full["camera"])
+
+    def test_elevate_rotates_cookie(self):
+        guest = self.login_guest()
+        s, j, r = self.elevate(guest)
+        self.assertEqual(s, 200)
+        admin = self.ck_of(r)
+        self.assertNotEqual(admin, guest)
+        self.assertEqual(self.req("GET", "/api/state", headers=guest)[0], 401)   # 이전(손님) 쿠키는 무효
+        self.assertEqual(self.req("GET", "/api/system", headers=admin)[0], 200)
+        ok = [x for x in self.app.audit.recent(50) if x["ev"] == "elevate_ok"][0]
+        self.assertTrue(ok["new_sid"] and ok["sid"] and ok["sid"] != ok["new_sid"])
+        # 손님으로 내리기: 새 손님 쿠키, 관리자 쿠키는 무효
+        s, _, r = self.req("POST", "/api/demote", {}, {**admin, "Content-Type": "application/json"})
+        self.assertEqual(s, 200)
+        guest2 = self.ck_of(r)
+        self.assertEqual(self.req("GET", "/api/system", headers=admin)[0], 401)
+        self.assertEqual(self.req("GET", "/api/system", headers=guest2)[0], 403)
+        self.assertEqual(self.req("GET", "/api/state", headers=guest2)[1]["role"], "guest")
+        self.assertTrue([x for x in self.app.audit.recent(50) if x["ev"] == "demote"])
+
+    def test_tampered_and_old_cookies(self):
+        sess = self.app.sessions
+        guest = self.login_guest()["Cookie"].split("=", 1)[1]
+        exp, nonce, role, adm, sig = guest.split(".")
+        forged = f"{exp}.{nonce}.a.{int(time.time()) + 1800}.{sig}"
+        self.assertEqual(self.req("GET", "/api/state", headers={"Cookie": f"homecam_session={forged}"})[0], 401)
+        # 예전(세 칸) 쿠키는 손님: 실시간 상태는 되고 관리자 경로는 403
+        payload = f"{exp}.{nonce}x"
+        old = {"Cookie": f"homecam_session={payload}.{sess._sign(payload)}"}
+        self.assertEqual(self.req("GET", "/api/state", headers=old)[1]["role"], "guest")
+        self.assertEqual(self.req("GET", "/api/system", headers=old)[0], 403)
+        # 쿼리·헤더로 역할을 주어도 무시한다
+        self.assertEqual(self.req("GET", "/api/system?role=admin", headers={**old, "X-Role": "admin"})[0], 403)
+
+    def test_admin_expires_to_guest(self):
+        sess = self.app.sessions
+        tok = sess.create("a", int(time.time()) - 1)
+        ck = {"Cookie": f"homecam_session={tok}"}
+        self.assertEqual(self.req("GET", "/api/system", headers=ck)[0], 403)
+        j = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertEqual((j["role"], j["admin_left_s"]), ("guest", 0))
+        self.assertTrue([x for x in self.app.audit.recent(50) if x["ev"] == "admin_expired"])
+
+    def test_wrong_admin_password_revokes_session(self):
+        ck = self.login_guest()
+        s, j, r = self.elevate(ck, "wrong-password-xx")   # 한 번만 틀려도 그 세션은 끊는다
+        self.assertEqual((s, j["why"]), (401, "admin_wrong"))
+        self.assertIn("Max-Age=0", r.getheader("Set-Cookie"))
+        self.assertEqual(self.req("GET", "/api/state", headers=ck)[0], 401)   # 세션이 끊겼다
+        evs = [x["ev"] for x in self.app.audit.recent(20)]
+        self.assertGreater(evs.index("elevate_fail"), evs.index("elevate_session_revoked"))   # 최근 것이 앞: 틀림 → 끊김 순서
+        # 다시 로그인하면 손님으로는 쓸 수 있다(주소 제한은 따로 센다)
+        self.assertEqual(self.req("GET", "/api/state", headers=self.login_guest())[1]["role"], "guest")
+        self.app.admin_limiter.succeeded("127.0.0.1")
+        # 맞는 암호라도 /api/login 으로는 관리자가 되지 않는다
+        s, _, r = self.req("POST", "/api/login", {"password": ADMIN_PW}, {"Content-Type": "application/json"})
+        self.assertEqual(s, 401)
+
+    def test_ip_limit_429(self):
+        lim = self.app.admin_limiter
+        for _ in range(5):
+            lim.failed("127.0.0.1")
+        try:
+            ck = self.login_guest()
+            s, _, _ = self.elevate(ck)
+            self.assertEqual(s, 429)
+            self.assertTrue([x for x in self.app.audit.recent(20) if x["ev"] == "elevate_blocked"])
+        finally:
+            lim.succeeded("127.0.0.1")
+            lim._recent.clear()
+
+    def test_logout_others_keeps_admin(self):
+        admin = self.login()
+        s, _, r = self.req("POST", "/api/logout-others", {}, {**admin, "Content-Type": "application/json"})
+        self.assertEqual(s, 200)
+        me = self.ck_of(r)
+        self.assertEqual(self.req("GET", "/api/system", headers=me)[0], 200)
+        self.assertEqual(self.req("GET", "/api/state", headers=admin)[0], 401)
+
+    def test_guest_other_methods_and_unknown_cam(self):
+        ck = self.login_guest()
+        h = {**ck, "Content-Type": "application/json"}
+        # 표는 (메서드, 경로) 짝으로 본다. 손님 경로라도 다른 메서드는 관리자 전용
+        for method, path in (("PUT", "/api/cams"), ("POST", "/api/state"), ("DELETE", "/api/view"), ("GET", "/api/elevate")):
+            s, j, _ = self.req(method, path, {} if method != "GET" else None, h)
+            self.assertEqual((s, j.get("elevate")), (403, True), (method, path))
+        # GET 허용이 HEAD 까지 열지 않는다(HEAD 는 표에 따로 적은 /api/state 만)
+        for path in ("/api/cams", "/api/view"):
+            self.assertEqual(self.req("HEAD", path, headers=ck)[0], 403, path)
+        self.assertEqual(self.req("HEAD", "/api/state", headers=ck)[0], 200)
+        # 역할 검사가 공기계 고르기보다 먼저: 없는 공기계여도 404 가 아니라 403(공기계 목록을 떠보지 못함)
+        for path in ("/api/system?cam=nope", "/api/timeline?from=0&to=1&cam=nope", "/api/config?cam=zz"):
+            self.assertEqual(self.req("GET", path, headers=ck)[0], 403, path)
+
+    def test_logout_invalidates_admin_cookie(self):
+        admin = self.login()
+        self.assertEqual(self.req("POST", "/api/logout", {}, {**admin, "Content-Type": "application/json"})[0], 200)
+        self.assertEqual(self.req("GET", "/api/system", headers=admin)[0], 401)
+        self.assertEqual(self.req("GET", "/api/state", headers=admin)[0], 401)
+
+    def test_ip_lock_survives_relogin(self):
+        lim = self.app.admin_limiter
+        try:
+            for _ in range(5):
+                lim.failed("127.0.0.1")
+            ck = self.login_guest()   # 새로 로그인해도(새 세션) 주소 잠금은 그대로
+            s, j, _ = self.elevate(ck)
+            self.assertEqual(s, 429)
+            self.assertGreater(j["lock_s"], 800)
+            self.assertGreater(self.req("GET", "/api/state", headers=ck)[1]["admin_lock_s"], 800)
+            blk = [x for x in self.app.audit.recent(20) if x["ev"] == "elevate_blocked"][-1]
+            self.assertEqual(blk["why"], "locked_ip")
+            # 맞는 암호를 넣어도 잠긴 동안은 관리자가 되지 않는다
+            self.assertEqual(self.req("GET", "/api/system", headers=ck)[0], 403)
+        finally:
+            lim.succeeded("127.0.0.1")
+            lim._recent.clear()
+        self.assertEqual(self.req("GET", "/api/state", headers=self.login_guest())[1]["admin_lock_s"], 0)
+
+    def test_elevate_ok_records_fail_count(self):
+        try:
+            self.assertEqual(self.elevate(self.login_guest(), "wrong-password-xx")[0], 401)
+            s, _, r = self.elevate(self.login_guest())   # 다시 로그인해 맞힘
+        finally:
+            self.app.admin_limiter._recent.clear()
+        self.assertEqual(s, 200)
+        ok = [x for x in self.app.audit.recent(50) if x["ev"] == "elevate_ok"][-1]
+        self.assertEqual(ok["fails"], 1)
+        self.assertEqual(self.app.admin_limiter.remaining("127.0.0.1"), 0)   # 성공하면 주소 실패 수도 지움
+
+    def test_guest_hangup_only_own_call(self):
+        app = self.app
+        ck = self.login_guest()
+        nonce = app.sessions.parse(ck["Cookie"].split("=", 1)[1])[1]["nonce"]
+        saved = app.call_nonce
+        try:
+            app.call_nonce = "someone-else"
+            s, j, _ = self.req("POST", "/api/call/hangup", {}, {**ck, "Content-Type": "application/json"})
+            self.assertEqual((s, j.get("elevate")), (403, True))
+            # 관리자 시간이 통화 중에 끝나 손님이 된 그 세션은 자기 통화를 끊을 수 있다
+            app.call_nonce = nonce
+            s, _, _ = self.req("POST", "/api/call/hangup", {}, {**ck, "Content-Type": "application/json"})
+            self.assertNotEqual(s, 403)
+        finally:
+            app.call_nonce = saved
+
+    def test_server_start_guest_mode(self):
+        starts = [x for x in self.app.audit.recent(2000) if x["ev"] == "server_start"]
+        self.assertTrue(starts)
+        self.assertEqual(starts[0]["guest_mode"], "on")
+
+    def test_no_admin_password_means_all_guest(self):
+        cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN,
+                     camera_token=CAM_TOKEN, camera_base_url="http://127.0.0.1:9")
+        app = App(cfg)
+        port = start(make_server(app))
+        def req(method, path, body=None, headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            h = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json", **(headers or {})}
+            c.request(method, path, body=json.dumps(body).encode() if body is not None else None, headers=h)
+            r = c.getresponse()
+            return r.status, json.loads(r.read() or b"{}"), r
+        s, _, r = req("POST", "/api/login", {"password": "pw-for-test"})
+        ck = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
+        self.assertEqual(req("GET", "/api/state", headers=ck)[1]["admin_set"], False)
+        self.assertEqual(req("GET", "/api/system", headers=ck)[0], 403)
+        s, j, _ = req("POST", "/api/elevate", {"password": ""}, ck)
+        self.assertEqual((s, j["admin_set"]), (403, False))
+
+
 class MultiCamTest(unittest.TestCase):
     """공기계 여러 대 1단계(실시간 중계·녹화 목록·재생만 공기계별). 공기계마다 토큰이 다르다."""
 
@@ -789,7 +1029,7 @@ class MultiCamTest(unittest.TestCase):
             urls.append(f"http://127.0.0.1:{start(srv)}")
             cls.fakes.append(fake)
         cams = [CameraConfig("living", "거실", urls[0], CAM_TOKEN), CameraConfig("door", "", urls[1], "d" * 32)]
-        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=hash_password("pw-for-test"),
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
                          hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
                          camera_base_url=urls[0], cameras=cams)
         cls.app = App(cls.cfg)
@@ -799,6 +1039,7 @@ class MultiCamTest(unittest.TestCase):
 
     req = ServerTest.req
     login = ServerTest.login
+    login_guest = ServerTest.login_guest
 
     def test_cams_and_routing(self):
         ck = self.login()

@@ -36,6 +36,8 @@ class Config:
     state_dir: str = ""
     # [web]
     password_hash: str = ""
+    # 관리자 암호(손님 모드). 비어 있으면 모든 세션이 손님이고 관리자로 올릴 수 없다
+    admin_password_hash: str = ""
     session_days: int = 30
     # [tls] 스마트폰 ↔ RPi 웹 HTTPS(TBD-06). 허브 /hub/ 는 HTTP 도 받는다
     tls_enabled: bool = False
@@ -107,6 +109,11 @@ def load(path: str | Path) -> Config:
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"설정 파일 형식 오류: {e}") from e
 
+    # 관리자 암호 해시는 [web] 에만 둔다. 다른 곳에 있으면 손님 모드가 꺼진 채로 도는 것을 막는다
+    for where, tbl in [("맨 위", raw)] + [(k, v) for k, v in raw.items() if k != "web"]:
+        rows = tbl if isinstance(tbl, list) else [tbl]
+        if any(isinstance(r, dict) and "admin_password_hash" in r for r in rows):
+            raise ConfigError(f"admin_password_hash 는 [web] 안에 두어야 합니다({where})")
     s, w, h = (raw.get(k, {}) for k in ("server", "web", "hub"))
     cams = _cameras(raw.get("camera", {}))
     c = raw["camera"][0] if isinstance(raw.get("camera"), list) and raw["camera"] else raw.get("camera", {})
@@ -117,6 +124,7 @@ def load(path: str | Path) -> Config:
         port=int(s.get("port", 8081)),
         state_dir=str(s.get("state_dir") or os.environ.get("STATE_DIRECTORY", "")),
         password_hash=str(w.get("password_hash", "")),
+        admin_password_hash=str(w.get("admin_password_hash", "")),
         session_days=int(w.get("session_days", 30)),
         tls_enabled=bool(tls.get("enabled", False)),
         tls_port=int(tls.get("port", 8443)),

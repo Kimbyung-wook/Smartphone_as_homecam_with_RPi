@@ -270,5 +270,5 @@ def session_id(token: str | None) -> str | None:
     if not token:
         return None
     parts = token.split(".")
-    nonce = parts[1] if len(parts) == 3 else token
+    nonce = parts[1] if len(parts) in (3, 5) else token   # 손님 모드 쿠키는 다섯 칸. 역할이 바뀌면 nonce 도 바뀐다
     return hashlib.sha256(b"homecam-audit\0" + nonce.encode()).hexdigest()[:10]

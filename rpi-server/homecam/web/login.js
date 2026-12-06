@@ -15,6 +15,12 @@ window.addEventListener("load", () => setTimeout(() => {
   } catch (_) { /* 저장할 수 없으면 생략 */ }
 }, 100));
 const loginT0 = performance.now();
+try {   // 관리자 암호가 틀려 로그아웃된 경우(app.js 가 남김). 한 번만 보인다
+  if (sessionStorage.getItem("homecam.logoutWhy") === "admin_wrong") {
+    document.getElementById("err").textContent = "관리자 암호가 틀려 로그아웃되었습니다";
+  }
+  sessionStorage.removeItem("homecam.logoutWhy");
+} catch (_) { /* 생략 */ }
 document.getElementById("f").addEventListener("submit", async (e) => {
   e.preventDefault();
   const err = document.getElementById("err");

@@ -48,6 +48,7 @@ class TlsTest(unittest.TestCase):
         d = Path(cls.tmp.name)
         make_certs(d)
         cls.cfg = Config(host="127.0.0.1", port=0, password_hash=hash_password("pw-for-test"),
+                         admin_password_hash=hash_password("admin-pw-for-test-12"),
                          hub_allow=["127.0.0.1"], hub_token="h" * 32, camera_token="c" * 32,
                          camera_base_url="http://127.0.0.1:9", tls_enabled=True,
                          tls_cert_file=str(d / "server.crt"), tls_key_file=str(d / "server.key"),
@@ -157,6 +158,13 @@ class TlsTest(unittest.TestCase):
         self.assertTrue(data.startswith(b"-----BEGIN CERTIFICATE-----"))
         self.assertNotIn(b"PRIVATE", data)
         self.assertIn("attachment", r.getheader("Content-Disposition"))
+        r, data = self.https("GET", "/api/system", headers=ck)
+        self.assertEqual(r.status, 403)   # 상태(시스템) 정보는 관리자만(손님 모드)
+        r, _ = self.https("POST", "/api/elevate", json.dumps({"password": "admin-pw-for-test-12"}).encode(),
+                          {**ck, "Content-Type": "application/json"})
+        self.assertEqual(r.status, 200)
+        self.assertIn("Secure", r.getheader("Set-Cookie"))
+        ck = {"Cookie": r.getheader("Set-Cookie").split(";")[0]}
         r, data = self.https("GET", "/api/system", headers=ck)
         tls = json.loads(data)["tls"]
         self.assertTrue(tls["enabled"])
