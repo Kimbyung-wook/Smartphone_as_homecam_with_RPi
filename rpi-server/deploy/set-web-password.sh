@@ -11,13 +11,16 @@ CFG=/etc/homecam/config.toml
 [ "$(id -u)" = 0 ] || { echo "sudo 로 실행하세요"; exit 1; }
 [ -f "$CFG" ] || { echo "$CFG 가 없습니다. install.sh 를 먼저 실행하세요"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-if [ -d "$HERE/../homecam" ]; then PYDIR="$HERE/.."; elif [ -d "$HERE/homecam" ]; then PYDIR="$HERE"; else
+# PYDIR 찾기 시작: homecam 패키지가 든 폴더. 설치본(/opt/homecam/homecam/__main__.py)을 먼저 본다.
+# 폴더 이름만 보면 /opt/homecam 자신이 "../homecam" 에 걸려 PYDIR=/opt 가 된다(0.3.16 결함). 그래서 __main__.py 파일로 판정한다
+if [ -f "$HERE/homecam/__main__.py" ]; then PYDIR="$HERE"; elif [ -f "$HERE/../homecam/__main__.py" ]; then PYDIR="$HERE/.."; else
   echo "homecam 코드를 찾지 못했습니다"; exit 1
 fi
+# PYDIR 찾기 끝
 BAK=/root/homecam-config.web.$(date +%Y%m%d-%H%M%S).bak
 (umask 077; cp "$CFG" "$BAK")
 chmod 0600 "$BAK"
-if ! (cd "$PYDIR" && umask 027 && python3 -m homecam set-web-password --config "$CFG"); then
+if ! (cd "$PYDIR" && umask 027 && python3 -E -s -m homecam set-web-password --config "$CFG"); then
   rm -f "$BAK"
   exit 1
 fi

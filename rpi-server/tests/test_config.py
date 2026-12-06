@@ -164,3 +164,34 @@ class SetWebPasswordTest(unittest.TestCase):
             set_web_hash(str(p), "h1")
             raw = tomllib.loads(p.read_text(encoding="utf-8"))
             self.assertEqual((raw["web"]["password_hash"], raw["hub"]["password_hash"]), ("h1", "x"))   # 다른 표는 건드리지 않음
+
+
+class ScriptPydirTest(unittest.TestCase):
+    """암호 스크립트의 PYDIR 판정: 설치본(/opt/homecam)과 저장소 사본(deploy/) 모두 homecam 패키지 폴더를 찾는다."""
+
+    def pydir(self, script, here):
+        import re
+        import shutil
+        import subprocess
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("sh 없음")
+        text = (Path(__file__).parent.parent / "deploy" / script).read_text(encoding="utf-8")
+        block = re.search(r"# PYDIR 찾기 시작.*?# PYDIR 찾기 끝", text, re.S).group(0)
+        r = subprocess.run([sh, "-c", f'HERE="{here.as_posix()}"\n{block}\necho "$PYDIR"'],
+                           capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def test_installed_and_repo_layouts(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            opt = d / "opt" / "homecam"          # 설치본: /opt/homecam/{homecam/__main__.py, *.sh}
+            (opt / "homecam").mkdir(parents=True)
+            (opt / "homecam" / "__main__.py").write_text("", encoding="utf-8")
+            repo = d / "repo"                    # 저장소 사본: rpi-server/{homecam/__main__.py, deploy/*.sh}
+            (repo / "homecam").mkdir(parents=True)
+            (repo / "homecam" / "__main__.py").write_text("", encoding="utf-8")
+            (repo / "deploy").mkdir()
+            for script in ("set-admin-password.sh", "set-web-password.sh"):
+                self.assertEqual(self.pydir(script, opt), opt.as_posix(), script)            # /opt 가 아니라 /opt/homecam
+                self.assertEqual(self.pydir(script, repo / "deploy"), (repo / "deploy").as_posix() + "/..", script)

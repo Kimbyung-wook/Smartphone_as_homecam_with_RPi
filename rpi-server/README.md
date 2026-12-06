@@ -534,7 +534,9 @@ sudo sh /opt/homecam/set-web-password.sh
 - 홈캠만 다시 시작한다. 모든 기기가 로그아웃되므로 새 암호로 다시 로그인한다
 - 다시 시작할 때 감사 로그에 `pw_changed`(`kind` = `web`, `how` = `changed`)가 남는다. 관리자 암호도 같다(`kind` = `admin`, `how` = `set`/`changed`/`cleared`)
   - 상태 폴더 `passwords.sha256`에 해시의 지문(sha256 앞 16자)만 두고 비교한다. 해시와 암호는 남기지 않는다
-  - 설정 파일을 직접 고쳐 바꿔도 같게 남는다. 처음 시작할 때는 남기지 않는다
+  - 설정 파일을 직접 고쳐 바꿔도 같게 남는다
+  - 지문 파일이 없거나 깨졌으면(처음 시작, 누가 지움) 지금 값을 기준으로 잡고 `pw_baseline`(`why` = `missing`/`corrupt`)을 남긴다. 그 앞의 변경은 알 수 없다는 표시다
+  - 지문 파일을 쓰지 못하면(디스크 가득·권한) 서비스 로그에 WARNING이 남는다. 이때는 다시 시작할 때마다 같은 `pw_changed`가 되풀이될 수 있다
 - 바꾸기 전 설정은 `/root/homecam-config.web.<시각>.bak`(권한 600)에 두고, 이 백업은 최근 2개만 남긴다
   - 되돌리려면 그 파일을 `/etc/homecam/config.toml`로 복사하고(`root:homecam`, 0640) 홈캠을 다시 시작한다
 - 저장소 사본에서는 `sudo sh deploy/set-web-password.sh`로 실행한다

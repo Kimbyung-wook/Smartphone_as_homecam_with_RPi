@@ -238,7 +238,11 @@ class App:
                          cfg_changed=cfg_changed, ntp=ntp_synced(),
                          hub_allow_self=hub_self or None, hub_allow_empty=hub_empty or None,
                          guest_mode="on" if self.cfg.admin_password_hash else "no_admin_password")
-        for kind, how in self._password_changes():
+        baseline, changes = self._password_changes()
+        if baseline:
+            # 비교할 기록이 없어 지금 값을 기준으로 잡았다(처음 시작, 또는 누가 지웠거나 깨짐). 이 앞의 변경은 알 수 없다
+            self.audit.write("pw_baseline", why=baseline)
+        for kind, how in changes:
             self.audit.write("pw_changed", kind=kind, how=how)
             log.warning("%s 암호가 바뀌었습니다(%s). 모든 기기가 다시 로그인해야 합니다",
                         "웹(손님)" if kind == "web" else "관리자", how)
@@ -296,33 +300,41 @@ class App:
                 pass
         return h, (None if old is None else old != h)
 
-    def _password_changes(self) -> list[tuple[str, str]]:
-        """웹·관리자 암호 해시가 지난번 시작 때와 달라졌으면 [(kind, how)]. kind 는 web/admin, how 는 set/changed/cleared.
-        상태 폴더에는 해시의 지문(sha256 앞 16자)만 둔다. 해시와 암호는 남기지 않는다. 처음 시작(기록 없음)은 남기지 않는다."""
+    def _password_changes(self) -> tuple[str | None, list[tuple[str, str]]]:
+        """웹·관리자 암호 해시가 지난번 시작 때와 달라졌는지 본다. (baseline, [(kind, how)]) 를 돌려준다.
+        - kind 는 web/admin, how 는 set/changed/cleared
+        - baseline: 비교할 기록이 없어 지금 값을 기준으로 잡았으면 그 까닭(missing: 파일 없음, corrupt: 깨짐), 아니면 None
+        상태 폴더에는 해시의 지문(sha256 앞 16자)만 둔다. 해시와 암호는 남기지 않는다."""
         if not self.cfg.state_dir:
-            return []
+            return None, []
         fp = lambda h: hashlib.sha256(h.encode()).hexdigest()[:16] if h else ""
         now = {"web": fp(self.cfg.password_hash), "admin": fp(self.cfg.admin_password_hash)}
         mark = Path(self.cfg.state_dir) / "passwords.sha256"
+        baseline = None
         try:
             old = json.loads(mark.read_text(encoding="ascii"))
-            if not isinstance(old, dict):
-                old = None
+            if not (isinstance(old, dict) and set(old) == {"web", "admin"}
+                    and all(isinstance(v, str) and re.fullmatch(r"(|[0-9a-f]{16})", v) for v in old.values())):
+                old, baseline = None, "corrupt"
+        except FileNotFoundError:
+            old, baseline = None, "missing"
         except (OSError, ValueError):
-            old = None
+            old, baseline = None, "corrupt"
         if old != now:
             try:
                 mark.write_text(json.dumps(now), encoding="ascii")
-            except OSError:
-                pass
+            except OSError as e:
+                # 쓰지 못하면 다음 시작에도 같은 변경이 또 기록된다. 원인(디스크 가득·권한)을 알 수 있게 남긴다
+                log.warning("암호 지문 파일(passwords.sha256)을 쓰지 못했습니다: %s. 다음 시작에 같은 기록이 되풀이될 수 있습니다",
+                            e.strerror or type(e).__name__)
         if old is None:
-            return []
+            return baseline, []
         out = []
         for kind in ("web", "admin"):
-            a, b = str(old.get(kind, "")), now[kind]
+            a, b = old[kind], now[kind]
             if a != b:
                 out.append((kind, "set" if not a else "cleared" if not b else "changed"))
-        return out
+        return None, out
 
 
 def own_ips(cfg: Config) -> set[str]:

@@ -1017,7 +1017,7 @@ class GuestModeTest(unittest.TestCase):
 class PasswordChangeAuditTest(unittest.TestCase):
     """웹·관리자 암호가 바뀐 것을 시작할 때 알아채 감사 로그 pw_changed 를 남긴다(해시·암호는 남기지 않음)."""
 
-    def start_app(self, state, web, admin):
+    def start_app(self, state, web, admin, ev="pw_changed"):
         cfg = Config(host="127.0.0.1", port=0, password_hash=web, admin_password_hash=admin, state_dir=state,
                      hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN, camera_base_url="")
         app = App(cfg)
@@ -1027,7 +1027,7 @@ class PasswordChangeAuditTest(unittest.TestCase):
             for x in app.audit.recent(50):   # 최근 것부터. 이번 시작(server_start)까지만
                 if x["ev"] == "server_start":
                     break
-                if x["ev"] == "pw_changed":
+                if x["ev"] == ev:
                     out.append(x)
             return out
         finally:
@@ -1035,7 +1035,7 @@ class PasswordChangeAuditTest(unittest.TestCase):
 
     def test_pw_changed(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(self.start_app(d, "w1", ""), [])          # 처음 시작은 기록 없음
+            self.assertEqual(self.start_app(d, "w1", ""), [])          # 처음 시작은 바뀜 기록 없음(기준만 잡음)
             self.assertEqual(self.start_app(d, "w1", ""), [])          # 그대로면 없음
             ev = self.start_app(d, "w2", "a1")
             self.assertEqual(sorted((x["kind"], x["how"]) for x in ev), [("admin", "set"), ("web", "changed")])
@@ -1047,6 +1047,27 @@ class PasswordChangeAuditTest(unittest.TestCase):
             # 감사 파일에도 해시가 없다
             self.assertFalse(any("w2" in p.read_text(encoding="utf-8", errors="ignore")
                                  for p in Path(d).rglob("*") if p.is_file() and p.name != "passwords.sha256"))
+
+    def test_pw_baseline(self):
+        """비교할 기록이 없으면 기준을 새로 잡고 pw_baseline 을 남긴다(그 앞의 변경은 알 수 없다는 표시)."""
+        with tempfile.TemporaryDirectory() as d:
+            mark = Path(d) / "passwords.sha256"
+            self.assertEqual([x["why"] for x in self.start_app(d, "w1", "", "pw_baseline")], ["missing"])   # 처음
+            self.assertEqual(self.start_app(d, "w1", "", "pw_baseline"), [])                            # 기록이 있으면 없음
+            mark.unlink()   # 누가 지움 → 그 사이 변경은 pw_changed 가 아니라 pw_baseline 으로만 보인다
+            self.assertEqual([x["why"] for x in self.start_app(d, "w2", "", "pw_baseline")], ["missing"])
+            for bad in ("not json", "[]", '{"web": "w2"}', '{"web": "zz", "admin": ""}'):
+                mark.write_text(bad, encoding="ascii")
+                self.assertEqual([x["why"] for x in self.start_app(d, "w2", "", "pw_baseline")], ["corrupt"], bad)
+                self.assertEqual(self.start_app(d, "w2", "", "pw_baseline"), [])   # 다시 쓴 뒤로는 정상
+
+    def test_mark_write_failure_warns(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "passwords.sha256").mkdir()   # 같은 이름의 폴더라 읽기·쓰기 모두 실패
+            with self.assertLogs("homecam.server", "WARNING") as cm:
+                self.start_app(d, "w1", "")
+            self.assertTrue(any("passwords.sha256" in m and "쓰지 못했습니다" in m for m in cm.output))
+            self.assertFalse(any("w1" in m for m in cm.output))
 
 
 class MultiCamTest(unittest.TestCase):
