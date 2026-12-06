@@ -3,7 +3,7 @@
 - RPi 홈캠 서버에 로그인하고 실시간 영상(/api/live)을 받아 버린다. 녹화 재생은 실제 속도로 천천히 받는다
 - 영상을 풀지 않으므로 지연은 재지 못한다. 지연은 실제 브라우저 한 개로 따로 잰다
 - 10초마다 흐름별 받은 속도(Mbps)를 찍고, 끝나면 흐름별 평균·가장 긴 공백·멈춤(2초 넘게 데이터 없음)·다시 연결 횟수를 찍는다
-- 비밀번호는 명령줄에 쓰지 않는다. 환경 변수 HOMECAM_PW 로 준다
+- 비밀번호는 명령줄에 쓰지 않는다. 환경 변수 HOMECAM_PW 가 없으면 시작할 때 묻는다(화면에 안 보임)
 
 예) 서버 하나에 공기계 3대(cam id: cam1, b, c). 저화질 시청 2명씩, 첫 공기계는 고화질 1명 + 녹화 재생 1명 더
   python -X utf8 sim/loadview.py --ca .dev-tls/ca.crt --seconds 600 \\
@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import http.client
 import json
 import os
@@ -25,6 +26,7 @@ import time
 from urllib.parse import urlsplit
 
 STALL_S = 2.0
+PASSWORD = ""
 
 
 def make_ctx(ca: str | None, insecure: bool) -> ssl.SSLContext | None:
@@ -54,7 +56,7 @@ class Server:
             if self.cookie:
                 return self.cookie
             c = self.conn()
-            c.request("POST", "/api/login", json.dumps({"password": os.environ["HOMECAM_PW"]}),
+            c.request("POST", "/api/login", json.dumps({"password": PASSWORD}),
                       {"Content-Type": "application/json",
                        "Origin": f"{'https' if self.tls else 'http'}://{self.host}:{self.port}"})   # 같은 출처 확인(SECR-12)
             r = c.getresponse()
@@ -183,8 +185,8 @@ def main():
     ap.add_argument("--ca", help="RPi CA 인증서 파일")
     ap.add_argument("--insecure", action="store_true", help="인증서 확인 안 함(이 PC 시험용)")
     args = ap.parse_args()
-    if "HOMECAM_PW" not in os.environ:
-        sys.exit("환경 변수 HOMECAM_PW 에 웹 비밀번호를 넣으세요")
+    global PASSWORD
+    PASSWORD = os.environ.get("HOMECAM_PW") or getpass.getpass("웹 비밀번호: ")
     ctx = make_ctx(args.ca, args.insecure)
     servers: dict[str, Server] = {}
     stop = threading.Event()
