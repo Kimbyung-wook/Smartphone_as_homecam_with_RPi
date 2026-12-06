@@ -1,0 +1,57 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "홈캠 워크플로우: 감지 알림에서 영상통화까지",
+    "output": "docs/diagrams/homecam-workflow.html",
+    "quality_profile": "showcase",
+    "locale": "ko",
+    "legend": {
+      "entries": {
+        "backend": { "label": "홈캠 처리" },
+        "frontend": { "label": "사용자 화면" },
+        "cloud": { "label": "SmartThings" },
+        "database": { "label": "공기계 저장" },
+        "security": { "label": "허용 확인" }
+      }
+    }
+  },
+  "lanes": [
+    { "id": "phone", "label": "스마트폰(사용자)" },
+    { "id": "st", "label": "허브 · SmartThings" },
+    { "id": "rpi", "label": "RPi 홈캠 서버" },
+    { "id": "cam", "label": "공기계" }
+  ],
+  "phases": [
+    { "id": "detect", "label": "감지 · 알림", "fromCol": 0, "toCol": 3, "variant": "emphasis" },
+    { "id": "call", "label": "확인 · 영상통화", "fromCol": 4, "toCol": 5, "variant": "dashed" }
+  ],
+  "mainPath": ["cam_detect", "rpi_judge", "st_sensor", "phone_notify", "phone_view", "st_allow", "rpi_window", "cam_call", "phone_call"],
+  "nodes": [
+    { "id": "cam_detect", "lane": "cam", "col": 0, "type": "backend", "label": "움직임·소리 감지", "sublabel": "SSE detect 전송" },
+    { "id": "cam_rec", "lane": "cam", "col": 1, "type": "database", "label": "고화질 이벤트 녹화", "sublabel": "감지 몇 초 전부터 저장" },
+    { "id": "rpi_judge", "lane": "rpi", "col": 1, "type": "backend", "label": "이벤트 판정", "sublabel": "seq 올림 · 30초 유지" },
+    { "id": "st_sensor", "lane": "st", "col": 2, "type": "cloud", "label": "센서 active", "sublabel": "허브가 /hub/status 읽음" },
+    { "id": "phone_notify", "lane": "phone", "col": 3, "type": "frontend", "label": "알림 받음", "sublabel": "SmartThings 앱·루틴" },
+    { "id": "phone_view", "lane": "phone", "col": 4, "type": "frontend", "label": "웹에서 확인", "sublabel": "실시간 · 타임라인" },
+    { "id": "st_allow", "lane": "st", "col": 4, "type": "security", "label": "영상통화 허용 켬", "sublabel": "SmartThings 스위치" },
+    { "id": "rpi_window", "lane": "rpi", "col": 5, "type": "security", "label": "허용 창 60초", "sublabel": "통화 버튼 활성" },
+    { "id": "cam_call", "lane": "cam", "col": 5, "type": "backend", "label": "통화 수락", "sublabel": "통화 받기 켜진 공기계만" },
+    { "id": "phone_call", "lane": "phone", "col": 5, "type": "frontend", "label": "영상통화", "sublabel": "WebRTC 직접 연결" }
+  ],
+  "edges": [
+    { "id": "detect-judge", "from": "cam_detect", "to": "rpi_judge", "label": "SSE detect", "variant": "emphasis" },
+    { "id": "detect-record", "from": "cam_detect", "to": "cam_rec", "label": "녹화 시작", "variant": "dashed", "role": "branch" },
+    { "id": "judge-sensor", "from": "rpi_judge", "to": "st_sensor", "label": "상태 조회", "variant": "emphasis" },
+    { "id": "sensor-notify", "from": "st_sensor", "to": "phone_notify", "label": "루틴 알림", "variant": "emphasis" },
+    { "id": "notify-view", "from": "phone_notify", "to": "phone_view", "label": "HTTPS 접속" },
+    { "id": "view-allow", "from": "phone_view", "to": "st_allow", "label": "통화하려면", "role": "branch" },
+    { "id": "allow-window", "from": "st_allow", "to": "rpi_window", "label": "서명한 쓰기", "variant": "security" },
+    { "id": "window-cam", "from": "rpi_window", "to": "cam_call", "label": "call-enable · offer 중계", "variant": "security" },
+    { "id": "cam-phone", "from": "cam_call", "to": "phone_call", "label": "WebRTC 응답", "variant": "emphasis", "role": "return" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "감지 · 알림", "items": ["공기계가 감지를 SSE로 RPi에 보냄", "RPi가 seq를 올리고 30초 동안 active 유지", "허브가 RPi 상태를 읽어 SmartThings 센서로 알림"] },
+    { "dot": "rose", "title": "영상통화 조건", "items": ["SmartThings 허용 스위치를 켠 뒤 60초 동안만 새 통화", "공기계의 통화 받기가 꺼져 있으면 웹 버튼이 비활성", "통화 영상은 RPi를 거치지 않고 집 안에서 직접 연결"] }
+  ]
+}

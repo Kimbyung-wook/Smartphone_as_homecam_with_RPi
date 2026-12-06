@@ -1,4 +1,4 @@
-# 공기계 홈캠 설계 (d193)
+# 공기계 홈캠 설계 (d194)
 
 - 작성일: 2026-12-04
 - 기준 문서: `docs/requirements.md` v65
@@ -88,6 +88,16 @@ flowchart LR
 - 모든 영상과 녹화는 집 안 네트워크 안에만 있다. SmartThings에는 상태값만 간다(SEC-03).
 - 공기계는 허브나 SmartThings 클라우드와 직접 통신하지 않는다. RPi가 혼자 중계한다(ST-06).
 - 포트포워딩, 외부 웹훅은 없다(SEC-06). 집 밖 접속은 보류(VIEW-02).
+
+**보조 다이어그램** (`docs/diagrams/`, 2026-12-06, Archify로 만듦. 사용자 요청)
+- 통신 네트워크 구조도: 스마트폰, RPi, 공기계 1·2, 허브, SmartThings, 스마트 콘센트 사이의 연결과 IFC·IFH·보안 원칙. 공기계 2(Note8)와 스마트 콘센트는 "준비 중·예정"으로 그림
+  - 그림: [homecam-network.svg](diagrams/homecam-network.svg)
+  - 확대·테마를 바꿔 볼 수 있는 HTML(오프라인 단일 파일): [homecam-network.html](diagrams/homecam-network.html)
+- 워크플로우(감지 알림에서 영상통화까지): 감지 → RPi 판정 → 허브 센서 → 알림 → 웹 확인 → 통화 허용 → 통화. 고화질 이벤트 녹화는 갈래로 표시
+  - 그림: [homecam-workflow.svg](diagrams/homecam-workflow.svg)
+  - HTML: [homecam-workflow.html](diagrams/homecam-workflow.html)
+- 고칠 때는 같은 폴더의 `*.candidate.json`(원본)을 고친 뒤 Archify `finalize`로 HTML을 다시 만들고 SVG를 다시 뽑는다. 이 문서의 Mermaid 그림(1.1, 4장 흐름)이 기준이고, 어긋나면 다이어그램을 고친다
+- IP, 공기계 포트, 비밀값은 넣지 않았다
 
 ### 1.2 구성품(하드웨어)
 | ID | 구성품 | 제품 이름 | 간단한 설명(역할) |
@@ -1795,6 +1805,7 @@ flowchart LR
 | d191 | 2026-12-06 | v65 | TBD-21 스마트 콘센트는 SmartThings에 연결되는 제품(사용자 확인) |
 | d192 | 2026-12-06 | v65 | TBD-21 Note8 시험 결과: OTA 0.3.10 → 0.3.11(API 37 에뮬레이터) 합격, AVD API 28은 에뮬레이터 멈춤으로 판정 없음(사용자 지시로 중단) |
 | d193 | 2026-12-06 | v65 | TBD-21 AVD API 28 다시 진행(사용자 결정)과 원인 찾는 순서 |
+| d194 | 2026-12-06 | v65 | 1.1절에 보조 다이어그램 2개(통신 네트워크 구조도, 감지 알림에서 영상통화까지 워크플로우) 링크. `docs/diagrams/`에 SVG, HTML, 원본 json(사용자 요청, PM 전달) |
 
 ## 11. 요구사항 ↔ 설계 대응표
 | 요구사항 ID | 설계 항목 | 비고 |

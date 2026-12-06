@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "공기계 홈캠 통신 네트워크 구조도",
+    "output": "docs/diagrams/homecam-network.html",
+    "quality_profile": "showcase",
+    "locale": "ko"
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    { "id": "phone", "type": "frontend", "label": "스마트폰", "sublabel": "웹 브라우저(Chrome)", "explanation": "별도 앱 없이 브라우저로 RPi 웹 화면에 접속한다. 실시간 영상, 타임라인, 설정, 영상통화를 쓴다. 로그인 비밀번호는 사용자만 입력한다." },
+    { "id": "rpi", "type": "backend", "label": "RPi 홈캠 서버", "sublabel": "웹 HTTPS 8443 · 허브 HTTP 8081", "tag": "유일한 중계", "explanation": "Raspberry Pi 3B+. 웹 화면과 타임라인 제공, 실시간 영상 중계(공기계 연결 1개를 여러 브라우저에 나눔), 이벤트 판정, 허브 중계, 앱 업데이트(OTA) 제공. 녹화는 저장하지 않는다. 여러 공기계를 [[camera]] 설정으로 붙인다." },
+    { "id": "cam1", "type": "backend", "label": "공기계 1", "sublabel": "Galaxy S21 Ultra · 홈캠 앱", "tag": "운영 중", "explanation": "HTTP 서버만 한다. 촬영, 두 화질 동시 인코딩, 움직임·소리 감지, 녹화 저장(공기계 내부), WebRTC 영상통화." },
+    { "id": "cam2", "type": "backend", "label": "공기계 2", "sublabel": "Galaxy Note8 · Android 9", "tag": "준비 중", "explanation": "Android 9 지원(앱 minSdk 28)을 시험 중이다. RPi 설정에 두 번째 [[camera]]로 붙일 예정이다." },
+    { "id": "hub", "type": "backend", "label": "SmartThings 허브", "sublabel": "Aeotec v3 · Edge 드라이버", "explanation": "홈캠 전용 Edge 드라이버(Homecam RPi)가 RPi 상태를 읽어 움직임·소리 센서, 영상통화 허용 스위치, 연결 이상 센서로 보여 준다." },
+    { "id": "plug", "type": "external", "label": "스마트 콘센트", "sublabel": "공기계 2 충전 제어", "tag": "예정", "explanation": "Note8은 충전 상한 기능이 없어, 배터리 잔량에 맞춰 콘센트를 켜고 끈다. 문턱은 하루 소모량을 잰 뒤 정한다." },
+    { "id": "cloud", "type": "cloud", "label": "SmartThings 클라우드·앱", "sublabel": "알림 · 루틴 · 스위치", "explanation": "상태값만 오간다. 영상과 녹화는 집 밖으로 나가지 않는다." }
+  ],
+  "boundaries": [
+    { "kind": "region", "label": "집 안 네트워크(공유기) · 영상은 밖으로 나가지 않음", "wraps": ["phone", "rpi", "cam1", "cam2", "hub", "plug"] }
+  ],
+  "connections": [
+    { "id": "phone-rpi", "from": "phone", "to": "rpi", "label": "HTTPS 웹·실시간·통화 신호", "variant": "emphasis" },
+    { "id": "rpi-cam1", "from": "rpi", "to": "cam1", "label": "IFC HTTP·토큰", "variant": "emphasis" },
+    { "id": "rpi-cam2", "from": "rpi", "to": "cam2", "label": "IFC HTTP(예정)", "variant": "dashed" },
+    { "id": "phone-cam1", "from": "phone", "to": "cam1", "label": "WebRTC 통화(직접)" },
+    { "id": "hub-rpi", "from": "hub", "to": "rpi", "label": "상태 조회·통화 허용", "variant": "security" },
+    { "id": "hub-cloud", "from": "hub", "to": "cloud", "label": "센서·스위치 상태" },
+    { "id": "cloud-plug", "from": "cloud", "to": "plug", "label": "루틴 켜기/끄기(예정)", "variant": "dashed" },
+    { "id": "plug-cam2", "from": "plug", "to": "cam2", "label": "충전 전원", "variant": "dashed" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "공기계 ↔ RPi (IFC)", "items": ["RPi가 항상 클라이언트, 공기계는 HTTP 서버", "SSE로 감지·상태·하트비트, /live로 fMP4 실시간", "녹화 목록·파일, 설정, 통화 허용, 앱 업데이트(OTA)", "모든 요청에 X-Cam-Token"] },
+    { "dot": "emerald", "title": "RPi ↔ 허브 (IFH)", "items": ["허브가 GET /hub/status로 상태를 읽음", "통화 허용은 1회용 값(nonce)으로 서명한 쓰기", "허브 포트는 /hub/* 경로만 받음"] },
+    { "dot": "rose", "title": "보안 원칙", "items": ["포트포워딩·외부 웹훅 없음", "공기계는 허브·클라우드와 직접 통신하지 않음", "집 밖 접속은 보류(VPN 전용 예정)"] }
+  ]
+}
