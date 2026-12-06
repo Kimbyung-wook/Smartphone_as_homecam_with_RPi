@@ -7,6 +7,9 @@
 
 ## 2026-12-06
 
+### 소리 녹음 필드 이름 되돌림 (design d153)
+- [PM] 최종 이름은 `record_audio`(d152의 `audio_record` 정정 취소). IFC-07 설정과 IFC-05 상태(실제 적용 값) 모두. 앱·RPi 코드가 이 이름을 씀
+
 ### 소리 녹음 필드 이름 정정 (design d152)
 - [PM] 필드 이름은 `audio_record`(RPi 제안). IFC-07 PUT `/config`(boolean, 기본 true), IFC-05 상태에 실제 적용 값. 앱·RPi 최종 보고 대기
 
