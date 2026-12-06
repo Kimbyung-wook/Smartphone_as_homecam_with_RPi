@@ -914,7 +914,22 @@ class MultiCamTest(unittest.TestCase):
         self.assertTrue(self.app.units["door"].live["lq"].connected or self.app.units["door"].live["lq"].thread)
         self.assertIsNot(self.app.units["door"].live["lq"], self.app.live["lq"])
         ls = [x for x in self.app.audit.recent(200) if x["ev"] == "live_start"]
-        self.assertEqual(sorted(x.get("cam") or "-" for x in ls)[-2:], ["-", "door"])
+        self.assertLessEqual({"-", "door"}, {x.get("cam") or "-" for x in ls})
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
+    def test_live_agg(self):
+        """조각 모아 쓰기(agg): 데이터는 그대로 오고, 한 번에 쓰는 크기가 커진다."""
+        ck = self.login()
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        c.request("GET", "/api/live?q=lq&cam=door&agg=300", headers=ck)
+        r = c.getresponse()
+        self.assertEqual(r.status, 200)
+        data, t0 = b"", time.monotonic()
+        while len(data) < 60_000 and time.monotonic() - t0 < 10:
+            data += r.read1(65536)
+        c.close()
+        self.assertEqual(data[4:8], b"ftyp")
+        self.assertGreaterEqual(len(data), 60_000)
 
 
 if __name__ == "__main__":

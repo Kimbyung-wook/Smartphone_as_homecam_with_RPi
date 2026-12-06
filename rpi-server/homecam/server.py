@@ -581,7 +581,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def cams(self) -> list[dict]:
         """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
-        return [{"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera)}
+        # rot: 실제로 돌려 보일 각도(격자 보기 칸마다 씀)
+        return [{"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
+                 "rot": u.view.get(u.state.camera.info.get("upright_rotation"))["effective"]}
                 for u in self.app.units.values()]
 
     @property

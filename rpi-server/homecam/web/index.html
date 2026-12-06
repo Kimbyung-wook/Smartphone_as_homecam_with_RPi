@@ -13,6 +13,7 @@
   <h1>홈캠</h1>
   <!-- 공기계가 두 대 이상일 때만 보인다. 이름은 RPi 설정 파일 값 -->
   <select class="cam-pick" id="cam-pick" aria-label="공기계 고르기" hidden></select>
+  <button type="button" class="grid-btn" id="grid-btn" aria-pressed="false" hidden>모두 보기</button>
   <div class="pills">
     <span class="pill" title="공기계 연결"><span class="dot" id="dot-cam"></span>공기계</span>
     <span class="pill" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
@@ -23,6 +24,9 @@
 
 <main>
   <section class="tab on" id="tab-view">
+    <!-- 격자 보기(공기계 여러 대): 저화질 실시간 4칸까지. 칸을 누르면 그 공기계 한 대 보기 -->
+    <div class="grid" id="grid" hidden></div>
+    <p class="grid-more" id="grid-more" hidden>격자에는 앞의 4대만 보입니다. 다른 공기계는 위에서 고르세요</p>
     <div class="player rotatable" id="player">
       <video id="video" class="rot-target" playsinline muted autoplay></video>
       <div class="vbtns">

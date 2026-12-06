@@ -58,7 +58,8 @@ const camSel = {
     sel.disabled = !!call.pc;   // 통화 중에는 바꾸지 않는다
   },
   choose(id) {
-    if (id === this.id) return;
+    if (typeof grid !== "undefined" && grid.on) grid.exit();   // 격자 보기에서 고르면 그 공기계 한 대 보기
+    if (id === this.id) return player.live();
     this.id = id;
     try { if (id) localStorage.setItem("homecam.cam", id); else localStorage.removeItem("homecam.cam"); } catch (_) { /* 기억 못 해도 동작 */ }
     lastState = null;
@@ -897,6 +898,7 @@ async function pollState() {
     if (camSel.id !== want) return;   // 그사이 공기계를 바꿈. 옛 공기계 값은 버린다
     camSel.sync(s.cams);
     if (camSel.id !== want) return;
+    grid.sync(camSel.list);
     lastState = s;
     recMute.update();
     webBuild.check(s.web_build);
@@ -2129,6 +2131,178 @@ if (window.homecamTheme) {
 }
 document.addEventListener("homecam-theme", () => timeline.draw());   // 타임라인은 CSS 변수로 그린 캔버스
 
+// ---------------- 격자 보기(공기계 여러 대, 저화질 실시간 4칸까지) ----------------
+// 칸마다 저화질 실시간을 따로 받는다. 조각 모아 받기(서버 agg)는 PC 측정에서 부하 차이가 없어 쓰지 않는다(0).
+// RPi 실측에서 효과가 보이면 GRID_AGG_MS 만 바꾸면 된다(지연이 그만큼 늘 수 있음).
+// 소리는 끈다. 칸을 누르면 그 공기계 한 대 보기로 간다. 격자·한 대 보기는 보는 기기마다 기억한다
+const GRID_MAX = 4, GRID_AGG_MS = 0;
+class LiveCell {
+  constructor(cam) {
+    this.cam = cam; this.gen = 0; this.abort = null; this.objUrl = null; this.retry = null;
+    this.el = document.createElement("button");
+    this.el.type = "button"; this.el.className = "cell";
+    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, autoplay: true });
+    this.video.disableRemotePlayback = true;
+    this.label = Object.assign(document.createElement("span"), { className: "cell-name" });
+    this.msg = Object.assign(document.createElement("span"), { className: "cell-msg", textContent: "연결 중…" });
+    this.el.append(this.video, this.label, this.msg);
+    this.el.addEventListener("click", () => grid.pick(this.cam.id));
+    this.update(cam);
+  }
+  update(cam) {
+    this.cam = cam;
+    this.label.textContent = cam.ok === false ? `${cam.name} (끊김)` : cam.name;
+    this.el.setAttribute("aria-label", `${cam.name} 크게 보기`);
+    const r = cam.rot || 0;   // 화면 회전(공기계별, RPi 저장)
+    if (r !== this.rot) { this.rot = r; this.fit(); }
+  }
+  fit() {   // 90·270° 면 칸에 맞게 가로세로를 바꿔 돌린다
+    const v = this.video, r = this.rot || 0;
+    if (r % 180 === 0) { v.style.cssText = r ? "transform: rotate(180deg)" : ""; return; }
+    const w = this.el.clientWidth, h = this.el.clientHeight;
+    if (!w || !h) return;   // 아직 화면에 없음(붙인 뒤 다시 부름)
+    v.style.cssText = `position:absolute; left:${(w - h) / 2}px; top:${(h - w) / 2}px; width:${h}px; height:${w}px; transform: rotate(${r}deg)`;
+  }
+  setMsg(t) { this.msg.textContent = t || ""; this.msg.hidden = !t; }
+  stop() {
+    this.gen++;
+    clearTimeout(this.retry); this.retry = null;
+    if (this.abort) { this.abort.abort(); this.abort = null; }
+    if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
+    this.video.removeAttribute("src"); this.video.load();
+  }
+  again(msg) {
+    this.stop(); this.setMsg(msg);
+    this.retry = setTimeout(() => this.start(), 3000);
+  }
+  async start() {
+    this.stop();
+    const gen = this.gen, v = this.video;
+    const MS = window.ManagedMediaSource || window.MediaSource;
+    if (!MS) { this.setMsg("이 브라우저는 실시간 영상을 지원하지 않습니다"); return; }
+    const ctl = new AbortController(); this.abort = ctl;
+    let r;
+    try {
+      r = await fetch(`/api/live?q=lq&cam=${encodeURIComponent(this.cam.id)}${GRID_AGG_MS ? `&agg=${GRID_AGG_MS}` : ""}`,
+                      { credentials: "same-origin", signal: ctl.signal });
+    } catch (_) { if (gen === this.gen) this.again("연결할 수 없습니다. 다시 연결 중…"); return; }
+    if (gen !== this.gen) { ctl.abort(); return; }
+    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.status !== 200) { ctl.abort(); return this.again("영상이 없습니다. 다시 연결 중…"); }
+    const mime = r.headers.get("X-Homecam-Mime") || "";
+    if (!MS.isTypeSupported(mime)) { ctl.abort(); this.setMsg("재생할 수 없는 형식입니다"); return; }
+    const ms = new MS();
+    this.objUrl = URL.createObjectURL(ms);
+    v.src = this.objUrl;
+    await new Promise((res) => ms.addEventListener("sourceopen", res, { once: true }));
+    if (gen !== this.gen) return;
+    const sb = ms.addSourceBuffer(mime);
+    sb.mode = "segments";
+    const ranges = () => { try { return sb.buffered; } catch (_) { return v.buffered; } };
+    const pending = [];
+    let offsetSet = false, started = false;
+    const target = 1.0 + GRID_AGG_MS / 1000;   // 모아 받는 만큼 버퍼를 더 둔다
+    const pump = () => {
+      if (gen !== this.gen || sb.updating || ms.readyState !== "open") return;
+      const b = ranges();
+      if (b.length) {
+        const end = b.end(b.length - 1), ahead = end - v.currentTime;
+        if (ahead > LIVE_JUMP_S || v.currentTime < b.start(0)) { v.currentTime = Math.max(b.start(0), end - target); v.playbackRate = 1; }
+        else if (ahead > target + LIVE_FAST_OVER_S) v.playbackRate = 1.1;
+        else if (ahead < target + 0.15) v.playbackRate = 1;
+        if (v.currentTime - b.start(0) > 30) { sb.remove(b.start(0), v.currentTime - 10); return; }
+      }
+      if (!pending.length) return;
+      if (!offsetSet) {   // 첫 조각을 0초 근처로(fmp4StartTime 설명)
+        const head = concat(pending.splice(0));
+        pending.push(head);
+        const t = fmp4StartTime(head);
+        if (t === undefined && head.byteLength < 4 * 1024 * 1024) return;
+        offsetSet = true;
+        if (typeof t === "number" && t > 0) { try { sb.timestampOffset = -t; } catch (_) { /* 그대로 */ } }
+      }
+      try { sb.appendBuffer(pending.length === 1 ? pending.shift() : concat(pending.splice(0))); }
+      catch (_) { this.again("재생 오류. 다시 연결 중…"); }
+    };
+    sb.addEventListener("updateend", () => {
+      const b = ranges();
+      if (!started && b.length) {
+        started = true;
+        v.currentTime = Math.max(b.start(0), b.end(b.length - 1) - target);
+        v.play().catch(() => {});
+        this.setMsg("");
+      }
+      pump();
+    });
+    try {
+      const reader = r.body.getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done || gen !== this.gen) break;
+        pending.push(value);
+        if (pending.length > 200) break;
+        pump();
+      }
+    } catch (_) { /* 끊김 */ }
+    if (gen === this.gen) this.again("끊겼습니다. 다시 연결 중…");
+  }
+}
+
+const grid = {
+  on: false, cells: new Map(),
+  want() { try { return localStorage.getItem("homecam.grid") === "1"; } catch (_) { return false; } },
+  remember(on) { try { localStorage.setItem("homecam.grid", on ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ } },
+  // 상태를 읽을 때마다: 버튼 보이기, 기억한 격자 보기로 들어가기, 칸 이름·회전 맞추기
+  sync(cams) {
+    const many = cams.length > 1;
+    $("grid-btn").hidden = !many;
+    if (!many) { if (this.on) this.exit(); return; }
+    if (!this.on && !this.asked && this.want() && !call.pc) { this.asked = true; this.enter(); }
+    this.asked = true;
+    if (this.on) this.layout(cams);
+  },
+  layout(cams) {
+    const show = cams.slice(0, GRID_MAX);
+    const box = $("grid");
+    for (const [id, c] of this.cells) if (!show.some((x) => x.id === id)) { c.stop(); c.el.remove(); this.cells.delete(id); }
+    for (const cam of show) {
+      let c = this.cells.get(cam.id);
+      if (!c) { c = new LiveCell(cam); this.cells.set(cam.id, c); box.append(c.el); c.fit(); c.start(); }
+      else c.update(cam);
+    }
+    box.dataset.n = String(show.length);
+    $("grid-more").hidden = cams.length <= GRID_MAX;
+  },
+  enter() {
+    if (call.pc) return;
+    this.on = true; this.remember(true);
+    player.stopLive(); video.pause();
+    player.mode = "grid";
+    document.body.classList.add("grid-on");
+    $("grid").hidden = false;
+    $("grid-btn").textContent = "한 대 보기"; $("grid-btn").setAttribute("aria-pressed", "true");
+    this.layout(camSel.list);
+  },
+  exit(keep) {
+    this.on = false;
+    if (!keep) this.remember(false);
+    for (const c of this.cells.values()) { c.stop(); c.el.remove(); }
+    this.cells.clear();
+    document.body.classList.remove("grid-on");
+    $("grid").hidden = true;
+    $("grid-btn").textContent = "모두 보기"; $("grid-btn").setAttribute("aria-pressed", "false");
+  },
+  pick(id) {   // 칸을 누르면 그 공기계 한 대 보기
+    this.exit();
+    if (id === (camSel.id || camSel.list[0]?.id)) player.live(); else camSel.choose(id);
+  },
+  pause(hidden) {   // 화면을 숨기면 칸 영상을 끊고, 돌아오면 다시 붙는다(RPi 부하)
+    for (const c of this.cells.values()) if (hidden) c.stop(); else c.start();
+  },
+};
+$("grid-btn").addEventListener("click", () => { if (grid.on) { grid.exit(); player.live(); } else grid.enter(); });
+window.addEventListener("resize", () => { for (const c of grid.cells.values()) c.fit(); });
+
 // ---------------- 시작 ----------------
 player.live();   // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다
 timeline.ensure();
@@ -2136,6 +2310,7 @@ timeline.draw();
 pollState();
 document.addEventListener("visibilitychange", () => {
   if (call.pc) return;   // 통화 중에는 실시간 영상을 다시 붙이지 않는다
+  if (grid.on) return grid.pause(document.hidden);
   if (document.hidden && player.mode === "live") player.stopLive();
   else if (!document.hidden && player.mode === "live") player.live();
 });

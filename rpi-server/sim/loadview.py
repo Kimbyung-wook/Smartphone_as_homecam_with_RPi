@@ -106,6 +106,9 @@ def cam_q(cam: str | None) -> str:
     return f"&cam={cam}" if cam else ""
 
 
+AGG_MS = 0   # --agg: 실시간 조각 모아 받기(서버 /api/live?agg=)
+
+
 def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event, cam: str | None = None):
     first = True
     while not stop.is_set():
@@ -115,7 +118,8 @@ def live_worker(srv: Server, q: str, flow: Flow, stop: threading.Event, cam: str
         first = False
         try:
             c = srv.conn(timeout=20)
-            c.request("GET", f"/api/live?q={q}{cam_q(cam)}", headers={"Cookie": srv.login()})
+            c.request("GET", f"/api/live?q={q}{cam_q(cam)}{f'&agg={AGG_MS}' if AGG_MS else ''}",
+                      headers={"Cookie": srv.login()})
             r = c.getresponse()
             if r.status != 200:
                 r.read()
@@ -184,7 +188,10 @@ def main():
     ap.add_argument("--seconds", type=int, default=600)
     ap.add_argument("--ca", help="RPi CA 인증서 파일")
     ap.add_argument("--insecure", action="store_true", help="인증서 확인 안 함(이 PC 시험용)")
+    ap.add_argument("--agg", type=int, default=0, help="실시간 조각을 서버에서 모아 받는 간격(ms, 격자 보기 흉내)")
     args = ap.parse_args()
+    global AGG_MS
+    AGG_MS = args.agg
     global PASSWORD
     PASSWORD = os.environ.get("HOMECAM_PW") or getpass.getpass("웹 비밀번호: ")
     ctx = make_ctx(args.ca, args.insecure)
