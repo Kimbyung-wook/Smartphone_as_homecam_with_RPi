@@ -334,6 +334,18 @@ class DetectorTest {
         assertTrue(g.hqAllowed)
     }
 
+    @Test fun deviceModelShortName() {
+        val d = com.homecam.cam.core.DeviceModel
+        assertEquals("S21U", d.shortName("SM-G998N"))
+        assertEquals("Note8", d.shortName("SM-N950N"))
+        assertEquals("Note8", d.shortName("SM-N950F"))
+        assertEquals("S8", d.shortName("SM-G950N"))
+        // 표에 없으면 그대로, 비어 있으면 unknown
+        assertEquals("Pixel 7", d.shortName("Pixel 7"))
+        assertEquals("unknown", d.shortName(""))
+        assertEquals("unknown", d.shortName(null))
+    }
+
     @Test fun softwareCodecNames() {
         assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("OMX.google.h264.encoder"))
         assertTrue(com.homecam.cam.core.Codecs.isSoftwareName("c2.android.avc.encoder"))

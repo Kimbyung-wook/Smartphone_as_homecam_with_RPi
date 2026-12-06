@@ -59,6 +59,7 @@ flowchart LR
 | `call/CallManager.kt` | WebRTC 영상통화. 허용 상태일 때만 한 통화 | CAM-07, IFV |
 | `Launcher.kt` | 부팅·업데이트 뒤 자동 시작, "눌러서 시작" 알림, 서비스 감시 알람(`Watchdog`) | CAM-08, REL-01 |
 | `core/Recovery.kt` | 비정상 종료 뒤 다시 시작까지 기다릴 시간, 감시 주기 | REL-01 |
+| `core/DeviceModel.kt` | 공기계 모델 짧은 이름(SM-G998 → S21U, SM-N950 → Note8, SM-G950 → S8). 앱 화면 버전 줄과 IFC-05 `device_model` | — |
 | `Stores.kt` | 토큰·포트(SharedPreferences), 설정 파일(JSON) | IFC-09, TBD-09 |
 | `MainActivity.kt` | 설치·점검 화면(토큰 입력, 권한, 시작·중지) | — |
 
@@ -163,7 +164,7 @@ flowchart LR
   - `level`은 움직임이면 바뀐 칸 비율(%), 소리면 dBFS다.
 - 접근 제한(SECR-02): Wi-Fi 주소와 루프백에만 바인드한다. 허용 IP 목록(비어 있으면 토큰이 맞는 첫 IP = RPi를 기억, 공기계 화면에서 고침) 밖은 403 `ip_not_allowed`. 같은 IP에서 10분 안에 토큰 5번 실패면 10분 동안 429. 모든 요청을 `files/access.log`(1MB씩 두 판)에 남기고 SSE `access`로 RPi에 보낸다.
 - 공기계 화면의 토큰 칸은 가림 표시이고 저장된 토큰을 다시 채우지 않는다(SECR-13). 비워 두고 저장하면 토큰은 그대로다.
-- 상태 필드: `app_version`, `build_date`, `uptime_s`, `start_reason`(boot, update, restart, manual), `last_auto_start`(자동 시작 단계 기록), `last_crash`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
+- 상태 필드: `app_version`, `build_date`, `device_model`, `uptime_s`, `start_reason`(boot, update, restart, manual), `last_auto_start`(자동 시작 단계 기록), `last_crash`, `battery_temp_c`, `battery_pct`, `plugged`, `thermal_status`, `storage_free_bytes`, `quota_bytes`, `lq_used_bytes`, `hq_used_bytes`, `lq_oldest_ms`, `hq_recording`, `hq_enabled`, `call_enabled`, `call_active`, `lq_fps`, `hq_fps`, `camera_running`, `update_state`, `update_version`, `update_error`
 - 설정 필드와 기본값: `core/CamConfig.kt` 참고(화질, 분할 길이, 사전 버퍼, 보관, 감지, `thermal_guard`)
 
 - H.264 설정: 두 인코더 모두 B프레임 없음, 키프레임 1초
@@ -216,11 +217,11 @@ $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat :app
 $env:JAVA_HOME="C:\Program Files\Android\Android Studio\jbr"; .\gradlew.bat testDebugUnitTest
 ```
 - 결과 보고서: `app/build/reports/tests/testDebugUnitTest/index.html`
-- 현재 80개 모두 통과한다.
+- 현재 81개 모두 통과한다.
 
 | 시험 파일 | 확인하는 것 |
 |---|---|
-| `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 녹음 켜기/끄기 설정, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리(배터리 온도 판정 포함), 소프트웨어 코덱 이름 판정 |
+| `CoreTest.kt` | 설정 기본값(64GB, 7일)과 검사, 녹음 켜기/끄기 설정, 음성 시각 다시 맞추기, 녹화 이름 규칙, 색인, 보관 정책(일수, 화질별 한도, 최소 여유), 사전 버퍼, 움직임·소리 감지, 이벤트 묶기, 과열 관리(배터리 온도 판정 포함), 소프트웨어 코덱 이름 판정, 모델 짧은 이름 |
 | `RecorderTest.kt` | 저화질 60초 분할, 고화질 이벤트가 감지 5초 전 키프레임부터 시작, 이벤트 ID, 사전 버퍼가 없을 때, 영상 없는 이벤트 |
 | `Fmp4Test.kt` | Annex-B 변환, init 세그먼트 구조, 조각의 오프셋·길이, 조각 길이 상한(0.5초 설정, 기본 0.1초)과 키프레임 표시 |
 | `ApiTest.kt` | 실제 소켓으로 토큰 확인, 설정 부분 변경·version 충돌·오류, 통화 허용과 offer, 녹화 목록(event_id), Range 다운로드, 경로 조작 차단, SSE, 스트림이 열린 채 서버를 멈춰도 앱이 죽지 않음, 실시간 스트림이 키프레임 조각부터 시작, 앱 업데이트 제안 검사와 APK 받기(사람 승인 전 거절, 해시 불일치 거절, 1MB 넘는 본문 스트림), 새 시청자가 붙을 때 키프레임 요청 호출, 렌즈 목록과 `lens_id`·`zoom` 검사(없는 렌즈, 범위 밖 줌, 렌즈만 바꿀 때 줌 맞춤, 시험 중 503), 초점 방식 검사(지원하지 않는 방식 거절, 렌즈만 바꾸면 auto로) |

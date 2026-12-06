@@ -34,6 +34,7 @@ import android.util.LruCache
 import com.homecam.cam.call.CallManager
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.DetectThrottle
+import com.homecam.cam.core.DeviceModel
 import com.homecam.cam.core.EventTracker
 import com.homecam.cam.core.StartReason
 import com.homecam.cam.core.MotionDetector
@@ -633,6 +634,8 @@ class CamService : Service(), CamBackend {
             put("ok", true)
             put("app_version", BuildConfig.VERSION_NAME)
             put("build_date", BuildConfig.BUILD_DATE)
+            // 공기계 모델의 짧은 이름(예: S21U, Note8). 표에 없으면 Build.MODEL 그대로
+            put("device_model", DeviceModel.shortName(Build.MODEL))
             put("uptime_s", (System.currentTimeMillis() - startedAtMs) / 1000)
             put("start_reason", startReason)
             put("last_auto_start", diag.autoStart?.toJson() ?: JSONObject.NULL)

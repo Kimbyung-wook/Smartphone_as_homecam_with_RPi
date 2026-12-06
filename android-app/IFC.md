@@ -173,6 +173,7 @@ flowchart LR
  "last_crash": null}
 ```
 - `app_version`: 공기계 앱 버전(저장소 루트 `VERSION`, X.Y.Z). `build_date`: 빌드 일자(YYYY-MM-DD, 한국 시각). RPi가 웹 상태 화면에 보여 줄 수 있다.
+- `device_model`: 공기계 모델의 짧은 이름(예: `S21U`, `Note8`, `S8`). 표에 없는 모델은 Android `Build.MODEL` 그대로(예: `SM-A525N`), 알 수 없으면 `unknown`. 공기계를 여러 대 쓸 때 웹 상태 화면에서 구분용으로 보여 줄 수 있다. 카메라 이름은 RPi 설정 값을 쓴다
 - `start_reason`: 이번에 서비스가 시작된 까닭. 자동 시작이 됐는지 adb 없이 가리는 진단 값(PM 결정)
   - `boot`: 재부팅 뒤 자동 시작, `update`: 앱 업데이트 뒤 자동 시작, `restart`: 비정상 종료나 시스템 정리 뒤 다시 살림(시스템의 서비스 재시작 또는 앱 감시 알람), `manual`: 사람이 공기계 화면에서 "시작"을 누름
 - `last_auto_start`: 마지막 자동 시작의 단계별 기록(PM 결정). 자동 시작 요청이 없었으면 null
@@ -475,6 +476,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-06 | IFC-05 `device_model`(공기계 모델 짧은 이름) 추가. 앱 화면 버전 줄에도 표시(사용자 요청) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |
 | 2026-12-05 | IFC-05에 `start_reason` 추가(PM 결정. 0.3.3 업데이트 뒤 다시 붙기까지 2분 걸린 원인을 가리려고) |
