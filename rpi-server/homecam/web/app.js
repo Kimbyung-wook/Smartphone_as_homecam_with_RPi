@@ -467,8 +467,9 @@ video.addEventListener("ended", () => {
   if (next) player.segment(next, next.start_ms); else player.setMsg("녹화 끝");
 });
 $("unmute").addEventListener("click", () => {
+  if (recMute.off) return;   // 공기계가 무음으로 보내는 중에는 바꾸지 않는다(고른 음소거 상태는 그대로 둠)
   video.muted = !video.muted;
-  $("unmute").textContent = video.muted ? "소리 켜기" : "소리 끄기";
+  recMute.update();
   video.play().catch(() => {});
 });
 $("go-live").addEventListener("click", () => player.live());
@@ -736,15 +737,23 @@ const webBuild = {
   },
 };
 // 공기계 소리 무음 표시(CAP-09, 소리 녹음 꺼짐). 실시간은 공기계 상태 record_audio, 녹화 재생은 RPi가 기록한 꺼짐 구간으로 판단.
-// 브라우저 음소거(소리 켜기 버튼)와 다르다
+// 오른쪽 아래 소리 켜기/끄기 버튼(브라우저 음소거)을 "소리 무음"으로 바꾸고 누르지 못하게 한다(소리가 나오는 것으로 착각하지 않게).
+// 무음이 풀리면 사용자가 고른 음소거 상태(video.muted)대로 돌아간다. 버튼은 플레이어 안이라 크게 보기에서도 보인다
 const recMute = {
-  at: null,   // 녹화 재생 위치(ms). 실시간이면 null
+  at: null,    // 녹화 재생 위치(ms). 실시간이면 null
+  off: false,  // 지금 무음 표시 중인지
   update() {
-    let off = false, text = "소리 무음";
+    let off = false, seg = false;
     if (player.mode === "live") off = lastState?.camera?.record_audio === false;
-    else if (this.at !== null) { off = timeline.audioOffAt(this.at); text = "소리 무음 구간"; }
-    $("rec-mute").hidden = !off;
-    $("rec-mute-text").textContent = text;
+    else if (this.at !== null) { off = timeline.audioOffAt(this.at); seg = true; }
+    this.off = off;
+    const b = $("unmute");
+    b.disabled = off;
+    b.classList.toggle("rec-off", off);
+    $("unmute-icon").toggleAttribute("hidden", !off);   // svg 에는 .hidden 속성이 없다
+    $("unmute-text").textContent = off ? (seg ? "소리 무음 구간" : "소리 무음") : video.muted ? "소리 켜기" : "소리 끄기";
+    b.title = !off ? "" : seg ? "이 구간은 공기계 설정(소리 무음)으로 소리 없이 녹화됐습니다"
+      : "공기계 설정 소리 무음: 소리 없이 보내는 중입니다. 설정 탭에서 무음을 끄면 다시 켤 수 있습니다";
   },
 };
 // 1초마다(화면 회전·감지 표시 반응, 평균 0.5초). 앞 요청이 아직 안 끝났거나 화면이 숨겨져 있으면 건너뛴다(RPi 부하)

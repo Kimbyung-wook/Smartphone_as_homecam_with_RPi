@@ -29,12 +29,12 @@
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
       <div class="label live" id="label">실시간</div>
-      <div class="rec-mute" id="rec-mute" role="status" title="공기계가 소리를 무음으로 녹화하고 있습니다(설정 탭 소리 무음). 이 기기의 소리 켜기와는 다릅니다" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M3 3l18 18"/></svg><span id="rec-mute-text">소리 무음</span></div>
       <div class="focus-hint" id="focus-hint" hidden></div>
       <div class="focus-mark" id="focus-mark" hidden></div>
       <div class="msg" id="msg">연결 중…</div>
       <button class="quality" id="quality" type="button" hidden>고화질로 보기</button>
-      <button class="unmute" id="unmute" type="button">소리 켜기</button>
+      <!-- 공기계가 소리를 무음으로 보내면(설정 소리 무음, CAP-09) 이 버튼이 "소리 무음"으로 바뀌고 눌리지 않는다 -->
+      <button class="unmute" id="unmute" type="button"><svg id="unmute-icon" viewBox="0 0 24 24" aria-hidden="true" hidden><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M3 3l18 18"/></svg><span id="unmute-text">소리 켜기</span></button>
     </div>
 
     <div class="callbar">

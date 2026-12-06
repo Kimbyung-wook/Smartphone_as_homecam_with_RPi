@@ -107,13 +107,10 @@ body.pseudo-full-on { overflow: hidden; }
 .player .focus-mark.now { border-style: dashed; }
 .player .focus-mark.fade { opacity: 0; }
 .player .vbtn[hidden] { display: none; }
-/* 공기계 소리 녹음 꺼짐(CAP-09): 브라우저 음소거(소리 켜기 버튼)와 구분하려고 마이크에 사선, 노란 글씨 */
-.player .rec-mute {
-  position: absolute; left: 10px; top: 38px; display: flex; align-items: center; gap: 5px; z-index: 1;
-  font-size: 12px; color: #ffd25a; background: rgba(0,0,0,.6); padding: 3px 8px; border-radius: 6px; pointer-events: none;
-}
-.player .rec-mute[hidden] { display: none; }
-.player .rec-mute svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+/* 공기계 소리 무음(CAP-09): 소리 켜기 버튼이 사선 그은 마이크 + 노란 글씨로 바뀌고 눌리지 않는다 */
+.player .unmute.rec-off { display: inline-flex; align-items: center; gap: 5px; color: #ffd25a; opacity: 1; cursor: not-allowed; }
+.player .unmute svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.player .unmute svg[hidden] { display: none; }
 .player .label.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e33; margin-right: 6px; vertical-align: 1px; }
 .player .msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
