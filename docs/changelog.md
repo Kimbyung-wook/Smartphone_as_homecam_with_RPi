@@ -7,6 +7,10 @@
 
 ## 2026-12-08
 
+### 드라이버 보안 검토 (requirements v76, design d228)
+- [PM] 드라이버 쪽 높음 없음. RTS-09(중간, 영상 주소가 기기 상태로 클라우드에 남음, `stopStream` 시험과 지우는 타이머 검토, 근본 해결은 0.3.21 파생 암호), RTS-10(낮음, 주소 로그, 고치는 중), RTS-11(암호 설정 값도 클라우드 저장), RTS-12(0.3.21에서 `rtspPassword` 설정 지움)
+- [문서] RTS 표와 RISK-12 보강
+
 ### SmartThings 앱 영상 보기 2단계 0.3.20 (requirements v75, design d227)
 - [PM] da98057 RPi RTSP 서버(기본 끔), `set-rtsp-password.sh`, `/hub/status`에 `rtsp`. pytest 175 통과. ad15651 1단계 시험 드라이버·RTSP 원본 설정. 3b1646c VERSION 0.3.20. e6821f1 드라이버 0.3.20(공기계마다 카메라 LAN 기기, 설정 `rtspUser`·`rtspPassword`), 스텁 150 통과. 태그 v0.3.20
 - [PM] RTSP 보안 검토: 높음 없음. 보안 보고서의 RT-01~04를 설계 실기 시험 ID와 겹치지 않게 RTS-01~04로 씀(PM 동의). RTS-02~04·06·07 반영, RTS-05 해당없음, RTS-01 좁히기와 RTS-08은 실기 시험 1번 뒤. RPi 재확인 통과, 드라이버 검토 중
