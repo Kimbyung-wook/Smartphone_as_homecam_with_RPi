@@ -48,3 +48,21 @@ preferences:
       stringType: password
       maxLength: 128
       default: ""
+  - name: rtspUser
+    title: "RTSP 계정 이름"
+    description: "카메라 기기 영상용. RPi [rtsp] user와 같은 값. 비우면 homecam"
+    required: false
+    preferenceType: string
+    definition:
+      stringType: text
+      maxLength: 32
+      default: ""
+  - name: rtspPassword
+    title: "RTSP 암호"
+    description: "카메라 기기 영상용. RPi set-rtsp-password로 정한 값(12~64자, 영문·숫자·._~-)"
+    required: false
+    preferenceType: string
+    definition:
+      stringType: password
+      maxLength: 64
+      default: ""

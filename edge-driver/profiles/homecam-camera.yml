@@ -1,0 +1,14 @@
+# 카메라 기기(ST-04). 공기계마다 하나. 드라이버가 /hub/status의 rtsp.cams[]를 보고 만든다.
+# - videoStream: startStream이 오면 RPi RTSP 주소를 InHomeURL로 낸다(카메라 그룹)
+# - 1단계 시험 드라이버(prototypes/st-video-test)에서 카메라 그룹 재생이 확인된 구성과 같다
+# - 설정은 없다. RTSP 계정·암호와 RPi 주소는 홈캠 기기 설정을 쓴다
+name: homecam-camera.v1
+components:
+  - id: main
+    capabilities:
+      - id: videoStream
+        version: 1
+    categories:
+      - name: Camera
+metadata:
+  ocfDeviceType: oic.d.camera

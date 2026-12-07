@@ -429,5 +429,223 @@ check("쓰기 응답 서명이 틀림·없음 → 2회 실패, off로 되돌림"
 # persist 확인
 check("보낸 값·seq persist", all(dev.persisted[k] for k in ["sent_motion", "sent_switch", "seq_motion", "sent_contact"]), True)
 
+# ---------------------------------------------------------------------------
+# 카메라 기기 (ST-04): rtsp.cams[]로 만들기, startStream 주소, 검사(SECR-08), 암호 가림
+# ---------------------------------------------------------------------------
+PW = "Abcd-1234._~xyz"
+def rtsp(enabled=True, port=8554, cams=("cam1", "cam2", "cam3"), **extra):
+    # RPi 최종 모양: {enabled, port(꺼지면 0), cams[{id, name, ok}]}. path는 없다
+    d = {"enabled": enabled, "port": port if enabled else 0,
+         "cams": [{"id": c, "name": "Tp%d" % (22 - 2 * i), "ok": True} for i, c in enumerate(cams)]}
+    d.update(extra)
+    return d
+
+def created_cams():
+    return [(c.device_network_id, c.profile, c.label, c.type) for c in D.created.values()
+            if c.device_network_id.startswith("homecam-cam-")]
+
+def secret_in_logs():
+    return any(PW in m for _, m in logs)
+
+D.created = lua.table()
+par = mkdev(rpiAddress="10.0.0.2:8081", rtspPassword=PW)
+set_devices(par)
+T.lifecycle_handlers.init(D, par)
+logs.clear()
+responses.append(status())
+poll(par)
+check("카메라: rtsp 없는 RPi → 카메라 기기 안 만듦, 경고 없음",
+      (created_cams(), [m for lv, m in logs if lv == "warn"]), ([], []))
+
+logs.clear()
+responses.append(status(rtsp=rtsp(enabled=False)))
+poll(par)
+check("카메라: rtsp.enabled=false, port 0 → 안 만듦, 경고 없음",
+      (created_cams(), [m for lv, m in logs if lv == "warn"]), ([], []))
+c = rtsp(enabled=False); c["port"] = None
+responses.append(status(rtsp=c)); poll(par)
+check("카메라: 꺼짐 + port null도 받음(옛 RPi)", par.fields.rtsp_bad, None)
+
+responses.append(status(rtsp=rtsp()))
+poll(par)
+check("카메라: 켜짐 + cams 3개 → 공기계마다 LAN 기기 하나, 이름은 공기계 이름",
+      created_cams(),
+      [("homecam-cam-cam1", "homecam-camera.v1", "홈캠 Tp22", "LAN"),
+       ("homecam-cam-cam2", "homecam-camera.v1", "홈캠 Tp20", "LAN"),
+       ("homecam-cam-cam3", "homecam-camera.v1", "홈캠 Tp18", "LAN")])
+check("카메라: 만든 id는 persist로 기억", bool(par.persisted.cams_known), True)
+responses.append(status(rtsp=rtsp()))
+poll(par)
+check("카메라: 기기가 아직 안 붙은 채로 다음 조회 → 다시 요청하지 않음", len(created_cams()), 3)
+
+cam1, cam2, cam3 = mkcam("cam1"), mkcam("cam2"), mkcam("cam3")
+set_devices(par, cam1, cam2, cam3)
+T.lifecycle_handlers.added(D, cam1)
+check("카메라 added → 빈 주소 하나", streams(cam1), [("", "", False)])
+nt = len(cam1.timers)
+T.lifecycle_handlers.init(D, cam1)
+check("카메라 init → 조회 타이머 없음", len(cam1.timers), nt)
+
+def start(cam):
+    logs.clear()
+    T.capability_handlers.videoStream.startStream(D, cam, None)
+    return streams(cam)
+def stop(cam):
+    T.capability_handlers.videoStream.stopStream(D, cam, None)
+    return streams(cam)
+
+requests.clear()
+check("startStream → InHomeURL=rtsp://homecam:<암호>@<RPi 호스트>:8554/cam1, 밖 주소 빈 값, 기록에 안 보임",
+      start(cam1), [("rtsp://homecam:%s@10.0.0.2:8554/cam1" % PW, "", False)])
+check("startStream: 최근 조회 값을 써서 추가 요청 없음", requests, [])
+check("startStream 로그: 암호 없음, 가린 주소", (secret_in_logs(), any("rtsp://***@10.0.0.2:8554/cam1" in m for _, m in logs)), (False, True))
+check("stopStream → 빈 주소", stop(cam1), [("", "", False)])
+
+par.preferences.rtspUser = " viewer.1 "
+check("rtspUser 설정(앞뒤 공백 무시)", start(cam2)[0][0], "rtsp://viewer.1:%s@10.0.0.2:8554/cam2" % PW)
+for bad_user in ["a b", "x" * 33, "us@er"]:
+    par.preferences.rtspUser = bad_user
+    check("rtspUser 형식 오류(%r) → 빈 주소" % bad_user, start(cam2), [("", "", False)])
+par.preferences.rtspUser = ""
+check("rtspUser 비움 → homecam", start(cam2)[0][0].startswith("rtsp://homecam:"), True)
+
+for bad_pw, why in [(None, "RTSP 암호 설정 없음"), ("", "RTSP 암호 설정 없음"), ("short-12", "형식 오류"),
+                    ("x" * 65, "형식 오류"), ("has space 12345", "형식 오류"), ("pw@with:at/12345", "형식 오류")]:
+    par.preferences.rtspPassword = bad_pw
+    got = start(cam1)
+    check("암호 %r → 빈 주소, 까닭 로그, 암호는 로그에 없음" % (bad_pw if bad_pw is None else bad_pw[:12],),
+          (got, any(why in m for lv, m in logs if lv == "warn"), bad_pw is not None and bad_pw != "" and any(bad_pw in m for _, m in logs)),
+          ([("", "", False)], True, False))
+par.preferences.rtspPassword = PW
+
+par.preferences.rpiAddress = "http://10.0.0.2"
+check("RPi 주소에 포트가 없어도 호스트만 씀", start(cam1)[0][0], "rtsp://homecam:%s@10.0.0.2:8554/cam1" % PW)
+par.preferences.rpiAddress = "10.0.0.2:8081"
+
+cam9 = mkcam("cam9")
+set_devices(par, cam1, cam2, cam3, cam9)
+got = start(cam9)
+check("RPi 목록에 없는 카메라 → 빈 주소", (got, any("없는 카메라" in m for _, m in logs)), ([("", "", False)], True))
+
+# ok=false(공기계 끊김)여도 주소는 낸다(막는 것은 RPi 503)
+c = rtsp(); c["cams"][0]["ok"] = False
+responses.append(status(rtsp=c)); poll(par)
+check("ok=false여도 주소를 냄", start(cam1)[0][0].endswith("/cam1"), True)
+
+# 포트가 8554.0처럼 실수로 와도 정수로 씀
+responses.append(status(rtsp=rtsp(port=8554.0))); poll(par)
+check("port 8554.0 → :8554", start(cam1)[0][0], "rtsp://homecam:%s@10.0.0.2:8554/cam1" % PW)
+
+# 주소를 낸 카메라는 RTSP가 꺼지거나 목록에서 빠지면 다음 조회 때 빈 값으로 지운다
+streams(cam2)
+responses.append(status(rtsp=rtsp(cams=("cam2", "cam3")))); poll(par)
+check("목록에서 빠진 카메라(cam1, 주소 냄) → 빈 값으로 지움 / 안 낸 카메라는 그대로",
+      (streams(cam1), streams(cam2)), ([("", "", False)], []))
+responses.append(status(rtsp=rtsp())); poll(par)
+start(cam1); start(cam2)
+responses.append(status(rtsp=rtsp(enabled=False))); poll(par)
+check("RTSP 꺼짐 → 주소 낸 카메라 모두 빈 값", (streams(cam1), streams(cam2), streams(cam3)),
+      ([("", "", False)], [("", "", False)], []))
+check("RTSP 꺼짐 → startStream 빈 주소, 까닭", (start(cam1), any("꺼져" in m for _, m in logs)), ([("", "", False)], True))
+check("꺼진 뒤 다음 조회: 이미 지웠으면 다시 보내지 않음", (responses.append(status(rtsp=rtsp(enabled=False))), poll(par), streams(cam1))[2], [])
+
+# rtsp 값 검사: 틀리면 rtsp만 버리고 감지는 반영
+def bad_case(label, r, field):
+    responses.append(status(rtsp=rtsp())); poll(par); events(par)
+    start(cam1)
+    logs.clear()
+    responses.append(status(motion="active", motion_seq=par.fields.seq_motion + 1, rtsp=r)); poll(par)
+    warned = [m for lv, m in logs if lv == "warn"]
+    got = (any(e[0] == "motion" and e[1] == "active" for e in events(par)), streams(cam1),
+           any(("응답 값 오류: " + field) in m for m in warned))
+    check("rtsp 검사: %s → 감지는 반영, 주소 지움, 필드 이름 로그" % label, got, (True, [("", "", False)], True))
+    got2 = start(cam1)
+    check("rtsp 검사: %s → startStream 빈 주소" % label, (got2, any(("값 오류: " + field) in m for _, m in logs)), ([("", "", False)], True))
+
+bad_case("rtsp가 문자열", "on", "rtsp")
+bad_case("enabled 없음", {"port": 8554, "cams": []}, "rtsp.enabled")
+bad_case("port 0", rtsp(port=0), "rtsp.port")
+bad_case("port 문자열", rtsp(port="8554"), "rtsp.port")
+bad_case("켜졌는데 port 없음", rtsp(port=None), "rtsp.port")
+bad_case("cams가 객체", rtsp(cams=()) | {"cams": {"cam1": {}}}, "rtsp.cams")
+bad_case("cams 9개", rtsp(cams=tuple("c%d" % i for i in range(9))), "rtsp.cams")
+bad_case("cams 원소가 문자열", rtsp(cams=()) | {"cams": ["cam1"]}, "rtsp.cams[1]")
+bad_case("id 대문자", rtsp(cams=("Cam1",)), "rtsp.cams[1].id")
+bad_case("id 17자", rtsp(cams=("a" * 17,)), "rtsp.cams[1].id")
+bad_case("id에 /", rtsp(cams=("../x",)), "rtsp.cams[1].id")
+bad_case("id 중복", rtsp(cams=("cam1", "cam1")), "rtsp.cams[2].id")
+c = rtsp(); c["cams"][1]["path"] = "/cam1"
+bad_case("path가 있는데 id와 다름", c, "rtsp.cams[2].path")
+c = rtsp(); c["cams"][1]["path"] = "/cam2"
+responses.append(status(rtsp=c)); poll(par)
+check("path가 있고 \"/\" .. id와 같으면 받음", par.fields.rtsp_bad, None)
+c = rtsp(); c["cams"][0]["ok"] = "yes"
+bad_case("ok 문자열", c, "rtsp.cams[1].ok")
+
+responses.append(status(rtsp=rtsp())); poll(par)
+logs.clear()
+for _ in range(3):
+    responses.append(status(rtsp=rtsp(port=0))); poll(par)
+check("같은 rtsp 오류가 이어지면 경고는 한 번", sum("rtsp.port" in m for lv, m in logs if lv == "warn"), 1)
+
+# 서명이 틀린 응답은 rtsp까지 통째로 버린다
+D.created = lua.table()
+set_devices(par, cam1, cam2, cam3)
+allow = par.fields.cams_known
+responses.append(status(rtsp=rtsp(cams=("cam4",)), _sig="bad")); poll(par)
+check("서명 틀린 응답의 cams로는 기기를 만들지 않음", created_cams(), [])
+
+# name이 틀리면 id로 이름을 짓고, 기기는 만든다
+c = rtsp(cams=("cam4", "cam5", "cam6", "cam7"))
+c["cams"][0]["name"] = "가" * 30
+c["cams"][1]["name"] = "a\nb"
+c["cams"][2]["name"] = 7
+c["cams"][3]["name"] = ""
+responses.append(status(rtsp=c)); poll(par)
+check("name 64바이트 초과·제어 문자·숫자·빈 값 → '홈캠 <id>'",
+      [x[2] for x in created_cams()], ["홈캠 cam4", "홈캠 cam5", "홈캠 cam6", "홈캠 cam7"])
+
+# 사용자가 지운 카메라: 다시 만들지 않음 → 홈캠 기기 새로 고침 때 다시 만듦
+D.created = lua.table()
+set_devices(par, cam1, cam2)   # cam3을 지움
+T.lifecycle_handlers.removed(D, cam3)
+responses.append(status(rtsp=rtsp())); poll(par)
+check("사용자가 지운 cam3 → 다음 조회에서 다시 만들지 않음", created_cams(), [])
+requests.clear()
+T.capability_handlers.refresh.refresh(D, cam1, None)
+check("카메라 기기 새로 고침은 무시(요청 없음)", requests, [])
+par.fields.force_at = None
+responses.append(status(rtsp=rtsp()))
+cmd(par, "refresh", "refresh")
+check("홈캠 기기 새로 고침 → 지운 cam3 다시 만듦(cam1·cam2는 그대로)", [x[0] for x in created_cams()], ["homecam-cam-cam3"])
+events(par)
+
+# 주변 기기 검색: 홈캠 기기가 있으면 마지막 조회 값으로 지운 카메라를 다시 만든다
+D.created = lua.table()
+set_devices(par, cam1, cam3)   # cam2를 지움
+responses.append(status(rtsp=rtsp())); poll(par)
+check("cam2 지움 → 조회로는 안 만듦", created_cams(), [])
+T.discovery(D, None, None)
+check("주변 기기 검색 → 홈캠 기기는 그대로, cam2 다시 만듦",
+      ([c.device_network_id for c in D.created.values()]), ["homecam-cam-cam2"])
+set_devices(par, cam1, cam2, cam3)
+
+# 조회 값이 오래됐으면 startStream 때 먼저 읽는다
+par.fields.rtsp_at = par.fields.rtsp_at - 11
+requests.clear()
+responses.append(status(rtsp=rtsp()))
+got = start(cam1)
+check("마지막 조회가 조회 주기×2보다 오래됨 → 먼저 읽고 주소를 냄",
+      ([q["method"] for q in requests], got[0][0].endswith("/cam1")), (["GET"], True))
+par.fields.rtsp_at = par.fields.rtsp_at - 11
+requests.clear()
+got = start(cam1)   # 응답 없음(timeout)
+check("오래됐는데 읽기 실패 → 빈 주소, 까닭", (got, any("읽지 못함" in m for _, m in logs)), ([("", "", False)], True))
+
+set_devices(cam1)
+check("홈캠 기기가 없음 → 빈 주소", (start(cam1), any("홈캠 기기 없음" in m for _, m in logs)), ([("", "", False)], True))
+set_devices(par, cam1, cam2, cam3)
+check("카메라 시험 전체: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
+
 print("\n실패:", failures if failures else "없음")
 sys.exit(1 if failures else 0)

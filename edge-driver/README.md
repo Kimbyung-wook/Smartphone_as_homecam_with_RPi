@@ -1,6 +1,6 @@
 # 홈캠 Edge 드라이버
 
-Aeotec SmartThings 허브 v3에 설치하는 LAN Edge 드라이버다. 허브가 집 안 RPi의 `/hub/` 경로를 직접 읽고 써서, 홈캠 상태를 SmartThings 기기 하나로 보여 준다.
+Aeotec SmartThings 허브 v3에 설치하는 LAN Edge 드라이버다. 허브가 집 안 RPi의 `/hub/` 경로를 직접 읽고 써서, 홈캠 상태를 SmartThings 기기 하나로 보여 준다. 영상은 공기계마다 카메라 기기를 하나씩 두어 SmartThings 앱 카메라 그룹으로 본다(ST-04).
 
 - 운영 중에는 SmartThings CLI나 클라우드 토큰을 쓰지 않는다(ST-09). CLI는 설치할 때 PC에서만 쓴다.
 - 수집기 드라이버와 따로 만들고, 같은 채널에 올린다(DRV-01, ST-07).
@@ -18,6 +18,16 @@ Aeotec SmartThings 허브 v3에 설치하는 LAN Edge 드라이버다. 허브가
 
 - 모두 표준 capability라 `capabilities:create`, presentation, 번역 등록이 필요 없다.
 - 기기 이름은 "홈캠" 하나다. 스위치 이름은 앱이 정한 "전원"처럼 보일 수 있다(미확인). 헷갈리면 루틴 이름으로 구분한다.
+
+### 카메라 기기 (ST-04)
+
+| 항목 | capability | 값 |
+|---|---|---|
+| 영상 | `videoStream` | 카메라 그룹이 보기 시작하면(startStream) RPi RTSP 주소를 `InHomeURL`로 낸다. 집 밖 주소(`OutHomeURL`)는 빈 값 |
+
+- 공기계마다 하나. 이름은 "홈캠 <공기계 이름>"(RPi `[[camera]] name`). 처음 만들 때만 정하고, 그 뒤에는 사용자가 바꾼다.
+- 감지·소리·영상통화 허용·연결 이상은 카메라 기기에 없다. 모두 "홈캠" 기기 하나가 맡는다.
+- 1단계 시험(`prototypes/st-video-test`)에서 카메라 그룹 재생이 확인된 구성(LAN 기기, `videoStream`, 범주 Camera)을 따른다.
 
 ## 동작
 
@@ -94,6 +104,46 @@ sequenceDiagram
 - SHA-256과 HMAC은 `src/hmac_sha256.lua`(순수 Lua 5.3)로 계산한다. 허브 Lua에는 해시 모듈이 없다(공식 Lua 레퍼런스 기준).
 - 남은 위험: 본문은 암호화하지 않는다. 같은 LAN에서 감지 상태를 엿볼 수는 있다. 위조와 재전송은 막는다.
 
+### 카메라 기기 만들기와 영상 주소 (ST-04)
+
+```mermaid
+sequenceDiagram
+  participant H as 홈캠 기기(드라이버)
+  participant R as RPi /hub/status
+  participant C as 카메라 기기
+  participant A as SmartThings 앱 카메라 그룹
+  H->>R: 주기 조회(서명 확인)
+  R-->>H: rtsp {enabled, port, cams[id, name, ok]}
+  H->>C: 처음 보는 id면 카메라 기기 만들기(homecam-cam-<id>)
+  A->>C: startStream
+  C->>C: 계정·암호(홈캠 기기 설정) + RPi 호스트 + rtsp.port + /<id>
+  C-->>A: stream.InHomeURL (기록에 안 보임)
+  A->>R: RTSP DESCRIBE/PLAY (Digest)
+```
+
+- 짝짓기: 카메라 기기의 네트워크 id는 `homecam-cam-<id>`. `<id>`는 RPi 설정의 공기계 id(`rtsp.cams[].id`)다.
+  - RPi에서 공기계 id를 바꾸면 SmartThings에서는 다른 카메라가 된다. 새 기기가 생기고 카메라 그룹을 다시 묶어야 한다.
+- 만들기: 조회 응답이 `rtsp.enabled = true`이고 처음 보는 id가 있으면 자동으로 만든다. 주변 기기 검색은 필요 없다.
+  - 만든 id와 이미 있는 기기의 id는 홈캠 기기에 기억해 둔다(persist).
+  - 사용자가 지운 카메라 기기는 조회 때 다시 만들지 않는다. 홈캠 기기를 새로 고침하거나 주변 기기 검색을 하면 다시 만든다.
+- 지우기: 드라이버가 자동으로 지우지 않는다(카메라 그룹이 깨지지 않게).
+  - RPi 목록에서 빠지거나 RTSP가 꺼지면, 주소를 내고 있던 카메라 기기는 다음 조회 때 빈 값으로 지운다.
+- 주소: `rtsp://<계정>:<암호>@<RPi 호스트>:<rtsp.port>/<id>`
+  - RPi 호스트는 `rpiAddress`에서 포트를 뗀 값. 경로는 id로만 만든다.
+  - 마지막 조회가 조회 주기 × 2보다 오래됐으면 먼저 한 번 읽는다. 읽지 못하면 빈 주소를 낸다.
+  - 빈 주소를 내는 경우: RTSP 꺼짐, RPi 목록에 없는 카메라, 계정·암호 설정 없음이나 형식 오류, RPi 주소 없음, rtsp 값 오류, 홈캠 기기 없음.
+  - 공기계가 끊겨 `ok = false`여도 주소는 낸다. 이때 막는 것은 RPi(503)다.
+  - stopStream이면 빈 주소를 낸다.
+- 암호 가림
+  - 주소에는 RTSP 암호가 들어 있다. 이벤트는 `displayed = false`로 앱 기록에 보이지 않게 하고, 로그에는 `rtsp://***@<호스트>:<포트>/<id>`만 남긴다.
+  - 주소 자체는 SmartThings 클라우드와 앱을 거친다(`videoStream`의 방식이라 바꿀 수 없음). 그래서 RTSP 암호는 웹·관리자 암호와 따로 둔다(RPi가 같은 값을 거절함).
+- rtsp 값 검사(SECR-08). 틀리면 그 조회의 rtsp만 버리고(감지·스위치는 반영), 같은 오류는 한 번만 로그에 남긴다.
+  - `enabled` bool, `port` 1~65535 정수(켜져 있을 때만 본다. 꺼져 있으면 RPi는 0을 보낸다)
+  - `cams` 배열, 최대 8개. 원소마다 `id` `[a-z0-9_-]{1,16}`이고 겹치지 않음, `ok`는 없거나 bool. RPi는 `path`를 보내지 않는다(있으면 `"/" .. id`여야 함)
+  - `name`은 기기 이름에만 쓴다. 문자열이 아니거나 비었거나 64바이트 초과, 제어 문자가 있으면 id로 이름을 짓는다(막지 않음)
+  - `rtsp`가 없으면(RTSP 이전 RPi) 꺼짐으로 본다
+- 서명이 틀린 응답은 지금처럼 통째로 버린다. 그래서 다른 기기가 RPi인 척 카메라 기기를 만들게 할 수 없다.
+
 ### 영상통화 허용 자동 꺼짐
 - 스위치를 켜면 RPi가 정한 시간(`call.allow_s`, 기본 60초) 동안만 새 통화를 받는다. 진행 중인 통화는 스위치가 꺼져도 유지된다.
 - 기준 시계는 RPi다. 시간이 지나면 RPi가 `call_enabled`를 false로 바꾸고, 드라이버는 조회 때 스위치를 맞춘다(REL-03).
@@ -113,10 +163,13 @@ sequenceDiagram
 | RPi 주소 (IP:포트) | `rpiAddress` | 문자열. `http://`와 끝의 `/`는 붙여도 지운다 | 빈 값 |
 | 조회 주기 (초) | `pollSeconds` | 정수 3~600 | 5 |
 | 허브 토큰 | `hubToken` | 문자열(가려서 표시). RPi 설정과 같은 값 | 빈 값 |
+| RTSP 계정 이름 | `rtspUser` | 영문·숫자·`._-` 1~32자. RPi `[rtsp] user`와 같은 값. 앞뒤 공백은 지움 | 비우면 `homecam` |
+| RTSP 암호 | `rtspPassword` | 문자열(가려서 표시). RPi `set-rtsp-password`로 정한 값. 12~64자, 영문·숫자·`._~-` | 빈 값 |
 
 - 주소가 비어 있으면 조회하지 않고 연결 이상으로도 바꾸지 않는다. logcat에 경고만 한 번 남긴다.
 - 주소나 주기를 바꾸면 바로 새 주기로 다시 읽는다. 토큰은 다음 조회부터 쓴다.
 - 허브 토큰은 조회 서명 확인에도 쓴다. 비어 있거나 RPi와 다르면 조회가 실패해 연결 이상이 열린다.
+- RTSP 계정·암호는 카메라 기기가 startStream 때 읽는다. 카메라 기기에는 설정이 없다.
 
 ## 설치 절차 (사용자가 PC에서 직접)
 
@@ -201,6 +254,9 @@ smartthings edge:drivers:install <driver-id> --hub <hub-id> --channel <channel-i
 2. 드라이버가 "홈캠" 기기를 하나 만든다. 이미 있으면 새로 만들지 않는다.
    - 수집기 드라이버도 검색에 응답하지만 이미 기기가 있어 새로 만들지 않는다.
 3. 기기 설정에서 RPi 주소, 조회 주기, 허브 토큰을 입력한다.
+4. 영상을 볼 때(ST-04): RPi에서 RTSP를 켠 뒤(`set-rtsp-password`), 홈캠 기기 설정에 같은 RTSP 계정·암호를 넣는다.
+   - 다음 조회 때 공기계마다 "홈캠 <공기계 이름>" 카메라 기기가 생긴다.
+   - SmartThings 앱에서 이 카메라 기기들로 카메라 그룹을 만든다(두 대 이상).
 
 ### 5. 루틴
 
@@ -253,6 +309,11 @@ smartthings edge:drivers:logcat
 | `허브 토큰 설정 없음` | 기기 설정에 허브 토큰을 넣지 않음. 조회도 하지 않는다 |
 | `응답에 enabled 없음` | `/hub/call-enable` 응답 형식이 IFH-02와 다름 |
 | `RPi가 요청과 다른 값을 반영함` | RPi가 요청을 거절하고 현재 값을 돌려줌 |
+| `응답 값 오류: rtsp…(카메라 영상 주소를 내지 않음)` | RPi 응답의 rtsp 값이 형식과 다름. 감지·스위치는 그대로 동작한다. RPi 버전 확인 |
+| `카메라 기기 만들기: <id>` | RPi 목록에 처음 보는 공기계가 있어 카메라 기기를 만듦 |
+| `카메라 <id> startStream → rtsp://***@…` | 카메라 그룹이 보기 시작해 주소를 냄(정상) |
+| `카메라 <id> startStream: 빈 주소를 냄 (<까닭>)` | 까닭대로 고친다. `RTSP 암호 설정 없음`·`형식 오류`는 홈캠 기기 설정, `RPi의 RTSP가 꺼져 있음`은 RPi `[rtsp] enabled`, `RPi 설정에 없는 카메라`는 RPi 공기계 id가 바뀌었는지 본다 |
+| 앱 화면이 안 나오는데 위 로그가 정상 | RPi 감사 로그의 `rtsp_denied`(암호 다름, RPi와 홈캠 기기 설정의 계정·암호 확인)와 RTSP 허용 주소를 본다 |
 
 ## 버전 표기
 
@@ -281,11 +342,12 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 |---|---|
 | `config.yml` | 드라이버 이름, packageKey(`homecam-rpi-hub`), 권한(`lan`, `discovery`) |
 | `profiles/homecam.yml` | 기기 프로필(`homecam.v1`)과 설정 항목 |
-| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령, 서명 확인 |
+| `profiles/homecam-camera.yml` | 카메라 기기 프로필(`homecam-camera.v1`, `videoStream`) |
+| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령, 서명 확인, 카메라 기기 |
 | `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(78개) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(150개, 카메라 기기 72개 포함) |
 | `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
@@ -378,3 +440,8 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
 - 같은 값 이벤트에 `state_change = true`를 붙였을 때 루틴이 다시 실행되는지(ST-10의 seq 증가 알림)
 - 스위치 명령 처리 중에 같은 기기의 조회 타이머가 동시에 도는지. 돌더라도 `cmd_gen`으로 오래된 값을 무시한다.
 - JSON 모듈 경로: `st.json`을 먼저 쓰고 없으면 `dkjson`을 쓴다(수집기 드라이버와 같음).
+- 카메라 기기(ST-04)
+  - 조회 중(주변 기기 검색 밖)에 부른 `try_create_device`로 LAN 기기가 만들어지는지. 안 되면 주변 기기 검색 때 만들어지므로 그때 검색을 한 번 누른다
+  - 드라이버가 만든 카메라 기기로 카메라 그룹을 만들고 재생되는지(1단계는 시험 드라이버의 같은 구성으로 확인)
+  - 카메라 그룹을 여닫을 때 startStream·stopStream이 오는 때. 앱이 다시 붙을 때 startStream을 새로 보내는지
+  - PC 연동 시험으로 확인한 것: 실제 RPi 서버의 `rtsp` 값으로 카메라 기기를 만들고, 드라이버가 낸 주소의 계정·암호로 RPi RTSP Digest 인증을 통과함

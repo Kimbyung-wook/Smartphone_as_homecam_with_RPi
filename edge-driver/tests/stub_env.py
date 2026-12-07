@@ -99,6 +99,9 @@ def py_decode(s):
     def conv(x):
         if isinstance(x, dict):
             return lua.table_from({k: conv(v) for k, v in x.items() if v is not None})
+        if isinstance(x, list):
+            # JSON 배열 → Lua 배열(1부터). null은 dkjson처럼 nil이 되어 구멍이 생긴다
+            return lua.table_from({i + 1: conv(v) for i, v in enumerate(x) if v is not None})
         return x
     return conv(v) if isinstance(v, dict) else None
 
@@ -147,6 +150,9 @@ local caps = {
              commands = { on = { NAME = "on" }, off = { NAME = "off" } } },
   contactSensor = { ID = "contactSensor", contact = attr("contactSensor", "contact", {"open", "closed"}) },
   refresh = { ID = "refresh", commands = { refresh = { NAME = "refresh" } } },
+  videoStream = { ID = "videoStream",
+                  stream = function(value, extra) return { cap = "videoStream", attr = "stream", value = value, extra = extra } end,
+                  commands = { startStream = { NAME = "startStream" }, stopStream = { NAME = "stopStream" } } },
 }
 package.preload["st.capabilities"] = function() return caps end
 package.preload["log"] = function()
@@ -186,9 +192,9 @@ package.preload["st.driver"] = function()
   end
 end
 
-function new_device(prefs)
+function new_device(prefs, dni)
   local dev = { fields = {}, persisted = {}, preferences = prefs, events = {}, timers = {},
-                device_network_id = "homecam-rpi-hub" }
+                device_network_id = dni or "homecam-rpi-hub" }
   function dev:get_field(k) return self.fields[k] end
   function dev:set_field(k, v, opt)
     self.fields[k] = v
@@ -218,6 +224,20 @@ def mkdev(**prefs):
     p = {"rpiAddress": "10.0.0.2:8080", "pollSeconds": 5, "hubToken": "tok"}
     p.update(prefs)
     return g.new_device(lua.table_from(p))
+
+def mkcam(cid):
+    """카메라 기기(네트워크 id homecam-cam-<id>). 설정 없음."""
+    return g.new_device(lua.table_from({}), "homecam-cam-" + cid)
+
+def set_devices(*devs):
+    """driver:get_devices()가 돌려줄 기기 목록"""
+    D.devices = lua.table_from(list(devs))
+
+def streams(cam):
+    """카메라 기기가 낸 stream 이벤트: (InHomeURL, OutHomeURL, displayed). 꺼내면 비운다."""
+    out = [(e.value.InHomeURL, e.value.OutHomeURL, e.extra.visibility.displayed) for e in cam.events.values()]
+    cam.events = lua.table()
+    return out
 
 def events(dev):
     out = [(e.attr, e.value, bool(e.state_change)) for e in dev.events.values()]

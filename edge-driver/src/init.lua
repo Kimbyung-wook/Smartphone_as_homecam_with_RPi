@@ -4,6 +4,8 @@
 -- 움직임(motionSensor), 소리(soundSensor), 영상통화 허용(switch), 연결 이상(contactSensor)으로 보여 준다.
 -- 영상통화 허용 스위치를 누르면 POST /hub/call-enable로 RPi에 전달한다.
 -- 기기는 앱의 "주변 기기 검색"을 누를 때 하나만 만든다(LAN 검색 없음, DRV-02).
+-- 카메라 기기(ST-04): /hub/status의 rtsp.cams[]에 공기계가 있으면 공기계마다 카메라 기기를 하나씩 만들고,
+-- startStream이 오면 RPi RTSP 주소를 videoStream의 InHomeURL로 낸다. 감지와 스위치는 홈캠 기기 하나가 맡는다.
 
 local Driver = require "st.driver"
 local capabilities = require "st.capabilities"
@@ -26,8 +28,8 @@ end
 
 -- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
 -- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
-local DRIVER_VERSION = "0.3.3"
-local BUILD_DATE = "2026-12-05"
+local DRIVER_VERSION = "0.3.20"
+local BUILD_DATE = "2026-12-08"
 local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
 local MODEL = "homecam-rpi"
 
@@ -58,6 +60,18 @@ local EXPIRY_RESYNC_S = 2         -- 남은 시간이 예정과 이만큼 넘게
 -- 공기계 연결 이상(camera_ok = false)도 contact 열림으로 보인다 (TBD-10, PM 확정, NOTI-03).
 -- camera_ok가 null(RPi가 켜진 직후 15초, 아직 모름)이면 contact를 바꾸지 않는다.
 local CAMERA_FAIL_OPENS_CONTACT = true
+
+-- 카메라 기기 (ST-04). 1단계 시험에서 카메라 그룹 재생이 확인된 LAN 기기 + videoStream 형식을 따른다.
+local CAMERA_PROFILE = "homecam-camera.v1"
+local CAMERA_DNI_PREFIX = "homecam-cam-"   -- 뒤에 RPi 공기계 id(rtsp.cams[].id)를 붙여 짝짓는다
+local CAMERA_MODEL = "homecam-camera"
+local MAX_CAMS = 8
+local MAX_CAM_NAME_BYTES = 64
+local DEFAULT_RTSP_USER = "homecam"
+local RTSP_PW_MIN, RTSP_PW_MAX = 12, 64   -- RPi set-rtsp-password와 같은 규칙(영문·숫자·._~-)
+local STALE_POLLS = 2                     -- 마지막 조회가 조회 주기의 이 배수보다 오래면 startStream 때 다시 읽는다
+
+local driver  -- 맨 아래에서 만든다. 조회 중 카메라 기기를 만들 때 쓴다
 
 -- 마지막으로 보낸 값과 seq는 persist로 저장해 드라이버·허브 재시작 뒤에도 같은 값을 다시 올리지 않는다.
 local PERSIST = { persist = true }
@@ -363,6 +377,131 @@ local function set_contact(device, open, force)
 end
 
 ---------------------------------------------------------------------------
+-- 카메라 기기 (ST-04)
+---------------------------------------------------------------------------
+
+local function is_camera(device)
+  local dni = device.device_network_id
+  return type(dni) == "string" and dni:sub(1, #CAMERA_DNI_PREFIX) == CAMERA_DNI_PREFIX
+end
+
+local function camera_id(device)
+  return device.device_network_id:sub(#CAMERA_DNI_PREFIX + 1)
+end
+
+local function find_device(dni)
+  for _, d in ipairs(driver:get_devices()) do
+    if d.device_network_id == dni then return d end
+  end
+  return nil
+end
+
+local function is_array(t)
+  if type(t) ~= "table" then return false end
+  local n = 0
+  for _ in pairs(t) do n = n + 1 end
+  return n == #t
+end
+
+local RTSP_OFF = { enabled = false, cams = {}, order = {} }
+
+-- /hub/status의 rtsp 검사(SECR-08). 틀리면 nil, 필드 이름.
+-- - 없으면(RTSP 이전 RPi) 꺼짐으로 본다
+-- - 주소 경로는 id로만 만든다. path가 "/" .. id와 다르면 틀린 응답으로 본다
+-- - name은 기기 이름에만 쓰므로 틀려도 막지 않고 버린다
+local function parse_rtsp(r)
+  if r == nil then return RTSP_OFF end
+  if type(r) ~= "table" then return nil, "rtsp" end
+  if type(r.enabled) ~= "boolean" then return nil, "rtsp.enabled" end
+  -- 꺼져 있으면 RPi는 port를 0으로 보낸다. 꺼져 있을 때는 port를 보지 않는다
+  if r.enabled and not int_in(r.port, 1, 65535) then return nil, "rtsp.port" end
+  local cams = r.cams
+  if cams == nil then cams = {} end
+  if not is_array(cams) or #cams > MAX_CAMS then return nil, "rtsp.cams" end
+  local out = { enabled = r.enabled, port = r.enabled and math.tointeger(r.port) or nil, cams = {}, order = {} }
+  for i, c in ipairs(cams) do
+    local where = "rtsp.cams[" .. i .. "]"
+    if type(c) ~= "table" then return nil, where end
+    local id = c.id
+    if type(id) ~= "string" or #id > 16 or not id:match("^[a-z0-9_-]+$") or out.cams[id] then
+      return nil, where .. ".id"
+    end
+    if c.path ~= nil and c.path ~= "/" .. id then return nil, where .. ".path" end
+    if c.ok ~= nil and type(c.ok) ~= "boolean" then return nil, where .. ".ok" end
+    local name = c.name
+    if type(name) ~= "string" or name == "" or #name > MAX_CAM_NAME_BYTES or name:find("%c") then
+      name = nil
+    end
+    out.cams[id] = { ok = c.ok, name = name }
+    table.insert(out.order, id)
+  end
+  return out
+end
+
+-- 주소에는 RTSP 암호가 들어 있다. 앱 기록에는 보이지 않게 하고(displayed = false), 로그에는 찍지 않는다.
+local function emit_stream(cam, url)
+  cam:emit_event(capabilities.videoStream.stream(
+    { InHomeURL = url, OutHomeURL = "" },   -- 집 밖 주소는 쓰지 않는다
+    { visibility = { displayed = false } }))
+  cam:set_field("stream_set", url ~= "" or nil)
+end
+
+local function create_camera(id, name)
+  log.info("카메라 기기 만들기: " .. id)
+  local ok, err = pcall(function()
+    driver:try_create_device({
+      type = "LAN",
+      device_network_id = CAMERA_DNI_PREFIX .. id,
+      label = "홈캠 " .. (name or id),
+      profile = CAMERA_PROFILE,
+      manufacturer = "homecam",
+      model = CAMERA_MODEL .. " " .. VERSION_TEXT,
+      vendor_provided_label = "홈캠 카메라",
+    })
+  end)
+  if not ok then log.error("카메라 기기 " .. id .. " 만들기 요청 실패: " .. tostring(err)) end
+end
+
+-- 조회가 끝날 때마다 카메라 기기를 RPi 값에 맞춘다.
+-- - RTSP가 켜져 있고 처음 보는 id면 카메라 기기를 만든다. 만든 id와 이미 있는 기기의 id는 기억해 두고(cams_known),
+--   사용자가 지운 카메라 기기는 다시 만들지 않는다(홈캠 기기 새로 고침이나 주변 기기 검색 때만 다시 만든다).
+-- - 기기는 자동으로 지우지 않는다(카메라 그룹이 깨지지 않게). 영상을 낼 수 없게 된 카메라가 주소를 내고 있으면 빈 값으로 지운다.
+local function sync_cameras(parent, rtsp)
+  parent:set_field("rtsp", rtsp)
+  parent:set_field("rtsp_at", os.time())
+  local known = parent:get_field("cams_known") or {}
+  local changed = false
+  local existing = {}
+  for _, d in ipairs(driver:get_devices()) do
+    if is_camera(d) then
+      local id = camera_id(d)
+      existing[id] = true
+      if not known[id] then  -- 있는 기기도 기억해야 나중에 지워졌을 때 다시 만들지 않는다
+        known[id] = true
+        changed = true
+      end
+      if d:get_field("stream_set") and not (rtsp.enabled and rtsp.cams[id]) then
+        log.info("카메라 " .. id .. ": RPi에서 영상을 낼 수 없게 되어 주소를 지움")
+        emit_stream(d, "")
+      end
+    end
+  end
+  for _, id in ipairs(rtsp.enabled and rtsp.order or {}) do
+    if not existing[id] and not known[id] then
+      known[id] = true
+      changed = true
+      create_camera(id, rtsp.cams[id].name)
+    end
+  end
+  if changed then parent:set_field("cams_known", known, PERSIST) end
+end
+
+-- 지운 카메라 기기를 다시 만들 수 있게 한다(새로 고침, 주변 기기 검색).
+local function allow_camera_recreate(parent)
+  parent:set_field("cams_known", nil, PERSIST)
+end
+
+---------------------------------------------------------------------------
 -- 조회 (DRV-05, DRV-06, DRV-08)
 ---------------------------------------------------------------------------
 
@@ -471,6 +610,20 @@ poll = function(device, force)
     emit_state(device, "switch", switch_events, want, force)
     track_expiry(device, data.call_enabled, data.call_allow_remaining_s)
   end
+
+  -- 카메라 기기(ST-04). rtsp 값이 틀려도 감지·스위치는 위에서 이미 반영했다. 영상만 꺼짐으로 본다.
+  local rtsp, bad = parse_rtsp(data.rtsp)
+  if not rtsp then
+    if device:get_field("rtsp_bad") ~= bad then
+      log.warn("응답 값 오류: " .. bad .. " (카메라 영상 주소를 내지 않음)")
+    end
+    rtsp = { enabled = false, cams = {}, order = {}, bad = bad }
+  end
+  device:set_field("rtsp_bad", rtsp.bad)
+  local ok_sync, sync_err = pcall(sync_cameras, device, rtsp)
+  if not ok_sync then
+    log.error("카메라 기기 맞추기 실패: " .. tostring(sync_err))
+  end
 end
 
 local function force_update(device)
@@ -482,6 +635,70 @@ local function force_update(device)
   end
   device:set_field("force_at", now)
   poll(device, true)
+end
+
+-- 홈캠 기기 설정의 RTSP 계정·암호. RPi set-rtsp-password와 같은 글자 규칙이라 주소에 그대로 넣는다.
+local function rtsp_credentials(parent)
+  local user = parent.preferences.rtspUser
+  if type(user) ~= "string" then user = "" end
+  user = user:gsub("^%s+", ""):gsub("%s+$", "")
+  if user == "" then user = DEFAULT_RTSP_USER end
+  if #user > 32 or not user:match("^[A-Za-z0-9._-]+$") then
+    return nil, "RTSP 계정 이름 형식 오류(영문·숫자·._- 1~32자)"
+  end
+  local pw = parent.preferences.rtspPassword
+  if type(pw) ~= "string" or pw == "" then return nil, "RTSP 암호 설정 없음" end
+  if #pw < RTSP_PW_MIN or #pw > RTSP_PW_MAX or not pw:match("^[A-Za-z0-9._~-]+$") then
+    return nil, string.format("RTSP 암호 형식 오류(%d~%d자, 영문·숫자·._~-)", RTSP_PW_MIN, RTSP_PW_MAX)
+  end
+  return user, pw
+end
+
+local function rtsp_fresh(parent)
+  local at = parent:get_field("rtsp_at")
+  return parent:get_field("rtsp") ~= nil and at ~= nil and os.time() - at <= STALE_POLLS * poll_seconds(parent)
+end
+
+-- 카메라의 RTSP 주소. 성공: 주소, 로그용(암호 가림) / 실패: nil, 까닭
+local function stream_url(cam)
+  local parent = find_device(DEVICE_NETWORK_ID)
+  if not parent then return nil, "홈캠 기기 없음" end
+  if not rtsp_fresh(parent) then
+    poll(parent)
+    if not rtsp_fresh(parent) then return nil, "RPi 상태를 읽지 못함" end
+  end
+  local rtsp = parent:get_field("rtsp")
+  local id = camera_id(cam)
+  if rtsp.bad then return nil, "RPi 응답 값 오류: " .. rtsp.bad end
+  if not rtsp.enabled then return nil, "RPi의 RTSP가 꺼져 있음" end
+  if not rtsp.cams[id] then return nil, "RPi 설정에 없는 카메라" end
+  local addr = clean_address(parent.preferences.rpiAddress)
+  if not addr then return nil, "RPi 주소 설정 없음" end
+  local host = addr:match("^[^:]+")
+  local user, pw = rtsp_credentials(parent)
+  if not user then return nil, pw end
+  return string.format("rtsp://%s:%s@%s:%d/%s", user, pw, host, rtsp.port, id),
+         string.format("rtsp://***@%s:%d/%s", host, rtsp.port, id)
+end
+
+local function handle_start_stream(_, cam)
+  if not is_camera(cam) then return end
+  local ok, url, shown = pcall(stream_url, cam)
+  if ok and url then
+    log.info(string.format("카메라 %s startStream → %s", camera_id(cam), shown))
+    emit_stream(cam, url)
+    return
+  end
+  local why = ok and tostring(shown) or "예외"
+  if not ok then log.error("startStream 처리 중 예외: " .. tostring(url)) end
+  log.warn(string.format("카메라 %s startStream: 빈 주소를 냄 (%s)", camera_id(cam), why))
+  emit_stream(cam, "")
+end
+
+local function handle_stop_stream(_, cam)
+  if not is_camera(cam) then return end
+  log.info("카메라 " .. camera_id(cam) .. " stopStream")
+  emit_stream(cam, "")
 end
 
 local function start_polling(device)
@@ -559,6 +776,8 @@ local function handle_off(driver, device)
 end
 
 local function handle_refresh(driver, device)
+  if is_camera(device) then return end
+  allow_camera_recreate(device)
   force_update(device)
 end
 
@@ -582,6 +801,10 @@ local function update_version_metadata(device)
 end
 
 local function device_init(driver, device)
+  if is_camera(device) then
+    log.info("카메라 기기 시작: " .. camera_id(device))
+    return
+  end
   device:set_field("polling", nil)
   device:set_field("cmd_busy", nil)
   log.info("홈캠 기기 시작, 드라이버 " .. VERSION_TEXT)
@@ -590,6 +813,10 @@ local function device_init(driver, device)
 end
 
 local function device_added(driver, device)
+  if is_camera(device) then
+    emit_stream(device, "")
+    return
+  end
   -- 첫 읽기 전 기본값. 연결 이상은 연속 실패가 쌓일 때만 열림으로 바꾼다.
   set_contact(device, false, true)
   emit_state(device, "motion", motion_events, "inactive", true)
@@ -598,6 +825,7 @@ local function device_added(driver, device)
 end
 
 local function info_changed(driver, device, event, args)
+  if is_camera(device) then return end
   local old = (args and args.old_st_store and args.old_st_store.preferences) or {}
   if old.rpiAddress ~= device.preferences.rpiAddress or old.pollSeconds ~= device.preferences.pollSeconds then
     device:set_field("fails", 0)
@@ -606,6 +834,10 @@ local function info_changed(driver, device, event, args)
 end
 
 local function device_removed(driver, device)
+  if is_camera(device) then
+    log.info("카메라 기기 지워짐: " .. camera_id(device) .. " (홈캠 기기 새로 고침이나 주변 기기 검색 때 다시 만듦)")
+    return
+  end
   local timer = device:get_field("timer")
   if timer then
     device.thread:cancel_timer(timer)
@@ -613,12 +845,18 @@ local function device_removed(driver, device)
   cancel_expiry(device)
 end
 
--- 앱의 "주변 기기 검색"에서 호출된다. 이미 있으면 아무것도 하지 않는다.
+-- 앱의 "주변 기기 검색"에서 호출된다.
+-- 홈캠 기기가 이미 있으면 지운 카메라 기기를 다시 만들 수 있게 하고, 마지막 조회 값으로 바로 맞춘다.
 local function discovery(driver, _, should_continue)
-  for _, d in ipairs(driver:get_devices()) do
-    if d.device_network_id == DEVICE_NETWORK_ID then
-      return
+  local parent = find_device(DEVICE_NETWORK_ID)
+  if parent then
+    allow_camera_recreate(parent)
+    local rtsp = parent:get_field("rtsp")
+    if rtsp then
+      local ok, err = pcall(sync_cameras, parent, rtsp)
+      if not ok then log.error("카메라 기기 맞추기 실패: " .. tostring(err)) end
     end
+    return
   end
   log.info("홈캠 기기를 만듭니다")
   local ok = driver:try_create_device({
@@ -635,7 +873,7 @@ local function discovery(driver, _, should_continue)
   end
 end
 
-local driver = Driver("homecam-rpi-hub", {
+driver = Driver("homecam-rpi-hub", {
   discovery = discovery,
   lifecycle_handlers = {
     init = device_init,
@@ -650,6 +888,10 @@ local driver = Driver("homecam-rpi-hub", {
     [capabilities.switch.ID] = {
       [capabilities.switch.commands.on.NAME] = handle_on,
       [capabilities.switch.commands.off.NAME] = handle_off,
+    },
+    [capabilities.videoStream.ID] = {
+      [capabilities.videoStream.commands.startStream.NAME] = handle_start_stream,
+      [capabilities.videoStream.commands.stopStream.NAME] = handle_stop_stream,
     },
   },
 })
