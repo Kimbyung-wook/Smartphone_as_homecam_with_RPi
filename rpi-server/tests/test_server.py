@@ -93,8 +93,13 @@ class ServerTest(unittest.TestCase):
     def test_hub_status_shape(self):
         s, j, _ = self.req("GET", "/hub/status")
         self.assertEqual(s, 200)
-        self.assertEqual(set(j), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce"})
+        self.assertEqual(set(j), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok",
+                                  "rtsp", "nonce"})
         self.assertTrue(j["camera_ok"])
+        # RTSP(ST-04): 꺼져 있으면 enabled false·port null, 카메라 목록은 늘 있다(드라이버가 카메라 기기를 맞춤)
+        self.assertEqual((j["rtsp"]["enabled"], j["rtsp"]["port"]), (False, 0))
+        self.assertEqual([(c["id"], c["ok"]) for c in j["rtsp"]["cams"]], [("cam1", False)])
+        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok"})   # 경로는 넣지 않는다(드라이버가 id 로 만듦)
 
     @staticmethod
     def hub_sig(what, nonce, body: bytes) -> str:

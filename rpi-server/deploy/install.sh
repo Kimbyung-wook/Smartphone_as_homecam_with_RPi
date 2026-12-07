@@ -39,6 +39,8 @@ install -m 0755 "$SRC/deploy/publish-apk.sh" /opt/homecam/publish-apk.sh
 install -m 0755 "$SRC/deploy/set-admin-password.sh" /opt/homecam/set-admin-password.sh
 # 웹(손님) 암호 바꾸기: sudo sh /opt/homecam/set-web-password.sh
 install -m 0755 "$SRC/deploy/set-web-password.sh" /opt/homecam/set-web-password.sh
+# RTSP 전용 암호(SmartThings 앱 영상) 정하기·바꾸기, RTSP 켜기: sudo sh /opt/homecam/set-rtsp-password.sh
+install -m 0755 "$SRC/deploy/set-rtsp-password.sh" /opt/homecam/set-rtsp-password.sh
 
 # 버전(저장소 루트 VERSION 이 단일 기준)과 빌드 일자(설치한 날)
 if [ -f "$SRC/VERSION" ]; then VER="$SRC/VERSION"; else VER="$SRC/../VERSION"; fi
@@ -87,18 +89,23 @@ install -m 0644 "$SRC/deploy/journald-homecam.conf" /etc/systemd/journald@homeca
 # 설정이 바뀌었을 때 홈캠 네임스페이스 인스턴스만 다시 읽힌다(돌고 있을 때만. 전역 journald 는 재시작하지 않음)
 systemctl try-restart systemd-journald@homecam.service || true
 
-# ufw: 집 대역에서만. 웹 HTTPS(스마트폰, 기본 8443), 허브 HTTP(/hub/ 만, 기본 8081).
+# ufw: 집 대역에서만. 웹 HTTPS(스마트폰, 기본 8443), 허브 HTTP(/hub/ 만, 기본 8081),
+# RTSP(SmartThings 앱 영상, [rtsp] enabled 일 때만, 기본 8554).
 # 포트는 실제 설정 파일에서 읽는다(SECR-10). 8080(센서 프로젝트)은 절대 열지 않는다.
 # 영상통화 미디어는 스마트폰과 공기계가 직접 주고받아 RPi 포트가 필요 없다
 PORTS=$(python3 - /etc/homecam/config.toml <<'PY'
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))
-print(int(c.get("server", {}).get("port", 8081)), int(c.get("tls", {}).get("port", 8443)))
+r = c.get("rtsp", {})
+print(int(c.get("server", {}).get("port", 8081)), int(c.get("tls", {}).get("port", 8443)),
+      int(r.get("port", 8554)) if r.get("enabled") else 0)
 PY
 ) || { echo "설정 파일에서 포트를 읽지 못했습니다(/etc/homecam/config.toml)"; exit 1; }
-HUB_PORT=${PORTS% *}
-WEB_PORT=${PORTS#* }
-for p in "$HUB_PORT" "$WEB_PORT"; do
+set -- $PORTS
+HUB_PORT=$1
+WEB_PORT=$2
+RTSP_PORT=$3   # 0 이면 RTSP 꺼짐(규칙을 넣지 않음). set-rtsp-password.sh 가 켜면서 규칙을 넣는다
+for p in "$HUB_PORT" "$WEB_PORT" "$RTSP_PORT"; do
   if [ "$p" = 8080 ]; then
     echo "설정의 포트가 8080 입니다. 8080 은 센서 프로젝트 포트라 열지 않습니다. [server] port 를 8081 등으로 바꾸세요"
     exit 1
@@ -107,6 +114,9 @@ done
 if command -v ufw >/dev/null 2>&1; then
   ufw allow from "$LAN" to any port "$WEB_PORT" proto tcp comment homecam-web
   ufw allow from "$LAN" to any port "$HUB_PORT" proto tcp comment homecam-hub
+  if [ "$RTSP_PORT" != 0 ]; then
+    ufw allow from "$LAN" to any port "$RTSP_PORT" proto tcp comment homecam-rtsp
+  fi
 else
   echo "경고: ufw 가 없습니다(sudo apt install ufw). 세 겹 제한 중 하나가 빠집니다."
 fi

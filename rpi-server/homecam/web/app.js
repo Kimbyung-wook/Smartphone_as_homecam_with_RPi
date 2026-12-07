@@ -1406,6 +1406,8 @@ const AUDIT_TEXT = {
   thumb_view: "녹화 썸네일 보기", timeline_view: "녹화 타임라인 보기", logout_others: "다른 기기 모두 로그아웃",
   conn_limit: "동시 연결이 너무 많아 끊음", call_allow_off: "영상통화 허용 꺼짐", audit_download: "접속 기록 내려받기",
   cam_access: "공기계 접근 거절", cam_access_ok: "공기계 접근(정상, 하루 한 번)",
+  rtsp_start: "SmartThings 앱 시청 시작(RTSP)", rtsp_end: "SmartThings 앱 시청 끝(RTSP)",
+  rtsp_denied: "RTSP 접속 거절",
 };
 // 공기계 접근 결과(IFC SSE access.result, 공기계가 RPi 를 거절한 오류 코드)
 const CAM_RESULT = {
@@ -1437,10 +1439,10 @@ function camRejectText(r) {
 }
 const AUDIT_DENY = new Set(["login_fail", "login_blocked", "no_session", "session_expired", "session_bad",
   "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected", "conn_limit", "ota_failed",
-  "cam_access"]);
+  "cam_access", "rtsp_denied"]);
 const AUDIT_GROUP = {
   login: (e) => /^(login_|logout|session_|no_session)/.test(e),
-  view: (e) => /^(live_|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
+  view: (e) => /^(live_|rtsp_start|rtsp_end|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
   change: (e) => /^(config_change|view_change|ota_|hub_call_enable|call_allow_off|logout_others)/.test(e),
   deny: (e) => AUDIT_DENY.has(e),
   device: (e) => /^(cam_|hub_|server_|ota_|conn_limit)/.test(e),

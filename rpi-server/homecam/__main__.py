@@ -1,4 +1,4 @@
-"""python -m homecam {serve,hash-password,gen-token,set-admin-password,set-web-password}"""
+"""python -m homecam {serve,hash-password,gen-token,set-admin-password,set-web-password,set-rtsp-password}"""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from . import version
 from .auth import hash_password, verify_password
 
 ADMIN_PW_MIN = 12
+RTSP_PW_MIN = 12   # RTSP 전용 암호(ST-04). 주소(rtsp://user:pw@...)에 그대로 넣을 수 있는 글자만
+RTSP_PW_CHARS = "A-Za-z0-9._~-"
 WEB_PW_MIN = 10   # 웹(손님) 암호. hash-password 와 같은 규칙(사용자 결정 0.3.18: 8 → 10자). 이미 쓰는 암호는 막지 않고 바꿀 때부터 적용
 
 
@@ -64,6 +66,44 @@ def set_web_hash(path: str, new_hash: str) -> None:
     _write_config(path, out)
 
 
+def _rtsp_hash(path: str) -> str:
+    """설정 파일의 RTSP 암호 해시(없으면 빈 값). 웹·관리자 암호가 RTSP 암호와 같지 않게 볼 때 쓴다(RT-02)."""
+    import tomllib
+    try:
+        return str(tomllib.load(open(path, "rb")).get("rtsp", {}).get("password_hash", ""))
+    except (OSError, ValueError):
+        return ""
+
+
+def set_rtsp_secret(path: str, ha1: str, pw_hash: str) -> None:
+    """설정 파일 [rtsp] 의 digest_ha1·password_hash 를 바꾸고 enabled 를 켠다. [rtsp] 가 없으면 끝에 만든다.
+    다른 표와 줄은 그대로 둔다."""
+    import re
+    import tomllib
+    text = open(path, encoding="utf-8").read()
+    want = {"digest_ha1": ha1, "password_hash": pw_hash, "enabled": True}
+    lines = {"digest_ha1": f'digest_ha1 = "{ha1}"', "password_hash": f'password_hash = "{pw_hash}"',
+             "enabled": "enabled = true"}
+    m = re.search(r"(?m)^\[rtsp\][ \t]*\r?\n(.*?)(?=^\[|\Z)", text, re.S)
+    if not m:
+        sep = "" if text.endswith("\n") else "\n"
+        out = (text + sep + "\n[rtsp]\n# SmartThings 앱 카메라 그룹용 RTSP(ST-04). 암호는 set-rtsp-password.sh 로 바꾼다\n"
+               + "\n".join(lines.values()) + "\n")
+    else:
+        body = m.group(1)
+        for k, line in lines.items():
+            if re.search(rf"(?m)^{k}\s*=", body):
+                body = re.sub(rf"(?m)^{k}\s*=[^\r\n]*", lambda _, ln=line: ln, body, count=1)
+            else:
+                body = line + "\n" + body
+        out = text[:m.start(1)] + body + text[m.end(1):]
+    new, old = tomllib.loads(out), tomllib.loads(text)
+    others = lambda d: {k: v for k, v in d.items() if k != "rtsp"}   # noqa: E731
+    if any(new.get("rtsp", {}).get(k) != v for k, v in want.items()) or others(new) != others(old):
+        raise ValueError("설정 파일에 넣지 못했습니다")
+    _write_config(path, out)
+
+
 def _write_config(path: str, out: str) -> None:
     # 임시 파일은 처음부터 0640 으로 만들고 원래 파일의 소유자·그룹을 맞춘 뒤 바꾼다(토큰·해시가 잠시라도 0644 로 열리지 않게)
     tmp = path + ".tmp"
@@ -106,7 +146,44 @@ def main(argv=None) -> int:
     a.add_argument("--config", required=True)
     w = sub.add_parser("set-web-password", help="웹(손님) 암호 바꾸기. 설정 파일에 해시를 쓴다")
     w.add_argument("--config", required=True)
+    r = sub.add_parser("set-rtsp-password", help="RTSP 전용 암호(SmartThings 앱 영상) 정하기. 설정 파일에 해시를 쓰고 RTSP 를 켠다")
+    r.add_argument("--config", required=True)
     args = ap.parse_args(argv)
+
+    if args.cmd == "set-rtsp-password":
+        import re
+        import tomllib
+        from .rtsp import digest_ha1
+        try:
+            raw = tomllib.load(open(args.config, "rb"))
+        except (OSError, ValueError) as e:
+            print(f"설정 파일을 읽지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        web = raw.get("web", {})
+        user = str(raw.get("rtsp", {}).get("user", "homecam"))
+        if not config_mod.RTSP_USER.fullmatch(user):
+            print("[rtsp] user 형식이 아닙니다(영문·숫자·._- 1~32자)", file=sys.stderr)
+            return 2
+        pw = getpass.getpass(f"새 RTSP 암호({RTSP_PW_MIN}~64자, 영문·숫자·._~- 만): ")
+        if not re.fullmatch(rf"[{RTSP_PW_CHARS}]{{{RTSP_PW_MIN},64}}", pw):
+            print(f"{RTSP_PW_MIN}~64자의 영문·숫자·._~- 로만 정하세요(주소에 그대로 넣기 때문)", file=sys.stderr)
+            return 2
+        if getpass.getpass("한 번 더: ") != pw:
+            print("두 번 입력한 값이 다릅니다", file=sys.stderr)
+            return 2
+        for key, what in (("password_hash", "웹(손님)"), ("admin_password_hash", "관리자")):
+            h = str(web.get(key, ""))
+            if h and verify_password(pw, h):
+                print(f"{what} 암호와 같습니다. 다른 암호로 정하세요", file=sys.stderr)
+                return 2
+        try:
+            set_rtsp_secret(args.config, digest_ha1(user, pw), hash_password(pw))
+        except (OSError, ValueError) as e:
+            print(f"저장하지 못했습니다: {e}", file=sys.stderr)
+            return 2
+        print("RTSP 암호를 저장하고 RTSP 를 켰습니다. 홈캠을 다시 시작하면 적용됩니다. "
+              "같은 암호를 SmartThings 드라이버 설정에도 넣으세요")
+        return 0
 
     if args.cmd == "set-web-password":
         import tomllib
@@ -116,6 +193,7 @@ def main(argv=None) -> int:
             print(f"설정 파일을 읽지 못했습니다: {e}", file=sys.stderr)
             return 2
         admin_hash = str(web.get("admin_password_hash", ""))
+        rtsp_hash = _rtsp_hash(args.config)
         pw = getpass.getpass(f"새 웹(손님) 암호({WEB_PW_MIN}자 이상): ")
         if len(pw) < WEB_PW_MIN:
             print(f"{WEB_PW_MIN}자 이상으로 정하세요", file=sys.stderr)
@@ -128,6 +206,9 @@ def main(argv=None) -> int:
             return 2
         if admin_hash and verify_password(pw, admin_hash):
             print("관리자 암호와 같습니다. 다른 암호로 정하세요", file=sys.stderr)
+            return 2
+        if rtsp_hash and verify_password(pw, rtsp_hash):
+            print("RTSP 암호와 같습니다. 다른 암호로 정하세요(RTSP 암호는 SmartThings 클라우드를 거침)", file=sys.stderr)
             return 2
         try:
             set_web_hash(args.config, hash_password(pw))
@@ -157,6 +238,10 @@ def main(argv=None) -> int:
             return 2
         if verify_password(pw, web_hash):
             print("웹(손님) 암호와 같습니다. 다른 암호로 정하세요", file=sys.stderr)
+            return 2
+        rtsp_hash = _rtsp_hash(args.config)
+        if rtsp_hash and verify_password(pw, rtsp_hash):
+            print("RTSP 암호와 같습니다. 다른 암호로 정하세요(RTSP 암호는 SmartThings 클라우드를 거침)", file=sys.stderr)
             return 2
         try:
             set_admin_hash(args.config, hash_password(pw))
@@ -205,6 +290,14 @@ def main(argv=None) -> int:
     srv = make_server(app)
     tls_srv = make_tls_server(app) if cfg.tls_enabled else None
     app.start()
+    if cfg.rtsp_enabled:
+        from .rtsp import RtspServer
+        try:
+            app.rtsp = RtspServer(app)
+        except OSError as e:
+            logging.error("RTSP 포트 %s 를 열지 못했습니다: %s (웹·허브는 계속 돕니다)", cfg.rtsp_port, e.strerror or e)
+        else:
+            app.rtsp.start()
     if tls_srv:
         threading.Thread(target=tls_srv.serve_forever, kwargs={"poll_interval": 0.5},
                          name="https", daemon=True).start()
@@ -226,6 +319,8 @@ def main(argv=None) -> int:
         srv.server_close()
         if tls_srv:
             tls_srv.server_close()
+    if app.rtsp:
+        app.rtsp.stop()
     app.stop()
     logging.info("홈캠 서버 종료")
     return 0

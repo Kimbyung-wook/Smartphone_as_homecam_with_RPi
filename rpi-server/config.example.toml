@@ -52,7 +52,8 @@ require_sig = false
 
 # 공기계가 여러 대면 [camera] 대신 [[camera]] 를 공기계마다 하나씩 쓴다(첫 번째가 지금의 공기계 역할).
 #   [[camera]]
-#   id = "cam1"          # 영문 소문자·숫자·-·_ 1~16자. 웹 API 의 cam 인자
+#   id = "cam1"          # 영문 소문자·숫자·-·_ 1~16자. 웹 API 의 cam 인자, RTSP 경로(/cam1).
+#                        # 바꾸면 SmartThings 는 다른 카메라로 본다(카메라 기기 새로 생김, 카메라 그룹 다시 묶기)
 #   name = "거실"        # 화면 이름(웹에서 바꾸지 않음)
 #   base_url = "http://<공기계 IP>:<포트>"
 #   token = ""           # 공기계마다 다른 값(gen-token)
@@ -75,6 +76,24 @@ hold_s = 30
 # 허브 "영상통화 허용" 스위치를 켠 뒤 새 통화를 받는 시간(초). 지나면 자동으로 꺼진다.
 # RPi가 다시 켜지면 허용은 항상 꺼짐에서 시작한다.
 allow_s = 60
+
+[rtsp]
+# SmartThings 앱 카메라 그룹용 RTSP(ST-04). 공기계 저화질 H.264 를 다시 인코딩하지 않고 rtsp://<RPi>:<port>/<카메라 id> 로 낸다.
+# 암호는 sudo sh /opt/homecam/set-rtsp-password.sh 로 정한다(이 표의 digest_ha1·password_hash 를 채우고 enabled 를 켬).
+# 웹·관리자 암호와 다른 RTSP 전용 암호다. 같은 암호를 Edge 드라이버 설정에도 넣는다
+enabled = false
+port = 8554
+user = "homecam"
+# digest(기본). SmartThings 앱이 Digest 를 못 하면 "basic"(암호가 집 Wi-Fi 에 평문으로 지나감)
+auth = "digest"
+digest_ha1 = ""
+password_hash = ""
+# 소리(AAC) 트랙. 소리 무음 공기계는 켜도 넣지 않는다
+audio = false
+# 받을 주소(주소나 CIDR). 비어 있으면 사설 대역 전부. RTSP 를 여는 쪽이 허브면 허브 주소 하나로 좁힌다
+allow = []
+max_sessions = 8
+max_per_cam = 4
 
 [log]
 # INFO 이하는 홈캠 전용 journald 네임스페이스(메모리)로만 간다(journalctl --namespace=homecam). 허브 조회는 기록하지 않는다.

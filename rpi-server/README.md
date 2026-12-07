@@ -12,6 +12,7 @@
 | `POST /hub/call-enable` | 허브 드라이버(IFH-02) | `X-Hub-Token` 헤더 필수. 켜면 60초(`call.allow_s`)만 허용, 다시 켜면 연장, 끝나면 RPi가 끔. 바뀐 값을 공기계에 바로 전달 |
 | `/api/*` | 스마트폰 웹 화면(IFW) | 로그인, 상태, 타임라인, 녹화 재생 중계, 설정, 실시간 영상, 영상통화 시그널링 전달 |
 | `/`, `/login` | 스마트폰 브라우저 | 웹 화면(보기·설정·상태 탭) |
+| `rtsp://<RPi>:8554/<카메라 id>` | SmartThings 앱 카메라 그룹(ST-04) | 공기계 저화질 H.264(설정하면 AAC)를 다시 인코딩하지 않고 RTSP로. `[rtsp] enabled` 일 때만(기본 끔, 5.15) |
 
 - `/hub/`는 설정의 `hub.allow` 목록 주소만 받는다. 운영에서는 SmartThings 허브의 IP만 적는다(RPi 자신의 IP가 아님). 루프백은 이 PC 시험(3.2절)에서만 넣는다
   - 서버가 시작할 때 `hub.allow`에 RPi 자신의 주소가 있거나 비어 있으면 WARN을 남긴다. 거절된 허브 요청은 웹 상태 탭 "허브 요청" 줄에 보인다
@@ -45,6 +46,7 @@
 | `homecam/state.py` | 감지·영상통화 허용·공기계 연결 상태(메모리) |
 | `homecam/camclient.py` | RPi → 공기계 호출, SSE 이벤트 스트림 |
 | `homecam/live.py` | 실시간 fMP4 중계(연결 하나 → 시청자 여러 명) |
+| `homecam/rtsp.py` | SmartThings 앱용 RTSP(실시간 중계에 붙어 H.264·AAC 를 RTP 로, 5.15) |
 | `homecam/auth.py` | 비밀번호 해시, 세션 쿠키, 로그인 제한 |
 | `homecam/sysinfo.py` | RPi 온도·메모리·전압 부족 |
 | `homecam/version.py` | 버전(저장소 루트 `VERSION`)과 빌드 일자(설치본의 `BUILD_DATE`, 없으면 `dev`) |
@@ -546,6 +548,46 @@ sudo sh /opt/homecam/set-web-password.sh
   - 되돌리려면 그 파일을 `/etc/homecam/config.toml`로 복사하고(`root:homecam`, 0640) 홈캠을 다시 시작한다
 - 저장소 사본에서는 `sudo sh deploy/set-web-password.sh`로 실행한다
 
+### 5.15 SmartThings 앱 영상(RTSP, ST-04)
+- SmartThings 앱 카메라 그룹에서 공기계 실시간 영상을 본다. 집 Wi-Fi 안에서만 된다
+- RPi가 공기계 저화질 실시간 중계(웹 보기와 같은 것)에 붙어 RTSP로 낸다
+  - 다시 인코딩하지 않는다. 공기계 연결은 웹 시청과 합쳐 카메라마다 하나다
+  - 주소: `rtsp://homecam:<RTSP 암호>@<RPi 주소>:8554/<카메라 id>`(카메라 id는 `[[camera]] id`, 예 `cam1`)
+  - 허브 드라이버는 `/hub/status`의 `rtsp`(`enabled`, `port`(꺼지면 0), 카메라별 `id`·`name`·`ok`)를 보고 카메라마다 자식 기기를 맞춘다
+    - 주소의 경로는 드라이버가 `"/" + id`로 만든다. 응답에는 경로와 암호를 넣지 않는다
+    - 카메라는 앞에서 8대까지, `name`은 64바이트까지(넘으면 잘라 보냄)
+    - 드라이버는 처음 보는 `id`의 카메라 기기를 자동으로 만들고, 목록에서 빠져도 지우지 않는다(빈 주소만 냄)
+  - 공기계 `id`(`[[camera]] id`)를 바꾸면 SmartThings는 다른 카메라로 본다. 카메라 기기가 새로 생기고 카메라 그룹을 다시 묶어야 한다
+- 켜기: RTSP 전용 암호를 정한다(웹·관리자 암호와 다르게)
+
+```powershell
+sudo sh /opt/homecam/set-rtsp-password.sh
+```
+
+- 새 암호를 두 번 넣는다(화면에 안 보임)
+  - 12~64자, 영문·숫자·`._~-`만(주소에 그대로 넣기 때문). 무작위 20자 이상을 권한다
+  - 이 암호는 SmartThings 클라우드를 거친다(RISK-12). 웹·관리자 암호와 같으면 어느 쪽 스크립트에서든 거절한다
+  - SmartThings 계정 구성이 바뀌면(장소 멤버가 빠지는 등) RTSP 암호도 바꾼다
+  - 설정 파일 `[rtsp]`에 Digest 값(`digest_ha1`)과 해시(`password_hash`)만 들어가고 `enabled = true`가 된다
+  - ufw에 RTSP 포트를 집 대역에서만 연다(규칙 이름 `homecam-rtsp`). 8080과 다른 규칙은 건드리지 않는다
+  - 바꾸기 전 설정은 `/root/homecam-config.rtsp.<시각>.bak`(권한 600), 최근 2개만 남긴다
+  - 같은 암호를 SmartThings 드라이버 설정에도 넣는다
+- 설정 `[rtsp]`
+  - `auth`: `digest`(기본). 앱이 Digest를 못 하면 `basic`(암호가 집 Wi-Fi에 평문으로 지나감)
+  - `audio`: 소리 트랙(기본 끔). 소리 무음 공기계는 켜도 넣지 않는다
+  - `allow`: 받을 주소(비면 사설 대역, 시작할 때 WARNING). 실기 시험에서 실제로 붙는 곳(허브 등)을 확인한 뒤 그 주소로 좁힌다
+  - `max_sessions`(8), `max_per_cam`(4): 동시 시청 상한. 넘으면 `453`
+- 동작
+  - TCP(interleaved)만 받는다. UDP를 달라면 `461`
+  - 공기계 영상이 8초 안에 없으면 `503`. 보는 중에 공기계가 끊기면 연결을 닫고, 앱이 다시 붙는다
+  - 연결 뒤 10초 안에 인증하지 못하면 끊는다. 인증 뒤에는 60초 동안 요청이 없으면 끊는다(보는 중에는 쓰기가 10초 막힐 때 끊음)
+  - 요청 줄·헤더 한 줄 1024바이트, 헤더 32개, 머리 8KB, 본문 1KB까지. 넘으면 오류로 답하고 끊는다
+  - 동시 연결은 16개, 같은 주소에서 8개까지
+  - 암호를 5번 틀리면 그 주소를 15분 잠그고, 다시 잠길 때마다 두 배(최대 24시간)
+  - 감사 로그: `rtsp_start`·`rtsp_end`(카메라, 허브/그 밖, 시간, 보낸 양), `rtsp_denied`(`wrong`, `locked_ip`, `not_allowed`)
+- 남은 위험: SmartThings 계정·클라우드가 뚫리고 동시에 집 안에 발판이 있으면 실시간 영상(저화질)이 보인다. 녹화와 설정에는 닿지 못한다
+- 사생활 모드(SRV-09)는 아직 없다. 구현할 때 RTSP도 막고(`503`) 켜지는 순간 열린 연결을 끊는다(`RtspServer.blocked`, `close_all`)
+
 ## 6. 가족 Android 스마트폰에 CA 설치(한 번만)
 - 왜: 브라우저는 HTTPS에서만 마이크를 허락한다. 양방향 영상통화에 필요하다(TBD-06)
 - 순서
@@ -619,3 +661,4 @@ flowchart TD
 - 영상통화는 실제 공기계 앱과 아직 맞춰 보지 않았다(시뮬레이터는 가짜 answer)
 - 실제 Android 스마트폰에 CA를 설치해 보는 시험은 하지 않았다(이 PC에서는 머리 없는 Chrome으로 보안 출처와 마이크 허락을 확인)
 - 실기기(RPi 3B, 공기계, Android 스마트폰) 시험은 하지 않았다
+- RTSP(5.15)는 이 PC에서 ffmpeg·ffprobe로만 확인했다. SmartThings 앱 카메라 그룹, Digest 지원 여부, RPi 부하는 아직이다

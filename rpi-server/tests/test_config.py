@@ -193,7 +193,7 @@ class ScriptPydirTest(unittest.TestCase):
             (repo / "homecam").mkdir(parents=True)
             (repo / "homecam" / "__main__.py").write_text("", encoding="utf-8")
             (repo / "deploy").mkdir()
-            for script in ("set-admin-password.sh", "set-web-password.sh"):
+            for script in ("set-admin-password.sh", "set-web-password.sh", "set-rtsp-password.sh"):
                 self.assertEqual(self.pydir(script, opt), opt.as_posix(), script)            # /opt 가 아니라 /opt/homecam
                 self.assertEqual(self.pydir(script, repo / "deploy"), (repo / "deploy").as_posix() + "/..", script)
 
@@ -234,9 +234,10 @@ class WebPasswordLengthTest(unittest.TestCase):
 
 
 class ScriptBackupTest(unittest.TestCase):
-    """설정을 바꾸는 세 스크립트의 백업: /root 에 600, 스크립트마다 다른 이름, 각자 최근 2개만(NET-08, R-06)."""
+    """설정을 바꾸는 스크립트의 백업: /root 에 600, 스크립트마다 다른 이름, 각자 최근 2개만(NET-08, R-06)."""
 
-    SCRIPTS = {"add-camera.sh": "camera", "set-admin-password.sh": "admin", "set-web-password.sh": "web"}
+    SCRIPTS = {"add-camera.sh": "camera", "set-admin-password.sh": "admin", "set-web-password.sh": "web",
+               "set-rtsp-password.sh": "rtsp"}
 
     def text(self, script):
         return (Path(__file__).parent.parent / "deploy" / script).read_text(encoding="utf-8")
@@ -274,3 +275,194 @@ class ScriptBackupTest(unittest.TestCase):
             for kind in self.SCRIPTS.values():
                 want += [f"homecam-config.{kind}.20261203-000000.bak", f"homecam-config.{kind}.20261204-000000.bak"]
             self.assertEqual(left, sorted(want))
+
+
+class RtspConfigTest(unittest.TestCase):
+    """[rtsp](ST-04): 기본 끔, 값 확인, 켰는데 암호가 없으면 서비스로 돌리지 않음."""
+
+    def test_default_off(self):
+        c = cfg_of("[camera]\nbase_url = \"\"\n")
+        self.assertEqual((c.rtsp_enabled, c.rtsp_port, c.rtsp_auth, c.rtsp_audio, c.rtsp_user), (False, 8554, "digest", False, "homecam"))
+
+    def test_example_file_loads_off(self):
+        c = load(Path(__file__).parent.parent / "config.example.toml")
+        self.assertFalse(c.rtsp_enabled)
+
+    def test_values(self):
+        c = cfg_of('[camera]\nbase_url = ""\n[rtsp]\nenabled = true\nport = 8555\nauth = "basic"\n'
+                   'allow = ["192.168.0.0/24", "10.0.0.5"]\ndigest_ha1 = "' + "A" * 32 + '"\n')
+        self.assertEqual((c.rtsp_port, c.rtsp_auth, c.rtsp_allow, c.rtsp_digest_ha1),
+                         (8555, "basic", ["192.168.0.0/24", "10.0.0.5/32"], "a" * 32))
+
+    def test_bad(self):
+        for text in ('auth = "md5"', "port = 8080", "port = 8081", 'allow = ["x"]', 'user = "a b"',
+                     'digest_ha1 = "zz"', "max_sessions = 0", "max_per_cam = 9"):
+            with self.assertRaises(ConfigError, msg=text):
+                cfg_of('[camera]\nbase_url = ""\n[rtsp]\nenabled = true\n' + text + "\n")
+
+    def test_ready_needs_secret(self):
+        c = cfg_of('[camera]\nbase_url = ""\n[rtsp]\nenabled = true\n')
+        self.assertTrue(any("rtsp.digest_ha1" in p for p in check_ready(c)))
+        c = cfg_of('[camera]\nbase_url = ""\n[rtsp]\nenabled = true\nauth = "basic"\ndigest_ha1 = "' + "a" * 32 + '"\n')
+        self.assertTrue(any("rtsp.password_hash" in p for p in check_ready(c)))
+        c = cfg_of('[camera]\nbase_url = ""\n[rtsp]\nenabled = false\n')
+        self.assertFalse(any("rtsp" in p for p in check_ready(c)))
+
+
+class SetRtspPasswordTest(unittest.TestCase):
+    """RTSP 전용 암호 명령: 12~64자·주소용 글자만, 웹·관리자 암호와 다르게, [rtsp] 만 바꾸고 켠다. 값을 화면에 내지 않는다."""
+
+    def run_cmd(self, path, a, b):
+        import contextlib
+        import getpass
+        import io
+        from homecam import __main__ as m
+        it = iter([a, b])
+        old = getpass.getpass
+        getpass.getpass = lambda prompt="": next(it)
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = m.main(["set-rtsp-password", "--config", str(path)])
+        finally:
+            getpass.getpass = old
+        text = out.getvalue() + err.getvalue()
+        self.assertNotIn("scrypt", text)
+        self.assertNotIn(a, text)
+        return rc
+
+    def example(self, d):
+        from homecam.auth import hash_password
+        p = Path(d) / "c.toml"
+        text = (Path(__file__).parent.parent / "config.example.toml").read_text(encoding="utf-8")
+        text = text.replace('admin_password_hash = ""', f'admin_password_hash = "{hash_password("admin-pass-12345")}"', 1)
+        text = text.replace('password_hash = ""', f'password_hash = "{hash_password("web-pass-12345")}"', 1)
+        p.write_text(text, encoding="utf-8")
+        return p, text
+
+    def test_set_rtsp_password(self):
+        import os
+        import tomllib
+        from homecam.auth import verify_password
+        from homecam.rtsp import digest_ha1
+        with tempfile.TemporaryDirectory() as d:
+            p, text = self.example(d)
+            before = tomllib.loads(text)
+            for bad in ("short-pw", "a" * 65, "has space 12345", "has@at-sign-123", "한글암호입니다한글암호"):
+                self.assertEqual(self.run_cmd(p, bad, bad), 2, bad)
+            self.assertEqual(self.run_cmd(p, "good-pass-1234", "good-pass-123X"), 2)    # 두 번이 다름
+            self.assertEqual(self.run_cmd(p, "web-pass-12345", "web-pass-12345"), 2)    # 웹 암호와 같음
+            self.assertEqual(self.run_cmd(p, "admin-pass-12345", "admin-pass-12345"), 2)
+            self.assertEqual(tomllib.loads(p.read_text(encoding="utf-8")), before)      # 거절하면 그대로
+            self.assertEqual(self.run_cmd(p, "good.pass_1234~", "good.pass_1234~"), 0)
+            after = tomllib.loads(p.read_text(encoding="utf-8"))
+            self.assertTrue(after["rtsp"]["enabled"])
+            self.assertEqual(after["rtsp"]["digest_ha1"], digest_ha1("homecam", "good.pass_1234~"))
+            self.assertTrue(verify_password("good.pass_1234~", after["rtsp"]["password_hash"]))
+            self.assertEqual({k: v for k, v in after.items() if k != "rtsp"}, {k: v for k, v in before.items() if k != "rtsp"})
+            self.assertNotIn("good.pass_1234~", p.read_text(encoding="utf-8"))
+            load(p)   # 바꾼 파일을 그대로 읽을 수 있다
+            self.assertFalse(os.path.exists(str(p) + ".tmp"))
+
+    def test_rtsp_table_created_when_missing(self):
+        import tomllib
+        from homecam.__main__ import set_rtsp_secret
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text('[web]\npassword_hash = "x"\n[log]\nlevel = "INFO"', encoding="utf-8")   # 끝 줄바꿈 없음(옛 설정)
+            set_rtsp_secret(str(p), "a" * 32, "h1")
+            raw = tomllib.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual(raw["rtsp"], {"digest_ha1": "a" * 32, "password_hash": "h1", "enabled": True})
+            self.assertEqual((raw["web"], raw["log"]), ({"password_hash": "x"}, {"level": "INFO"}))
+
+    def test_installed_layout_runs(self):
+        """설치본 배치(/opt/homecam/homecam)에서 스크립트와 같은 방식(python3 -E -s, 작업 폴더 PYDIR)으로 돈다(OPS-07)."""
+        import shutil
+        import subprocess
+        import sys
+        import tomllib
+        with tempfile.TemporaryDirectory() as d:
+            opt = Path(d) / "opt" / "homecam"
+            shutil.copytree(Path(__file__).parent.parent / "homecam", opt / "homecam",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            p, _ = self.example(d)
+            r = subprocess.run([sys.executable, "-E", "-s", "-m", "homecam", "set-rtsp-password", "--help"],
+                               cwd=opt, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            code = ("import getpass, sys; it = iter(['inst-pass-12345'] * 2); "
+                    "getpass.getpass = lambda prompt='': next(it); "
+                    "import homecam.__main__ as m; assert m.__file__.startswith(sys.argv[2]), m.__file__; "
+                    "sys.exit(m.main(['set-rtsp-password', '--config', sys.argv[1]]))")
+            r = subprocess.run([sys.executable, "-E", "-s", "-c", code, str(p), str(opt)],
+                               cwd=opt, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(tomllib.loads(p.read_text(encoding="utf-8"))["rtsp"]["enabled"])
+
+
+class RtspReuseTest(unittest.TestCase):
+    """웹·관리자 암호를 RTSP 암호와 같게 정하지 못한다(RT-02, 양방향)."""
+
+    def run_main(self, args, pw):
+        import contextlib
+        import getpass
+        import io
+        from homecam import __main__ as m
+        old = getpass.getpass
+        getpass.getpass = lambda prompt="": pw
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                return m.main(args), err.getvalue()
+        finally:
+            getpass.getpass = old
+
+    def test_web_and_admin_reject_rtsp_password(self):
+        from homecam.auth import hash_password
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "c.toml"
+            p.write_text(f'[web]\npassword_hash = "{hash_password("web-pass-12345")}"\n'
+                         f'admin_password_hash = "{hash_password("admin-pass-12345")}"\n'
+                         f'[rtsp]\npassword_hash = "{hash_password("rtsp-pass-12345")}"\n', encoding="utf-8")
+            before = p.read_text(encoding="utf-8")
+            for cmd in ("set-web-password", "set-admin-password"):
+                rc, err = self.run_main([cmd, "--config", str(p)], "rtsp-pass-12345")
+                self.assertEqual(rc, 2, cmd)
+                self.assertIn("RTSP 암호와 같습니다", err)
+            self.assertEqual(p.read_text(encoding="utf-8"), before)
+            self.assertEqual(self.run_main(["set-web-password", "--config", str(p)], "other-pass-12345")[0], 0)
+
+
+class InstallRtspTest(unittest.TestCase):
+    """install.sh 와 set-rtsp-password.sh 의 ufw: 집 대역에서만, 홈캠 규칙 이름, 8080 은 열지 않음."""
+
+    def text(self, name):
+        return (Path(__file__).parent.parent / "deploy" / name).read_text(encoding="utf-8")
+
+    def test_ufw_lines(self):
+        line = 'ufw allow from "$LAN" to any port "$RTSP_PORT" proto tcp comment homecam-rtsp'
+        for name in ("install.sh", "set-rtsp-password.sh"):
+            t = self.text(name)
+            self.assertIn(line, t, name)
+            self.assertNotIn("ufw default", t, name)
+            self.assertNotIn("ufw enable", t, name)
+        self.assertIn('install -m 0755 "$SRC/deploy/set-rtsp-password.sh" /opt/homecam/set-rtsp-password.sh',
+                      self.text("install.sh"))
+        self.assertIn('if [ "$RTSP_PORT" = 8080 ]', self.text("set-rtsp-password.sh"))
+
+    def test_install_port_parse(self):
+        """install.sh 의 포트 읽기: RTSP 꺼짐이면 0(규칙 없음), 켜짐이면 설정의 포트."""
+        import re
+        import shutil
+        import subprocess
+        sh = shutil.which("sh")
+        if not sh:
+            self.skipTest("sh 없음")
+        t = self.text("install.sh")
+        py = re.search(r"PORTS=\$\(python3 - /etc/homecam/config.toml <<'PY'\n(.*?)\nPY\n", t, re.S).group(1)
+        import sys
+        for body, want in (("", "8081 8443 0"), ("[rtsp]\nenabled = true\nport = 8600\n", "8081 8443 8600")):
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "c.toml"
+                p.write_text(body, encoding="utf-8")
+                r = subprocess.run([sys.executable, "-", str(p)], input=py, capture_output=True, text=True)
+                self.assertEqual(r.stdout.split(), want.split())

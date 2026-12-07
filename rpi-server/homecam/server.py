@@ -209,6 +209,7 @@ class App:
             u.events.on_status = u.on_status
             self.units[conf.id] = u
         self.primary = next(iter(self.units.values()))
+        self.rtsp = None   # RTSP 서버(ST-04). __main__ 이 [rtsp] enabled 일 때 넣는다
         self.call_cam: str | None = None   # 마지막으로 영상통화를 건 공기계(끊기 요청에 cam 이 없을 때)
         self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
         self.diag_lock = threading.Lock()
@@ -225,6 +226,19 @@ class App:
         for name in sorted(self.static):
             h.update(name.encode()); h.update(self.static[name][0])
         self.web_build = h.hexdigest()[:12]
+
+    def rtsp_status(self) -> dict:
+        """허브 드라이버용 RTSP 정보(ST-04). 드라이버는 카메라마다 자식 기기를 두고 주소를 "/" + id 로 만든다.
+        암호와 경로는 넣지 않는다. 드라이버 검사 규칙(Edge 담당과 맞춤): cams 최대 8개, id 는 설정 규칙(영문 소문자·숫자·-·_ 1~16자),
+        name 은 64바이트 이하(넘으면 잘라 보냄)."""
+        on = self.rtsp is not None
+
+        def short(name: str) -> str:
+            raw = name.encode("utf-8")[:64]
+            return raw.decode("utf-8", "ignore")
+        return {"enabled": on, "port": self.cfg.rtsp_port if on else 0,
+                "cams": [{"id": u.id, "name": short(u.name), "ok": bool(on and u.state.camera.ok())}
+                         for u in list(self.units.values())[:8]]}
 
     def unit(self, cid: str | None) -> CameraUnit | None:
         """cam 인자로 공기계를 고른다. 없으면 첫 공기계, 모르는 id 면 None."""
@@ -589,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/hub/status" and method in ("GET", "HEAD"):
             # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다.
             # nonce: POST 에 쓸 1회용 값. 드라이버가 X-Hub-Nonce 를 보내면 응답에 서명한다
-            obj = {**app.state.hub_status(), "nonce": app.hub_nonces.issue()}
+            obj = {**app.state.hub_status(), "rtsp": app.rtsp_status(), "nonce": app.hub_nonces.issue()}
             return self.send_hub(200, obj, "GET /hub/status", self.headers.get("X-Hub-Nonce"))
         if path == "/hub/call-enable" and method == "POST":
             raw = self.read_body(1024)

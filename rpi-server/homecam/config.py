@@ -15,6 +15,7 @@ class ConfigError(Exception):
 
 
 CAMERA_ID = re.compile(r"[a-z0-9_-]{1,16}")
+RTSP_USER = re.compile(r"[A-Za-z0-9._-]{1,32}")
 
 
 @dataclass
@@ -69,6 +70,17 @@ class Config:
     # [audit] 감사 로그(<state_dir>/audit). 보관 일수와 전체 용량 상한(SD 카드 보호)
     audit_keep_days: int = 90
     audit_max_mb: int = 20
+    # [rtsp] SmartThings 앱 카메라 그룹용 RTSP(ST-04, IFR-01·IFR-02). 기본 끔
+    rtsp_enabled: bool = False
+    rtsp_port: int = 8554
+    rtsp_user: str = "homecam"
+    rtsp_auth: str = "digest"        # digest(기본) / basic(앱이 Digest 를 못 할 때)
+    rtsp_digest_ha1: str = ""        # MD5(user:homecam:암호). set-rtsp-password.sh 가 넣는다
+    rtsp_password_hash: str = ""     # Basic 용 scrypt 해시. 같은 스크립트가 넣는다
+    rtsp_audio: bool = False         # 소리(AAC) 트랙. 소리 무음(CAP-09) 공기계는 켜도 넣지 않는다
+    rtsp_allow: list[str] = field(default_factory=list)   # 주소·CIDR. 비면 사설 대역
+    rtsp_max_sessions: int = 8
+    rtsp_max_per_cam: int = 4
     # [log]
     log_level: str = "INFO"
     log_live_debug: bool = False  # 실시간 시청 연결 시작·끝 로그(원인 조사용, 평소 끔)
@@ -81,6 +93,16 @@ def _ips(values, key: str) -> list[str]:
             out.append(str(ipaddress.ip_address(str(v).strip())))
         except ValueError as e:
             raise ConfigError(f"{key}: IP 주소가 아닙니다") from e
+    return out
+
+
+def _nets(values, key: str) -> list[str]:
+    out = []
+    for v in values or []:
+        try:
+            out.append(str(ipaddress.ip_network(str(v).strip(), strict=False)))
+        except ValueError as e:
+            raise ConfigError(f"{key}: 주소나 CIDR 이 아닙니다") from e
     return out
 
 
@@ -123,6 +145,7 @@ def load(path: str | Path) -> Config:
     c = raw["camera"][0] if isinstance(raw.get("camera"), list) and raw["camera"] else raw.get("camera", {})
     d, call, log, tls = (raw.get(k, {}) for k in ("detect", "call", "log", "tls"))
     au = raw.get("audit", {})
+    rt = raw.get("rtsp", {})
     cfg = Config(
         host=str(s.get("host", "0.0.0.0")),
         port=int(s.get("port", 8081)),
@@ -148,6 +171,16 @@ def load(path: str | Path) -> Config:
         call_allow_s=float(call.get("allow_s", 60)),
         audit_keep_days=int(au.get("keep_days", 90)),
         audit_max_mb=int(au.get("max_mb", 20)),
+        rtsp_enabled=bool(rt.get("enabled", False)),
+        rtsp_port=int(rt.get("port", 8554)),
+        rtsp_user=str(rt.get("user", "homecam")),
+        rtsp_auth=str(rt.get("auth", "digest")).lower(),
+        rtsp_digest_ha1=str(rt.get("digest_ha1", "")).lower(),
+        rtsp_password_hash=str(rt.get("password_hash", "")),
+        rtsp_audio=bool(rt.get("audio", False)),
+        rtsp_allow=_nets(rt.get("allow"), "rtsp.allow"),
+        rtsp_max_sessions=int(rt.get("max_sessions", 8)),
+        rtsp_max_per_cam=int(rt.get("max_per_cam", 4)),
         log_level=str(log.get("level", "INFO")).upper(),
         log_live_debug=bool(log.get("live_debug", False)),
     )
@@ -166,6 +199,18 @@ def load(path: str | Path) -> Config:
         raise ConfigError("tls.hsts_max_age 는 0~63072000(2년) 입니다")
     if not 1 <= cfg.audit_max_mb <= 1024:
         raise ConfigError("audit.max_mb 는 1~1024 입니다")
+    if cfg.rtsp_auth not in ("digest", "basic"):
+        raise ConfigError('rtsp.auth 는 "digest" 또는 "basic" 입니다')
+    if not RTSP_USER.fullmatch(cfg.rtsp_user):
+        raise ConfigError("rtsp.user 는 영문·숫자·._- 1~32자입니다")
+    if cfg.rtsp_digest_ha1 and not re.fullmatch(r"[0-9a-f]{32}", cfg.rtsp_digest_ha1):
+        raise ConfigError("rtsp.digest_ha1 형식이 아닙니다(set-rtsp-password.sh 로 넣으세요)")
+    if not 1 <= cfg.rtsp_max_sessions <= 16 or not 1 <= cfg.rtsp_max_per_cam <= 8:
+        raise ConfigError("rtsp.max_sessions 는 1~16, rtsp.max_per_cam 은 1~8 입니다")
+    if cfg.rtsp_enabled:
+        busy = {cfg.port, 8080} | ({cfg.tls_port} if cfg.tls_enabled else set())
+        if not 1 <= cfg.rtsp_port <= 65535 or cfg.rtsp_port in busy:
+            raise ConfigError("rtsp.port 는 1~65535 이고 server.port·tls.port·8080(센서 프로젝트)과 달라야 합니다")
     return cfg
 
 
@@ -182,6 +227,11 @@ def check_ready(cfg: Config) -> list[str]:
             problems.append(f"camera.base_url{who} 이 비어 있습니다(공기계 주소, DHCP 예약으로 고정)")
         if not cam.token or len(cam.token) < 24:
             problems.append(f"camera.token{who} 이 비었거나 짧습니다 (python -m homecam gen-token)")
+    if cfg.rtsp_enabled:
+        if cfg.rtsp_auth == "digest" and not cfg.rtsp_digest_ha1:
+            problems.append("rtsp.digest_ha1 이 비어 있습니다 (sudo sh /opt/homecam/set-rtsp-password.sh)")
+        if cfg.rtsp_auth == "basic" and not cfg.rtsp_password_hash:
+            problems.append("rtsp.password_hash 가 비어 있습니다 (sudo sh /opt/homecam/set-rtsp-password.sh)")
     if cfg.tls_enabled:
         for key, path in (("tls.cert_file", cfg.tls_cert_file), ("tls.key_file", cfg.tls_key_file),
                           ("tls.ca_file", cfg.tls_ca_file)):
