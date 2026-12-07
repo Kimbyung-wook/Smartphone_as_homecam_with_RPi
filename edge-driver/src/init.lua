@@ -685,8 +685,13 @@ local function handle_start_stream(_, cam)
   if not is_camera(cam) then return end
   local ok, url, shown = pcall(stream_url, cam)
   if ok and url then
-    log.info(string.format("카메라 %s startStream → %s", camera_id(cam), shown))
-    emit_stream(cam, url)
+    -- 이벤트 값에 암호가 든 주소가 있다. 오류 메시지에 값이 섞일 수 있어 고정 문구만 남긴다(RTS-10)
+    if pcall(emit_stream, cam, url) then
+      log.info(string.format("카메라 %s startStream → %s", camera_id(cam), shown))
+      return
+    end
+    log.error(string.format("카메라 %s startStream: 주소 이벤트를 내지 못해 빈 주소를 냄", camera_id(cam)))
+    emit_stream(cam, "")
     return
   end
   local why = ok and tostring(shown) or "예외"

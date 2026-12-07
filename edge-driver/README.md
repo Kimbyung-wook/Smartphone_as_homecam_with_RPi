@@ -137,6 +137,9 @@ sequenceDiagram
 - 암호 가림
   - 주소에는 RTSP 암호가 들어 있다. 이벤트는 `displayed = false`로 앱 기록에 보이지 않게 하고, 로그에는 `rtsp://***@<호스트>:<포트>/<id>`만 남긴다.
   - 주소 자체는 SmartThings 클라우드와 앱을 거친다(`videoStream`의 방식이라 바꿀 수 없음). 그래서 RTSP 암호는 웹·관리자 암호와 따로 둔다(RPi가 같은 값을 거절함).
+  - `displayed = false`는 앱 기록에서만 숨긴다. 주소는 기기 상태로 클라우드에 남아, 같은 위치의 구성원, 기기 읽기 권한이 있는 SmartApp·연동 서비스, API 토큰으로 읽을 수 있다(RTS-09). 드라이버는 stopStream, RTSP 꺼짐, 목록에서 빠짐일 때 빈 값으로 지운다
+  - `rtspPassword`(와 `hubToken`)의 `stringType: password`는 화면에서 가리기만 한다. 값은 기기 설정으로 클라우드에 저장된다(RTS-11)
+  - 주소 이벤트를 내다 오류가 나면 오류 메시지에 주소가 섞일 수 있어, 로그에는 고정 문구만 남기고 빈 주소를 낸다(RTS-10)
 - rtsp 값 검사(SECR-08). 틀리면 그 조회의 rtsp만 버리고(감지·스위치는 반영), 같은 오류는 한 번만 로그에 남긴다.
   - `enabled` bool, `port` 1~65535 정수(켜져 있을 때만 본다. 꺼져 있으면 RPi는 0을 보낸다)
   - `cams` 배열, 최대 8개. 원소마다 `id` `[a-z0-9_-]{1,16}`이고 겹치지 않음, `ok`는 없거나 bool. RPi는 `path`를 보내지 않는다(있으면 `"/" .. id`여야 함)
@@ -347,7 +350,7 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(150개, 카메라 기기 72개 포함) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(151개, 카메라 기기 73개 포함) |
 | `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
@@ -444,4 +447,5 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
   - 조회 중(주변 기기 검색 밖)에 부른 `try_create_device`로 LAN 기기가 만들어지는지. 안 되면 주변 기기 검색 때 만들어지므로 그때 검색을 한 번 누른다
   - 드라이버가 만든 카메라 기기로 카메라 그룹을 만들고 재생되는지(1단계는 시험 드라이버의 같은 구성으로 확인)
   - 카메라 그룹을 여닫을 때 startStream·stopStream이 오는 때. 앱이 다시 붙을 때 startStream을 새로 보내는지
+  - RTS-09(실기 시험): 재생을 끝낼 때 앱이 stopStream을 실제로 보내는지. 오지 않으면 startStream 뒤 짧은 시간(예: 2분)에 빈 값으로 지우는 타이머를 검토하고, 지운 뒤에도 재생이 이어지는지 본다
   - PC 연동 시험으로 확인한 것: 실제 RPi 서버의 `rtsp` 값으로 카메라 기기를 만들고, 드라이버가 낸 주소의 계정·암호로 RPi RTSP Digest 인증을 통과함

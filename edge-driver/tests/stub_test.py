@@ -645,6 +645,26 @@ check("오래됐는데 읽기 실패 → 빈 주소, 까닭", (got, any("읽지 
 set_devices(cam1)
 check("홈캠 기기가 없음 → 빈 주소", (start(cam1), any("홈캠 기기 없음" in m for _, m in logs)), ([("", "", False)], True))
 set_devices(par, cam1, cam2, cam3)
+
+# RTS-10: 주소 이벤트를 내다 오류가 나면(오류 메시지에 값이 섞여도) 로그에는 고정 문구만, 빈 주소를 냄
+camx = mkcam("cam1")
+set_devices(par, camx)
+lua.execute('''
+  function make_failing(dev)
+    local orig = dev.emit_event
+    function dev:emit_event(e)
+      if e.value.InHomeURL ~= "" then error("emit 실패: " .. e.value.InHomeURL) end
+      return orig(self, e)
+    end
+  end
+''')
+g.make_failing(camx)
+responses.append(status(rtsp=rtsp())); poll(par)
+got = start(camx)
+check("RTS-10: 주소 이벤트 오류 → 빈 주소, 로그에 암호 없음, 고정 문구",
+      (got, any(PW in m for _, m in logs), any("주소 이벤트를 내지 못해" in m for lv, m in logs if lv == "error")),
+      ([("", "", False)], False, True))
+set_devices(par, cam1, cam2, cam3)
 check("카메라 시험 전체: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
 
 print("\n실패:", failures if failures else "없음")
