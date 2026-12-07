@@ -1,0 +1,33 @@
+# ST-04 재검토 1단계: 이 PC에서 RTSP 시험 원본을 내는 mediamtx 설정(시험 전용)
+# - RTSP(TCP 8554)만 켠다. RTMP·HLS·WebRTC·SRT·MoQ·API·지표는 끈다
+# - 이 PC 안에서만 시험할 때는 환경 변수 MTX_RTSPADDRESS=127.0.0.1:8554 로 루프백에만 연다
+# - 올리기(publish)는 이 PC(루프백)에서만. 보기(read)는 test 경로만, 인증 없음(1단계는 재생 여부만 본다)
+logLevel: info
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: no
+hls: no
+webrtc: no
+srt: no
+moq: no   # v1.21 부터 기본으로 켜져 :8892·:8893 을 열고 작업 폴더에 auto.key·auto.crt 를 만든다
+api: no
+metrics: no
+pprof: no
+playback: no
+
+authMethod: internal
+authInternalUsers:
+  - user: any
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+        path: test
+  - user: any
+    ips: []
+    permissions:
+      - action: read
+        path: test
+
+paths:
+  test: {}

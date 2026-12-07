@@ -1,0 +1,21 @@
+name: homecam-st-video-test.v1
+components:
+  - id: main
+    capabilities:
+      - id: videoStream
+        version: 1
+    categories:
+      - name: Camera
+metadata:
+  ocfDeviceType: oic.d.camera
+preferences:
+  - title: "RTSP URL"
+    name: rtspUrl
+    description: "rtsp://<host>:<port>/<path> (H.264, 1080p or less)"
+    required: false
+    preferenceType: string
+    definition:
+      stringType: text
+      minLength: 0
+      maxLength: 255
+      default: ""

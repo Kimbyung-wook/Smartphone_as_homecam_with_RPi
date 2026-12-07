@@ -1,0 +1,6 @@
+name: 'Homecam ST Video Test'
+packageKey: 'homecam-st-video-test'
+description: 'Test only: passes an RTSP URL from device settings to the SmartThings videoStream capability (camera group).'
+permissions:
+  lan: {}
+  discovery: {}
