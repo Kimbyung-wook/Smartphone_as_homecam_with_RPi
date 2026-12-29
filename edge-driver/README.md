@@ -36,9 +36,10 @@ sequenceDiagram
   participant S as SmartThings 앱
   participant H as 허브 드라이버
   participant R as RPi 서버
-  loop pollSeconds마다 (기본 5초, 3~600)
-    H->>R: GET /hub/status + X-Hub-Nonce(드라이버 nonce)
-    R-->>H: 상태 JSON(RPi nonce 포함) + X-Hub-Sig
+  loop 답을 받으면 바로 다시 (기다리는 조회)
+    H->>R: GET /hub/status?wait=5&since=tag + X-Hub-Nonce + X-Hub-Sig(요청 서명)
+    Note over R: 감지 상태가 바뀌면 바로, 아니면 wait초 뒤 답함
+    R-->>H: 상태 JSON(tag, wait_s, RPi nonce 포함) + X-Hub-Sig
     H->>S: 바뀌었거나 seq가 올랐을 때만 이벤트
   end
   S->>H: 영상통화 허용 on/off
@@ -51,7 +52,19 @@ sequenceDiagram
 ```
 
 ### 조회 (DRV-05, DRV-06, DRV-08)
-- `GET /hub/status`를 `pollSeconds`마다 읽는다. timeout 5초.
+- 기다리는 조회: RPi가 요청을 잡고 있다가 감지 상태가 바뀌면 바로 답한다. 허브에 포트를 열지 않는다.
+  - 드라이버가 `wait`(기다릴 초)와 `since`(직전 응답의 `tag`)를 쿼리로 보낸다. `wait` = `pollSeconds`, 최대 25초
+  - 기다리는 요청은 쿼리까지 넣어 서명한다(`X-Hub-Sig`, 아래 [서명](#서명)). 소켓 timeout은 `wait` + 5초
+  - `tag`: RPi가 motion, motion_seq, sound, sound_seq, call_enabled, camera_ok로 만든 hex. `wait_s`: RPi가 실제로 적용한 기다림(0~25)
+  - 답을 받으면 처리하고 바로 다시 건다. 요청 시작 간격은 1초 이상 둔다(바뀜 답이 연달아 바로 와도)
+  - `wait`를 조회 주기와 같게 두는 까닭: RPi 전원이 꺼지면 잡힌 연결은 timeout까지 아무 신호가 없다. 이렇게 하면 연결 이상 판단 시간과 요청 수가 예전 주기 조회보다 늘지 않는다
+- 조회 주기로 읽는 경우(요청 시작 간격 = `pollSeconds`, 이미 그만큼 걸렸으면 바로)
+  - 실패한 뒤. 다음 요청은 기다리지 않는 조회(쿼리 없음, timeout 5초)
+  - 응답에 `tag`·`wait_s`가 없음(기다리기를 모르는 옛 RPi)
+  - RPi가 기다리기를 거절함(`wait_s: 0`. 까닭 `wait_result`는 바뀔 때만 logcat에 경고)
+  - 바뀐 것 없이 기다릴 시간보다 1초 넘게 일찍 온 답
+- 조회는 기기 스레드와 따로 도는 cosock 작업이 한다. 기다리는 동안에도 스위치 명령, 새로고침, startStream, 만료 조회는 바로 처리된다
+- 주소·토큰·주기 설정을 바꾸거나 기기를 지우면 옛 작업은 지금 요청이 끝나는 대로 멈추고, 그 응답은 반영하지 않는다. 새 작업은 바로 시작한다(RPi는 같은 허브 IP의 옛 기다림을 바로 돌려보냄)
 - 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, 서명이 없거나 틀림, JSON이 아님, `ok`가 `true`가 아님, 응답이 16KB를 넘음, 필드 형식·범위가 틀림
 - 허브 토큰이 비어 있으면 조회하지 않고 실패로 센다(서명을 확인할 수 없음)
 - 응답 검사(SECR-08)
@@ -59,7 +72,7 @@ sequenceDiagram
   - 필드 검사: `motion`은 active/inactive, `sound`는 detected/not detected, `*_seq`는 0 이상 정수, `call_enabled`·`camera_ok`는 true/false, `call_allow_remaining_s`는 0~86400 정수. null은 통과한다(값 없음)
   - 하나라도 틀리면 응답을 통째로 버리고 필드 이름만 로그에 남긴다(값은 남기지 않음). 모르는 필드는 무시한다
   - 스위치 POST 응답의 `call_allow_remaining_s`가 틀리면 그 값만 버리고 기본 60초로 만료 조회를 잡는다
-  - `nonce`(RPi가 낸 1회용 값)는 16~64자 hex
+  - `nonce`(RPi가 낸 1회용 값)와 `tag`는 16~64자 hex, `wait_s`는 0~25 정수
 - 서명과 재전송 방지 (SECR-08, 아래 [서명](#서명))
 - 움직임·소리
   - 값이 바뀌면 이벤트를 보낸다.
@@ -69,7 +82,8 @@ sequenceDiagram
   - 값이 null이면 보내지 않는다.
 - 영상통화 허용: 조회할 때마다 RPi의 `call_enabled`에 스위치를 맞춘다(REL-03). 스위치 명령을 처리하는 동안과, 조회 도중 명령이 끝난 경우에는 맞추지 않는다(명령 전 값으로 되돌리지 않게).
 - 연결 이상
-  - 3회 연속 조회 실패 → 열림(기본 주기로 약 15초)
+  - 3회 연속 조회 실패 → 열림(기본 주기로 약 15~20초. 기다리는 중에 RPi가 꺼지면 첫 실패가 timeout 10초 뒤에 나고, 그 뒤 두 번은 주기 조회)
+  - RPi 주소가 비었거나 형식이 틀림 → 바로 열림(기기를 새로 만든 직후 포함)
   - 조회 성공 + `camera_ok: true` → 닫힘
   - 조회 성공 + `camera_ok: false`(공기계 소식 15초 넘게 없음) → 열림(TBD-10, PM 확정)
   - 조회 성공 + `camera_ok: null`(RPi가 켜진 직후 15초) → 그대로 둔다. RPi가 꺼졌다 켜진 경우 열림이 이어지다가 `camera_ok`가 true가 되면 닫힌다.
@@ -95,10 +109,11 @@ sequenceDiagram
 - 서명 문자열: 다음 네 줄을 `
 `으로 이음
   1. `homecam-hub-v1`(형식 버전)
-  2. `GET /hub/status` 또는 `POST /hub/call-enable`
+  2. `GET /hub/status` 또는 `POST /hub/call-enable`. 기다리는 요청의 서명에서만 쿼리까지 넣는다(`GET /hub/status?wait=5&since=<tag>`)
   3. nonce
   4. 본문 바이트 그대로(조회 응답, 쓰기 요청, 쓰기 응답)
 - 조회: 드라이버가 매번 새 nonce(32자 hex)를 `X-Hub-Nonce`로 보낸다. RPi는 그 nonce로 응답에 서명한다. 녹화한 옛 응답은 nonce가 달라 맞지 않는다.
+- 기다리는 요청: 드라이버 nonce로 요청에도 서명한다(본문 없음). RPi는 서명이 맞는 요청만 잡고 있고, 같은 nonce를 다시 받으면 기다리지 않는다. 응답 서명은 쿼리 없이 `GET /hub/status`로 한다.
 - 쓰기: 조회 응답의 `nonce`(RPi가 낸 1회용 값)로 요청에 서명한다. RPi는 쓴 nonce를 다시 받지 않는다(재전송 방지). 응답도 같은 nonce로 서명된다.
 - 서명이 없거나 틀린 응답은 버리고 실패로 센다. 조회면 연속 3회에 연결 이상 열림, 쓰기면 재시도 뒤 되돌림
 - SHA-256과 HMAC은 `src/hmac_sha256.lua`(순수 Lua 5.3)로 계산한다. 허브 Lua에는 해시 모듈이 없다(공식 Lua 레퍼런스 기준).
@@ -169,8 +184,9 @@ sequenceDiagram
 | RTSP 계정 이름 | `rtspUser` | 영문·숫자·`._-` 1~32자. RPi `[rtsp] user`와 같은 값. 앞뒤 공백은 지움 | 비우면 `homecam` |
 | RTSP 암호 | `rtspPassword` | 문자열(가려서 표시). RPi `set-rtsp-password`로 정한 값. 12~64자, 영문·숫자·`._~-` | 빈 값 |
 
-- 주소가 비어 있으면 조회하지 않고 연결 이상으로도 바꾸지 않는다. logcat에 경고만 한 번 남긴다.
-- 주소나 주기를 바꾸면 바로 새 주기로 다시 읽는다. 토큰은 다음 조회부터 쓴다.
+- 주소가 비었거나 형식이 틀리면 조회하지 않고 연결 이상을 열림으로 보인다. logcat에 경고를 한 번 남긴다.
+- 주소, 주기, 토큰을 바꾸면 바로 새로 읽기 시작한다.
+- 조회 주기는 기다리는 조회의 최대 기다림(25초 넘으면 25초)이고, 기다리기가 안 될 때의 조회 간격이다.
 - 허브 토큰은 조회 서명 확인에도 쓴다. 비어 있거나 RPi와 다르면 조회가 실패해 연결 이상이 열린다.
 - RTSP 계정·암호는 카메라 기기가 startStream 때 읽는다. 카메라 기기에는 설정이 없다.
 
@@ -281,7 +297,7 @@ smartthings edge:drivers:logcat
 | 순서 | 할 일 | logcat에 보여야 할 것 |
 |---|---|---|
 | 0 | logcat을 켠 뒤 드라이버 설치·재시작 | `홈캠 Edge 드라이버 <버전> (<빌드 일자>) 시작`, `홈캠 기기 시작, 드라이버 <버전> (<빌드 일자>)`. 버전이 루트 `VERSION`과 같은지 본다 |
-| 1 | 기기 설정에 주소 입력 | `홈캠 상태 읽기 시작: 5초 주기` |
+| 1 | 기기 설정에 주소 입력 | `홈캠 상태 읽기 시작: 최대 5초 간격(바뀌면 바로)` |
 | 2 | 아무것도 안 함 | 실패 로그가 없어야 한다(정상 조회는 로그를 남기지 않음) |
 | 3 | 공기계 앞에서 움직임 | `motion 감지 (seq N → N+1)`, 앱의 움직임이 감지됨으로 |
 | 4 | 앱에서 영상통화 허용 켜기 | `영상통화 허용 on (60초 뒤 자동 꺼짐)`. RISK-05(Lua POST) 확인 |
@@ -294,7 +310,8 @@ smartthings edge:drivers:logcat
 
 | 로그 | 원인 |
 |---|---|
-| `RPi 주소 설정이 비었거나 올바르지 않습니다` | 설정이 비었거나 경로·공백이 섞임. `IP:포트`만 넣는다 |
+| `RPi 주소 설정이 비었거나 올바르지 않습니다` | 설정이 비었거나 경로·공백이 섞임. `IP:포트`만 넣는다. 연결 이상이 열림으로 보인다 |
+| `RPi가 기다리는 조회를 받지 않음(<까닭>)` | RPi가 기다리기를 거절해 조회 주기로 읽는 중. `busy`: 동시 기다림 상한, `unsigned`·서명 문제: 토큰 확인, 그 밖: RPi 버전 확인 |
 | `연결 실패: timeout`, `connection refused` | RPi 꺼짐, 서비스 중지, 주소·포트 오타, 허브 IP가 ufw·systemd 허용 범위 밖 |
 | `HTTP 403`, `HTTP 404` | RPi 앱 단 허용 목록에 허브 IP 없음, 또는 RPi가 아직 `/hub/` 경로가 없는 버전 |
 | `RPi가 ok=false로 응답` | RPi 서버 내부 상태 이상. RPi 로그 확인 |
@@ -346,11 +363,11 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `config.yml` | 드라이버 이름, packageKey(`homecam-rpi-hub`), 권한(`lan`, `discovery`) |
 | `profiles/homecam.yml` | 기기 프로필(`homecam.v1`)과 설정 항목 |
 | `profiles/homecam-camera.yml` | 카메라 기기 프로필(`homecam-camera.v1`, `videoStream`) |
-| `src/init.lua` | 기기 생성, 주기 조회, 이벤트, 스위치 명령, 서명 확인, 카메라 기기 |
+| `src/init.lua` | 기기 생성, 기다리는 조회·주기 조회, 이벤트, 스위치 명령, 서명 확인, 카메라 기기 |
 | `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(151개, 카메라 기기 73개 포함) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(185개, 카메라 기기 73개, 기다리는 조회 34개 포함) |
 | `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
@@ -449,3 +466,9 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
   - 카메라 그룹을 여닫을 때 startStream·stopStream이 오는 때. 앱이 다시 붙을 때 startStream을 새로 보내는지
   - RTS-09(실기 시험): 재생을 끝낼 때 앱이 stopStream을 실제로 보내는지. 오지 않으면 startStream 뒤 짧은 시간(예: 2분)에 빈 값으로 지우는 타이머를 검토하고, 지운 뒤에도 재생이 이어지는지 본다
   - PC 연동 시험으로 확인한 것: 실제 RPi 서버의 `rtsp` 값으로 카메라 기기를 만들고, 드라이버가 낸 주소의 계정·암호로 RPi RTSP Digest 인증을 통과함
+- 기다리는 조회
+  - `cosock.spawn` 작업 안에서 낸 이벤트·`set_field`·`try_create_device`가 기기 스레드에서 한 것과 같이 동작하는지
+  - 잡힌 요청이 도는 동안 스위치 명령·새로고침·startStream이 바로 처리되는지(logcat 시각으로 본다)
+  - 소켓 timeout(기다림 + 5초)이 허브 `socket.http`에서 그대로 걸리는지. RPi 전원을 끄고 연결 이상 열림까지 걸린 시간을 잰다(예상 약 20초)
+  - `cosock.socket.gettime`이 없으면 `socket.gettime`, 그것도 없으면 `os.time`(1초 단위)을 쓴다. 어느 것을 쓰는지는 동작에 영향이 작다(요청 간격 계산만)
+  - PC 연동 시험으로 확인한 것: 실제 RPi 서버(작업 트리)에 서명한 기다리는 요청이 받아지고, 감지 → 드라이버 이벤트 지연을 잼. 옛 RPi 서버(기다리기 없음)에서도 기존 연동 시험 18개 통과

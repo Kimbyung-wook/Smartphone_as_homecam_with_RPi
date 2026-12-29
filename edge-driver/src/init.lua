@@ -1,6 +1,6 @@
 -- 공기계 홈캠 Edge 드라이버 (DRV-01~09)
 --
--- 허브가 집 안 LAN의 RPi에서 GET /hub/status를 주기적으로 읽어
+-- 허브가 집 안 LAN의 RPi에서 GET /hub/status를 읽어(RPi가 지원하면 바뀔 때까지 기다리는 조회, 아니면 주기 조회)
 -- 움직임(motionSensor), 소리(soundSensor), 영상통화 허용(switch), 연결 이상(contactSensor)으로 보여 준다.
 -- 영상통화 허용 스위치를 누르면 POST /hub/call-enable로 RPi에 전달한다.
 -- 기기는 앱의 "주변 기기 검색"을 누를 때 하나만 만든다(LAN 검색 없음, DRV-02).
@@ -28,8 +28,8 @@ end
 
 -- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
 -- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
-local DRIVER_VERSION = "0.3.20"
-local BUILD_DATE = "2026-12-08"
+local DRIVER_VERSION = "0.3.28"
+local BUILD_DATE = "2026-12-29"
 local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
 local MODEL = "homecam-rpi"
 
@@ -70,6 +70,14 @@ local MAX_CAM_NAME_BYTES = 64
 local DEFAULT_RTSP_USER = "homecam"
 local RTSP_PW_MIN, RTSP_PW_MAX = 12, 64   -- RPi set-rtsp-password와 같은 규칙(영문·숫자·._~-)
 local STALE_POLLS = 2                     -- 마지막 조회가 조회 주기의 이 배수보다 오래면 startStream 때 다시 읽는다
+
+-- 기다리는 조회. RPi가 요청을 잡고 있다가 감지 상태가 바뀌면 바로 답한다.
+-- - 기다릴 시간은 조회 주기와 같게 둔다(최대 25초). RPi가 꺼지면 잡힌 연결은 제한 시간까지 아무 신호가 없으므로,
+--   이렇게 해야 연결 이상(contact) 판단 시간과 요청 수가 예전 주기 조회보다 늘지 않는다.
+-- - RPi가 대기를 지원하지 않으면(응답에 tag·wait_s 없음) 예전처럼 조회 주기마다 읽는다.
+local LP_MAX_WAIT_S = 25
+local LP_MIN_GAP_S = 1           -- 바뀜 응답이 연달아 바로 와도 요청 시작 간격을 이만큼은 둔다
+local LP_FIRST_DELAY_S = 1       -- 시작 뒤 첫 조회까지
 
 local driver  -- 맨 아래에서 만든다. 조회 중 카메라 기기를 만들 때 쓴다
 
@@ -112,10 +120,24 @@ end
 -- HTTP
 ---------------------------------------------------------------------------
 
-local function new_socket()
-  local sock = cosock.socket.tcp()
-  sock:settimeout(HTTP_TIMEOUT_S)
-  return sock
+local function socket_with_timeout(secs)
+  return function()
+    local sock = cosock.socket.tcp()
+    sock:settimeout(secs)
+    return sock
+  end
+end
+local new_socket = socket_with_timeout(HTTP_TIMEOUT_S)
+
+-- 1초보다 잘게 재는 시계(대기 간격 계산용). 없으면 os.time.
+local now_s
+do
+  local gettime = cosock.socket.gettime
+  if not gettime then
+    local ok, sock = pcall(require, "socket")
+    gettime = ok and type(sock) == "table" and sock.gettime or nil
+  end
+  now_s = gettime or os.time
 end
 
 -- 응답 본문을 chunks에 모으되 limit 바이트를 넘으면 받기를 멈춘다(SECR-08).
@@ -171,10 +193,10 @@ end
 
 -- 응답을 받아 서명을 확인하고 JSON으로 풀어 돌려준다. 실패하면 nil, 이유, HTTP 코드.
 -- sign = { key, method, path, nonce }
-local function request_json(req, sign)
+local function request_json(req, sign, timeout_s)
   local chunks, state = {}, {}
   req.sink = limited_sink(chunks, MAX_RESPONSE_BYTES, state)
-  req.create = new_socket
+  req.create = timeout_s and socket_with_timeout(timeout_s) or new_socket
   local ok, code, headers = http.request(req)
   if state.too_big then
     return nil, string.format("응답이 너무 커서 버림(%d바이트 초과)", MAX_RESPONSE_BYTES)
@@ -220,8 +242,11 @@ local STATUS_FIELDS = {
   call_allow_remaining_s = function(v) return int_in(v, 0, MAX_REMAINING_S) end,
   camera_ok = function(v) return type(v) == "boolean" end,
   nonce = is_nonce,
+  tag = is_nonce,                                        -- 기다리는 조회: 감지 상태 표시값(같은 상태면 같은 값)
+  wait_s = function(v) return int_in(v, 0, LP_MAX_WAIT_S) end,  -- 기다리는 조회: RPi가 적용한 대기 시간
 }
-local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce" }
+local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce",
+  "tag", "wait_s" }
 
 local function invalid_status_field(data)
   for _, name in ipairs(STATUS_ORDER) do
@@ -233,14 +258,24 @@ local function invalid_status_field(data)
   return nil
 end
 
-local function fetch_status(addr, token)
+-- wait, since: 기다리는 조회(since는 직전 응답의 tag). 없으면 바로 답을 받는다.
+-- - 기다리는 요청은 쿼리까지 넣어 서명한다(X-Hub-Sig, 본문 없음). RPi는 서명이 맞는 요청만 잡고 있는다.
+-- - 응답 서명은 쿼리와 상관없이 "GET /hub/status"로 한다(옛 RPi와 같음). 옛 RPi는 쿼리를 무시하고 바로 답한다.
+local function fetch_status(addr, token, wait, since)
   if not token then return nil, "허브 토큰 설정 없음" end
   local nonce = new_nonce()
+  local target, timeout_s = STATUS_PATH, nil
+  local headers = { ["X-Hub-Nonce"] = nonce }
+  if wait and wait > 0 and since then
+    target = string.format("%s?wait=%d&since=%s", STATUS_PATH, wait, since)
+    timeout_s = wait + HTTP_TIMEOUT_S   -- 소켓 제한 시간은 기다릴 시간보다 길게
+    headers["X-Hub-Sig"] = hmac.hmac_hex(token, sign_text("GET", target, nonce, ""))
+  end
   local data, err = request_json({
-    url = "http://" .. addr .. STATUS_PATH,
+    url = "http://" .. addr .. target,
     method = "GET",
-    headers = { ["X-Hub-Nonce"] = nonce },
-  }, { key = token, method = "GET", path = STATUS_PATH, nonce = nonce })
+    headers = headers,
+  }, { key = token, method = "GET", path = STATUS_PATH, nonce = nonce }, timeout_s)
   if not data then return nil, err end
   if data.ok ~= true then
     return nil, "RPi가 ok=false로 응답"
@@ -545,31 +580,38 @@ local function track_expiry(device, enabled, remaining)
   device:set_field("expiry_at", now + secs)
 end
 
-poll = function(device, force)
-  if device:get_field("polling") then return end  -- 앞 조회가 아직 끝나지 않음(느린 응답 + 짧은 주기)
+-- 상태를 한 번 읽어 반영한다. 성공하면 true, 응답 표를 돌려준다.
+-- lp: 기다리는 조회 작업이 부를 때만 준다 { wait, since, gen }. 이때는 한 번에 하나만 도는 작업이라 polling 표시를 쓰지 않고,
+--     응답이 오는 사이 작업이 바뀌었으면(설정 변경, 기기 삭제) 버린다.
+poll = function(device, force, lp)
+  if not lp and device:get_field("polling") then return false end  -- 앞 한 번 조회가 아직 끝나지 않음
   local addr = clean_address(device.preferences.rpiAddress)
   if not addr then
     if not device:get_field("warned_address") then
-      log.warn("RPi 주소 설정이 비었거나 올바르지 않습니다. 기기 설정에서 IP:포트를 입력하세요")
+      log.warn("RPi 주소 설정이 비었거나 올바르지 않습니다. 기기 설정에서 IP:포트를 입력하세요(연결 이상으로 표시)")
       device:set_field("warned_address", true)
     end
-    return
+    -- 주소가 없으면 알림이 오지 않으므로 연결 이상으로 보인다(기기를 새로 만든 직후 포함)
+    set_contact(device, true)
+    return false
   end
   device:set_field("warned_address", nil)
 
-  device:set_field("polling", true)
+  if not lp then device:set_field("polling", true) end
   local cmd_gen = device:get_field("cmd_gen") or 0
-  local ok, data, err = pcall(fetch_status, addr, hub_token(device))
-  device:set_field("polling", nil)
+  local ok, data, err = pcall(fetch_status, addr, hub_token(device), lp and lp.wait, lp and lp.since)
+  if not lp then device:set_field("polling", nil) end
   if not ok then
     data, err = nil, "예외: " .. tostring(data)
   end
+  if lp and device:get_field("lp_gen") ~= lp.gen then return false end  -- 옛 작업의 응답
 
   if not data then
+    device:set_field("lp_tag", nil)  -- 다음 기다리는 조회는 바로 답을 받는다
     if force then
       -- 새로고침의 실패는 실패 횟수에 넣지 않는다. 연결 이상 판단은 주기 조회에만 맡긴다.
       log.warn("새로고침: RPi 상태 읽기 실패: " .. tostring(err))
-      return
+      return false
     end
     local fails = (device:get_field("fails") or 0) + 1
     device:set_field("fails", fails)
@@ -579,7 +621,7 @@ poll = function(device, force)
     if fails >= FAILS_BEFORE_ALERT then
       set_contact(device, true)
     end
-    return
+    return false
   end
 
   local fails = device:get_field("fails") or 0
@@ -588,6 +630,9 @@ poll = function(device, force)
   end
   device:set_field("fails", 0)
   keep_server_nonce(device, data.nonce)
+  -- 대기를 지원하는 RPi면 tag와 wait_s가 함께 온다. 다음 기다리는 조회에 since로 보낸다.
+  local supported = data.tag ~= nil and data.wait_s ~= nil
+  device:set_field("lp_tag", supported and data.tag or nil)
 
   if type(data.camera_ok) == "boolean" then
     set_contact(device, CAMERA_FAIL_OPENS_CONTACT and not data.camera_ok, force)
@@ -624,6 +669,7 @@ poll = function(device, force)
   if not ok_sync then
     log.error("카메라 기기 맞추기 실패: " .. tostring(sync_err))
   end
+  return true, data
 end
 
 local function force_update(device)
@@ -706,16 +752,62 @@ local function handle_stop_stream(_, cam)
   emit_stream(cam, "")
 end
 
-local function start_polling(device)
-  local old = device:get_field("timer")
-  if old then
-    device.thread:cancel_timer(old)
-  end
+-- 다음 조회까지 쉴 시간. elapsed: 이번 요청에 걸린 시간
+-- - 실패, 대기 미지원: 요청 시작 간격을 조회 주기로(예전 주기 조회와 같음). 시간 초과로 이미 오래 걸렸으면 바로
+-- - 바뀜 응답: 바로 다시 건다. 바로바로 답이 와도 시작 간격은 LP_MIN_GAP_S 이상
+-- - 바뀐 것 없이 기다릴 시간보다 일찍 온 답(대기를 제대로 하지 않는 RPi): 조회 주기로
+local function next_delay(device, ok, data, sent_wait, since, elapsed)
   local interval = poll_seconds(device)
-  local timer = device.thread:call_on_schedule(interval, function() poll(device) end, "homecam-poll")
-  device:set_field("timer", timer)
-  device.thread:call_with_delay(1, function() poll(device) end, "homecam-first-poll")
-  log.info(string.format("홈캠 상태 읽기 시작: %d초 주기", interval))
+  local by_interval = math.max(0, interval - elapsed)
+  if not ok or not device:get_field("lp_tag") then return by_interval end
+  if since then
+    -- RPi가 기다리기를 거절함(wait_s 0: 동시 기다림 상한, 서명 없음 등). 까닭(wait_result)은 바뀔 때만 로그에 남긴다
+    if data.wait_s == 0 then
+      local why = type(data.wait_result) == "string" and data.wait_result:sub(1, 32):gsub("[^%w_%-]", "?") or "?"
+      if device:get_field("lp_refused") ~= why then
+        log.warn("RPi가 기다리는 조회를 받지 않음(" .. why .. "), 조회 주기로 읽음")
+        device:set_field("lp_refused", why)
+      end
+      return by_interval
+    end
+    device:set_field("lp_refused", nil)
+    if data.tag == since and elapsed < sent_wait - 1 then return by_interval end
+  end
+  return math.max(0, LP_MIN_GAP_S - elapsed)
+end
+
+-- 기다리는 조회 작업. 기기 스레드와 따로 돈다(cosock 작업). 그래서 기다리는 동안에도
+-- 스위치 명령, 새로고침, startStream은 기기 스레드에서 바로 처리된다.
+-- gen이 바뀌면(설정 변경, 기기 삭제) 지금 요청이 끝나는 대로 멈춘다. 그 응답은 반영하지 않는다.
+local function poll_loop(device, gen)
+  local function alive() return device:get_field("lp_gen") == gen end
+  cosock.socket.sleep(LP_FIRST_DELAY_S)
+  while alive() do
+    local started = now_s()
+    local since = device:get_field("lp_tag")
+    local wait = since and math.min(poll_seconds(device), LP_MAX_WAIT_S) or 0
+    local ok_call, ok, data = pcall(poll, device, false, { wait = wait, since = since, gen = gen })
+    if not ok_call then
+      log.error("상태 읽기 작업 오류: " .. tostring(ok))
+      ok = false
+      device:set_field("lp_tag", nil)
+    end
+    if not alive() then break end
+    local delay = next_delay(device, ok, data, wait, since, now_s() - started)
+    if delay > 0 then cosock.socket.sleep(delay) end
+  end
+end
+
+local function stop_polling(device)
+  device:set_field("lp_gen", (device:get_field("lp_gen") or 0) + 1)
+end
+
+local function start_polling(device)
+  stop_polling(device)  -- 옛 작업은 지금 요청이 끝나면 멈춘다
+  local gen = device:get_field("lp_gen")
+  device:set_field("lp_tag", nil)
+  device:set_field("lp_task", cosock.spawn(function() poll_loop(device, gen) end, "homecam-poll"))
+  log.info(string.format("홈캠 상태 읽기 시작: 최대 %d초 간격(바뀌면 바로)", poll_seconds(device)))
 end
 
 ---------------------------------------------------------------------------
@@ -822,8 +914,8 @@ local function device_added(driver, device)
     emit_stream(device, "")
     return
   end
-  -- 첫 읽기 전 기본값. 연결 이상은 연속 실패가 쌓일 때만 열림으로 바꾼다.
-  set_contact(device, false, true)
+  -- 첫 읽기 전 기본값. 연결 이상은 RPi 주소가 없거나(새로 만든 직후 포함) 연속 실패가 쌓일 때 열림으로 바꾼다.
+  set_contact(device, not clean_address(device.preferences.rpiAddress), true)
   emit_state(device, "motion", motion_events, "inactive", true)
   emit_state(device, "sound", sound_events, "not detected", true)
   emit_state(device, "switch", switch_events, "off", true)
@@ -832,7 +924,8 @@ end
 local function info_changed(driver, device, event, args)
   if is_camera(device) then return end
   local old = (args and args.old_st_store and args.old_st_store.preferences) or {}
-  if old.rpiAddress ~= device.preferences.rpiAddress or old.pollSeconds ~= device.preferences.pollSeconds then
+  local p = device.preferences
+  if old.rpiAddress ~= p.rpiAddress or old.pollSeconds ~= p.pollSeconds or old.hubToken ~= p.hubToken then
     device:set_field("fails", 0)
     start_polling(device)
   end
@@ -843,10 +936,7 @@ local function device_removed(driver, device)
     log.info("카메라 기기 지워짐: " .. camera_id(device) .. " (홈캠 기기 새로 고침이나 주변 기기 검색 때 다시 만듦)")
     return
   end
-  local timer = device:get_field("timer")
-  if timer then
-    device.thread:cancel_timer(timer)
-  end
+  stop_polling(device)
   cancel_expiry(device)
 end
 

@@ -87,6 +87,10 @@ HUB_SIG_VERSION = "homecam-hub-v1"
 HUB_NONCE = re.compile(r"^[0-9a-f]{32}$")
 HUB_NONCE_TTL_S = 120      # RPi 가 낸 nonce 를 POST 에 쓸 수 있는 시간
 HUB_NONCE_KEEP = 16        # 최근에 낸 nonce 몇 개만 기억(재시작하면 사라져도 됨)
+# 허브 기다리기(IFH-01): GET /hub/status?wait=<초>&since=<tag>. 요청 서명(X-Hub-Sig)이 맞을 때만 기다린다
+HUB_WAIT_MAX_S = 25        # 한 번에 기다리는 시간 상한. 0~25 밖이거나 숫자가 아니면 기다리지 않음(wait_s 0)
+HUB_WAITERS_MAX = 4        # 동시에 기다리는 요청 상한(넘으면 바로 답함, wait_s 0). 같은 IP 의 새 기다림은 옛 것을 대신함
+HUB_TAG = re.compile(r"^[0-9a-f]{16}$")
 
 
 def tls_context(cfg: Config) -> ssl.SSLContext:
@@ -173,6 +177,7 @@ class App:
                         "복구: sudo sh /opt/homecam/set-admin-password.sh 로 암호를 넣으면 다시 시작합니다")
         self.login_lock = threading.Lock()   # 차단 확인 → 비밀번호 확인 → 실패 기록을 한 번에 하나씩
         self.hub_nonces = HubNonces()
+        self.hub_seen = HubSeen()   # 기다리기 요청에 쓴 허브 nonce(다시 오면 기다리지 않음)
         self.hub_rejects = HubRejects()   # 웹 상태 경고용: 최근에 거절한 허브 요청(IP 는 로그인한 화면에만)
         self.cam = CameraClient(self.state, cfg.camera_token, cfg.camera_base_url, cfg.camera_request_timeout_s)
         self.state.on_call_change(self.cam.push_call_enabled)
@@ -289,6 +294,7 @@ class App:
         return bool(own), not allow
 
     def stop(self):
+        self.state.hub_stop()
         self.audit.write("server_stop", version=self.version.get("version"))
         self.audit.close()
 
@@ -603,8 +609,29 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/hub/status" and method in ("GET", "HEAD"):
             # 허브가 5초마다 부른다. 정상 조회는 감사 로그에 남기지 않는다.
             # nonce: POST 에 쓸 1회용 값. 드라이버가 X-Hub-Nonce 를 보내면 응답에 서명한다
-            obj = {**app.state.hub_status(), "rtsp": app.rtsp_status(), "nonce": app.hub_nonces.issue()}
-            return self.send_hub(200, obj, "GET /hub/status", self.headers.get("X-Hub-Nonce"))
+            # 기다리기(?wait=&since=): 서명이 맞으면 지문(rev)이 바뀌거나 시간이 다 될 때까지 답을 미룬다
+            # wait_s: 실제로 적용한 기다림(초). 기다리지 않았으면 0. 이 필드가 있으면 기다리기를 지원하는 서버
+            nonce = self.headers.get("X-Hub-Nonce")
+            query = urllib.parse.urlsplit(self.path).query
+            wait_s, result = self.hub_wait_params(path, query, nonce)
+            if wait_s is None:
+                return self.send_json(401, {"ok": False})
+            if wait_s:
+                if not app.hub_seen.add(nonce):
+                    wait_s, result = 0, "replay"   # 같은 요청을 다시 보냄: 기다리지 않는다
+                else:
+                    result = app.state.hub_wait(self.hub_since, wait_s, HUB_WAITERS_MAX, self.client_ip)
+                    if result not in ("changed", "timeout"):
+                        wait_s = 0   # busy·superseded·stopping: 드라이버가 조회 주기 뒤에 다시 건다
+            obj = {**app.state.hub_status(), "rtsp": app.rtsp_status(), "nonce": app.hub_nonces.issue(),
+                   "wait_s": wait_s, **({"wait_result": result} if result else {})}
+            if result in ("superseded", "stopping"):
+                self.close_connection = True
+            try:
+                return self.send_hub(200, obj, "GET /hub/status", nonce)
+            except OSError:
+                self.close_connection = True   # 기다리는 사이 허브가 끊음
+                return
         if path == "/hub/call-enable" and method == "POST":
             raw = self.read_body(1024)
             if raw is None:
@@ -642,6 +669,35 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+
+    def hub_wait_params(self, path: str, query: str, nonce: str | None) -> tuple[int | None, str | None]:
+        """기다리기 쿼리 해석. (적용할 초, 바로 답한 까닭). 서명이 틀리면 (None, None) → 401.
+        wait 가 0~25 정수가 아니거나 since 가 tag 형식이 아니면 기다리지 않는다(0). 서명이 없으면 기다리지 않는다(0).
+        서명 대상은 보낸 그대로의 쿼리를 포함한 경로("GET /hub/status?wait=5&since=<tag>")"""
+        q = urllib.parse.parse_qs(query, keep_blank_values=True)
+        w, since = (q.get("wait") or [""])[0], (q.get("since") or [""])[0]
+        if not (w.isdigit() and 0 < int(w) <= HUB_WAIT_MAX_S and HUB_TAG.match(since)):
+            return 0, ("bad_query" if "wait" in q and w != "0" else None)
+        if self.headers.get("X-Hub-Sig") is None:
+            return 0, "unsigned"
+        if not self.hub_get_auth(f"GET {path}?{query}", nonce):
+            return None, None
+        self.hub_since = since
+        return int(w), None
+
+    def hub_get_auth(self, what: str, nonce: str | None) -> bool:
+        """허브 기다리기 요청의 서명 확인: X-Hub-Sig = HMAC(hub.token, "<판>\n<what>\n<허브 nonce>\n")(본문 없음).
+        what 은 보낸 그대로의 쿼리를 포함한 경로. nonce 는 드라이버가 매번 새로 만든 값(RPi nonce 가 아님)"""
+        app = self.app
+        sig = self.headers.get("X-Hub-Sig")
+        ok = (isinstance(nonce, str) and isinstance(sig, str) and bool(HUB_NONCE.match(nonce))
+              and bool(app.cfg.hub_token) and hmac.compare_digest(self.hub_sig(what, nonce, b""), sig.strip().lower()))
+        if ok:
+            app.hub_rejects.ok(self.client_ip)
+            return True
+        self.audit_once(("hub_sig",), 60, "hub_sig_bad", path="/hub/status")
+        app.hub_rejects.add(self.client_ip, "sig_bad")
+        return False
 
     def hub_post_auth(self, path: str, raw: bytes):
         """허브 쓰기 요청 확인. 서명(X-Hub-Nonce + X-Hub-Sig)이면 그 nonce, 예전 방식(X-Hub-Token)이면 None,
@@ -1479,6 +1535,29 @@ class HubRejects:
                 return None
             return {"why": r["why"], "ip": r["ip"], "count": r["count"],
                     "since_s": int(now - r["since"]), "last_s": int(now - r["at"])}
+
+
+class HubSeen:
+    """허브 기다리기 요청에 쓴 허브 nonce 를 잠깐 기억한다. 같은 요청을 다시 보내 기다림을 쌓지 못하게"""
+    KEEP, TTL_S = 64, HUB_NONCE_TTL_S
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.items: dict[str, float] = {}
+
+    def add(self, nonce: str) -> bool:
+        """처음 보는 nonce 면 기억하고 True"""
+        now = self.clock()
+        with self.lock:
+            for k in [k for k, t in self.items.items() if now - t > self.TTL_S]:
+                del self.items[k]
+            if nonce in self.items:
+                return False
+            self.items[nonce] = now
+            while len(self.items) > self.KEEP:
+                self.items.pop(next(iter(self.items)))
+            return True
 
 
 class HubNonces:

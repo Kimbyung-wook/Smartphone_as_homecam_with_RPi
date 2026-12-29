@@ -43,8 +43,7 @@ T.lifecycle_handlers.added(D, dev)
 check("added: 기본값", events(dev), [("contact", "closed", False), ("motion", "inactive", False),
                                      ("sound", "not detected", False), ("switch", "off", False)])
 T.lifecycle_handlers.init(D, dev)
-sched = [t for t in dev.timers.values() if t.interval]
-check("init: 5초 주기", sched[0].interval, 5)
+check("init: 상태 읽기 작업 시작, 1초 뒤 첫 조회", (dev.fields.lp_task.name, g.SLEPT[len(g.SLEPT)]), ("homecam-poll", 1))
 
 responses.append(status())
 poll(dev)
@@ -220,13 +219,13 @@ dev5 = mkdev()
 dev5.fields.sent_switch = "on"
 T.lifecycle_handlers.init(D, dev5)
 responses.append(status(call_enabled=False, call_allow_remaining_s=0))
-[t for t in dev5.timers.values() if t.name == "homecam-first-poll"][0].fn()
+poll(dev5)
 check("허브 재시작 중 만료 → 첫 조회에서 off", [e for e in events(dev5) if e[0] == "switch"], [("switch", "off", False)])
 dev6 = mkdev()
 dev6.fields.sent_switch = "on"
 T.lifecycle_handlers.init(D, dev6)
 responses.append(status(call_enabled=True, call_allow_remaining_s=20))
-[t for t in dev6.timers.values() if t.name == "homecam-first-poll"][0].fn()
+poll(dev6)
 check("허브 재시작 뒤 아직 허용 중 → 남은 20초로 타이머", [t.delay for t in expiry_timers(dev6)], [21])
 
 # 아래 시험의 기준 상태(스위치 on)로 되돌림
@@ -247,20 +246,32 @@ dev3 = mkdev(rpiAddress="")
 T.lifecycle_handlers.init(D, dev3)
 requests.clear()
 poll(dev3); poll(dev3); poll(dev3)
-check("주소 없음 → 요청 없음, 열림 아님", (len(requests), events(dev3)), (0, []))
+check("주소 없음 → 요청 없음, 연결 이상 열림(한 번), 경고 한 번", (len(requests), events(dev3), len([m for lv, m in logs if lv == "warn" and "RPi 주소 설정이 비었거나" in m])),
+      (0, [("contact", "open", False)], 1))
+dev3b = mkdev(rpiAddress="")
+T.lifecycle_handlers.added(D, dev3b)
+check("새로 만든 기기, 주소 없음 → 처음부터 열림", events(dev3b)[0], ("contact", "open", False))
+dev3.preferences.rpiAddress = "10.0.0.2:8080"
+T.lifecycle_handlers.infoChanged(D, dev3, None, lua.table_from({"old_st_store": lua.table_from({"preferences": lua.table_from({"rpiAddress": "", "pollSeconds": 5, "hubToken": "tok"})})}))
+responses.append(status()); poll(dev3)
+check("주소를 넣고 조회 성공 → 닫힘", events(dev3)[0], ("contact", "closed", False))
 dev4 = mkdev(rpiAddress=" http://10.0.0.3:8080/ ", pollSeconds=1)
 T.lifecycle_handlers.init(D, dev4)
 responses.append(status())
 poll(dev4)
-check("주소 정리 + 주기 하한 3초", (requests[-1]["url"], [t.interval for t in dev4.timers.values() if t.interval][0]),
+check("주소 정리 + 주기 하한 3초(대기 미지원 RPi → 3초 뒤 다음 조회)", (requests[-1]["url"], g.SLEPT[len(g.SLEPT)]),
       ("http://10.0.0.3:8080/hub/status", 3))
 
 # 설정 변경 → 타이머 다시
 old = lua.table_from({"preferences": lua.table_from({"rpiAddress": "10.0.0.3:8080", "pollSeconds": 1})})
 dev4.preferences.pollSeconds = 10
+old_task = dev4.fields.lp_task
 T.lifecycle_handlers.infoChanged(D, dev4, None, lua.table_from({"old_st_store": old}))
-live = [t.interval for t in dev4.timers.values() if t.interval and not t.cancelled]
-check("주기 변경 → 새 타이머 10초", live, [10])
+responses.append(status()); poll(dev4)
+check("주기 변경 → 새 작업, 10초 간격", (old_task != dev4.fields.lp_task, g.SLEPT[len(g.SLEPT)]), (True, 10))
+_n = len(requests)
+_r = lua.eval("function(t) return coroutine.resume(t.co) end")(old_task)
+check("옛 작업은 깨어나면 요청 없이 끝남", (_r, len(requests), lua.eval("coroutine.status")(old_task.co)), (True, _n, "dead"))
 
 # 응답 크기 상한과 필드 검사 (SECR-08)
 dev5 = mkdev()
@@ -666,6 +677,157 @@ check("RTS-10: 주소 이벤트 오류 → 빈 주소, 로그에 암호 없음, 
       ([("", "", False)], False, True))
 set_devices(par, cam1, cam2, cam3)
 check("카메라 시험 전체: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
+
+# 기다리는 조회 (RPi가 tag·wait_s를 주면 감지가 바뀔 때까지 잡힌 요청으로 읽음)
+print("\n# 기다리는 조회")
+TA, TB, TC = "a" * 16, "b" * 16, "c" * 16
+def lp(tag, **kw):
+    kw.setdefault("wait_s", 5)
+    return status(tag=tag, **kw)
+def fail(elapsed=0, why="timeout"):
+    return (False, why, "", {"elapsed": elapsed})
+def contact_of(d):
+    return [e for e in events(d) if e[0] == "contact"]
+def last_url():
+    return requests[-1]["url"]
+
+lpd = mkdev()
+set_devices(lpd)
+T.lifecycle_handlers.added(D, lpd)
+T.lifecycle_handlers.init(D, lpd)
+events(lpd)
+requests.clear()
+responses.append(lp(TA, wait_s=0))
+d1 = poll(lpd)
+check("첫 조회: 기다리지 않음(쿼리 없음, 제한 5초), 지원 RPi → 1초 뒤 다음", (last_url(), g.LAST_TIMEOUT, d1),
+      ("http://10.0.0.2:8080/hub/status", 5, 1))
+responses.append(lp(TB, motion="active", motion_seq=1, _elapsed=0.3))
+d2 = poll(lpd)
+check("다음 조회: wait=조회 주기·since=tag, 소켓 제한 = 기다림 + 5초", (last_url(), g.LAST_TIMEOUT),
+      ("http://10.0.0.2:8080/hub/status?wait=5&since=" + TA, 10))
+check("바뀜 응답 → 감지 이벤트, 시작 간격 1초를 채우는 만큼만 쉼", (events(lpd), round(d2, 3)), ([("motion", "active", True)], 0.7))
+check("쿼리가 붙어도 응답 서명 검증(경로만 서명) 통과", lpd.fields.fails, 0)
+check("기다리는 요청은 쿼리까지 서명(X-Hub-Sig), 첫 조회는 서명 없음",
+      (requests[-1].get("sig_ok"), "X-Hub-Sig" in requests[-2]["headers"]), (True, False))
+responses.append(lp(TB, motion="active", motion_seq=1, _elapsed=5))
+responses.append(lp(TC, motion="inactive", motion_seq=1, _elapsed=2))
+n0 = len(requests)
+d3 = poll(lpd)
+# 바뀜 응답 뒤(이미 2초 걸림)에도 쉬지 않고 세 번째를 건다 → 가짜 응답이 없어 바로 실패, 조회 주기만큼 쉼
+check("바뀐 것 없이 기다린 끝에 답 → 바로 다시 걸고, 다음 바뀜까지 받음", (len(requests) - n0, events(lpd), round(d3, 3)),
+      (3, [("motion", "inactive", False)], 5))
+check("(이어서) 응답 없는 요청은 실패로 셈", lpd.fields.fails, 1)
+
+lpd.fields.fails = 0
+responses.append(lp(TA, wait_s=0)); poll(lpd); events(lpd)
+responses.append(lp(TA, _elapsed=0.1))
+d4 = poll(lpd)
+check("바뀐 것 없는데 바로 온 답(대기를 안 하는 RPi) → 조회 주기 간격", round(d4, 3), 4.9)
+responses.append(lp(TB, sound="detected", sound_seq=1, _elapsed=0.05))
+d5 = poll(lpd)
+responses.append(lp(TC, sound="not detected", sound_seq=1, _elapsed=0.05))
+d6 = poll(lpd)
+check("바뀜 응답이 연달아 바로 와도 시작 간격 1초 이상", (round(d5, 2), round(d6, 2)), (0.95, 0.95))
+events(lpd)
+logs.clear()
+got = []
+for _ in range(2):
+    responses.append(lp(TC, wait_s=0, wait_result="busy"))
+    got.append(poll(lpd))
+check("RPi가 기다리기를 거절(wait_s 0, busy) → 조회 주기 간격, 경고는 한 번",
+      (got, len(warns("기다리는 조회를 받지 않음(busy)"))), ([5, 5], 1))
+responses.append(lp(TC, wait_s=0, wait_result="x\ny"))
+poll(lpd)
+check("거절 까닭의 이상한 글자는 가려서 로그", len(warns("받지 않음(x?y)")), 1)
+
+# 실패와 연결 이상: 잡힌 요청 중 RPi가 꺼짐 → 시간 초과(10초) 뒤 바로 짧은 조회, 이후 예전처럼 주기마다
+t0 = g.FAKE_NOW
+responses.append(fail(elapsed=10))
+responses.append(fail(elapsed=5))
+f1 = poll(lpd)
+# 실패 2회째(제한 시간 5초를 다 씀) 뒤에도 쉬지 않고 3회째를 건다(가짜 응답 없음 → 바로 실패) → 조회 주기만큼 쉼
+check("잡힌 요청 시간 초과 → since 없이 바로 다시(기다리지 않음, 제한 5초)",
+      (requests[-3]["timeout"], last_url(), requests[-2]["timeout"], lpd.fields.fails, f1),
+      (10, "http://10.0.0.2:8080/hub/status", 5, 3, 5))
+check("실패 3회 → 열림", (lpd.fields.fails, contact_of(lpd)), (3, [("contact", "open", False)]))
+check("RPi가 꺼진 뒤 연결 이상까지 걸린 시간 ≤ 예전 주기 조회(약 20초)", g.FAKE_NOW - t0 <= 20, True)
+responses.append(fail(elapsed=0, why="connection refused"))
+f2 = poll(lpd)
+check("바로 오는 실패(연결 거부) → 조회 주기 간격으로 쉼", f2, 5)
+for why in ("ok=false", "500"):
+    responses.append((True, 200, json.dumps({"ok": False})) if why == "ok=false" else (True, 500, "x"))
+    check("바로 오는 오류 응답(%s) → 조회 주기 간격" % why, poll(lpd), 5)
+responses.append(lp(TA, wait_s=0))
+poll(lpd)
+check("회복 → 닫힘, 다시 기다리는 조회로", (contact_of(lpd), lpd.fields.lp_tag), ([("contact", "closed", False)], TA))
+
+# 대기 미지원(옛 RPi): tag·wait_s 없음 → 쿼리를 붙여 보내도 무시되고, 조회 주기마다
+responses.append(status(_elapsed=0.02))
+check("옛 RPi 응답 → 다음은 조회 주기 간격", round(poll(lpd), 2), 4.98)
+responses.append(status())
+poll(lpd)
+check("옛 RPi 다음 조회: 쿼리 없음", last_url(), "http://10.0.0.2:8080/hub/status")
+responses.append(status(tag=TA))  # wait_s 없음
+poll(lpd)
+check("tag만 있고 wait_s 없음 → 미지원으로 봄", lpd.fields.lp_tag, None)
+
+# 형식 검사
+for name, kw in (("tag", {"tag": "xyz"}), ("wait_s", {"tag": TA, "wait_s": 26}), ("wait_s", {"tag": TA, "wait_s": 1.5})):
+    logs.clear()
+    responses.append(status(**kw))
+    poll(lpd)
+    check("응답 값 오류: %s %r → 버림" % (name, kw[name]), (lpd.fields.fails, len(warns("응답 값 오류: " + name))), (1, 1))
+    responses.append(lp(TA, wait_s=0)); poll(lpd); events(lpd)
+
+# 기다리는 동안 온 스위치 명령·새로고침은 막히지 않고, 명령 전 값의 응답이 스위치를 되돌리지 않음
+responses.append(lp(TA, wait_s=0)); poll(lpd); events(lpd)
+g.LPD = lpd
+g.DURING = lua.eval('''function()
+  local T = DRIVER.tmpl
+  T.capability_handlers.switch.on(DRIVER, LPD, nil)
+  LPD.fields.force_at = nil
+  T.capability_handlers.refresh.refresh(DRIVER, LPD, nil)
+end''')
+responses.append(lp(TB, call_enabled=False, _during=True))  # 명령 전에 만든 값(off)이 늦게 도착
+responses.extend(for_post((True, 200, '{"ok":true,"enabled":true,"call_allow_remaining_s":60}')))
+responses.append(lp(TB, call_enabled=True, wait_s=0))       # 새로고침 응답
+poll(lpd)
+ev = events(lpd)
+check("기다리는 중 스위치 on·새로고침 처리됨, 명령 전 값(off) 응답은 무시",
+      ([e for e in ev if e[0] == "switch"], [q["method"] for q in requests[-3:]]),
+      ([("switch", "on", True), ("switch", "on", False)], ["GET", "POST", "GET"]))
+check("기다리는 조회는 polling 표시를 쓰지 않음(새로고침이 막히지 않음)", lpd.fields.polling, None)
+
+# 기다릴 시간 상한 25초
+lpd.preferences.pollSeconds = 60
+old_task = lpd.fields.lp_task
+T.lifecycle_handlers.infoChanged(D, lpd, None, lua.table_from({"old_st_store": lua.table_from({"preferences": lua.table_from({"rpiAddress": "10.0.0.2:8080", "pollSeconds": 5, "hubToken": "tok"})})}))
+check("설정 변경 → since 지움, 새 작업", (lpd.fields.lp_tag, old_task != lpd.fields.lp_task), (None, True))
+responses.append(lp(TA, wait_s=0)); poll(lpd)
+responses.append(lp(TA, wait_s=25, _elapsed=25)); responses.append(fail(elapsed=0, why="connection refused"))
+poll(lpd)
+check("조회 주기 60초 → 기다림 25초, 소켓 제한 30초", (requests[-2]["url"].split("?")[1], requests[-2]["timeout"]),
+      ("wait=25&since=" + TA, 30))
+_n = len(requests)
+check("옛 작업: 깨어나면 요청 없이 끝남", (lua.eval("function(t) return coroutine.resume(t.co) end")(old_task), len(requests) - _n,
+      lua.eval("coroutine.status")(old_task.co)), (True, 0, "dead"))
+
+# 옛 작업의 응답이 설정 변경 뒤에 도착 → 버림
+responses.append(lp(TA, wait_s=0)); poll(lpd); events(lpd)
+g.OLD_ARGS = lua.table_from({"old_st_store": lua.table_from({"preferences": lua.table_from({"rpiAddress": "10.0.0.9:8080", "pollSeconds": 60, "hubToken": "tok"})})})
+g.DURING = lua.eval('function() DRIVER.tmpl.lifecycle_handlers.infoChanged(DRIVER, LPD, nil, OLD_ARGS) end')
+stale_task = lpd.fields.lp_task
+responses.append(lp(TB, motion="active", motion_seq=50, _during=True))
+r = lua.eval("function(t) return table.pack(coroutine.resume(t.co)) end")(stale_task)
+check("설정 변경 중 도착한 옛 작업의 응답 → 반영 안 함, 옛 작업 끝남",
+      (events(lpd), lpd.fields.seq_motion != 50, lua.eval("coroutine.status")(stale_task.co)), ([], True, "dead"))
+
+# 기기 삭제 → 작업 끝
+responses.append(lp(TA, wait_s=0)); poll(lpd)
+_n = len(requests)
+T.lifecycle_handlers.removed(D, lpd)
+poll(lpd)
+check("기기 삭제 → 작업이 요청 없이 끝남", (len(requests) - _n, task_dead(lpd)), (0, True))
 
 print("\n실패:", failures if failures else "없음")
 sys.exit(1 if failures else 0)

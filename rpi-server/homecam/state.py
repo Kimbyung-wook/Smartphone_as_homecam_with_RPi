@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 import threading
@@ -61,9 +63,22 @@ class CameraLink:
         self.started = clock()
         self.last_seen: float | None = None
         self.info: dict = {}
+        self.on_up = None   # 끊김·모름 → 연결로 바뀔 때 부른다(허브 기다리기를 깨움). State 가 넣는다
 
     def seen(self):
-        self.last_seen = self.clock()
+        now = self.clock()
+        was = self.last_seen is not None and now - self.last_seen <= self.offline_after_s
+        self.last_seen = now
+        if not was and self.on_up:
+            self.on_up()
+
+    def next_flip(self, now: float) -> float:
+        """ok() 가 시간만으로 바뀌는 다음 시각(모름 → 끊김, 연결 → 끊김). 없으면 inf"""
+        if self.last_seen is None:
+            t = self.started + self.offline_after_s
+        else:
+            t = self.last_seen + self.offline_after_s + 0.01
+        return t if t > now else math.inf
 
     def update(self, status: dict):
         self.info = {k: status.get(k) for k in CAMERA_INFO_KEYS if k in status} or self.info
@@ -141,7 +156,14 @@ class State:
         # 허브 응답(IFH-01)과 seq 는 위의 합친 값(self.det)만 쓴다. 유지 시간은 같은 hold_s
         self.hold_s = hold_s
         self.cam_det: dict[str | None, dict[str, Detection]] = {}
+        # 허브 기다리기(IFH-01 wait): 바뀜 판단 값이 바뀌면 깨운다. 잠금은 self.lock 을 같이 쓴다
+        self.changed = threading.Condition(self.lock)
+        self.hub_waiting = 0
+        self._hub_stop = False
+        self._hub_seq = 0
+        self._hub_latest: dict[str, int] = {}   # 허브 IP → 가장 최근 기다림 번호(옛 기다림은 돌려보냄)
         self.camera = CameraLink(offline_after_s, clock)
+        self.camera.on_up = self._wake
         # 둘째 공기계부터의 연결 상태(공기계 여러 대). 허브 camera_ok 는 모든 공기계를 합친다
         self.extra_links: list[CameraLink] = []
         self.recent: deque[dict] = deque(maxlen=50)
@@ -169,6 +191,7 @@ class State:
                     "seq": d.seq, "level": level if isinstance(level, (int, float)) else None,
                     **({"cam": cam} if cam else {}),
                 })
+            self.changed.notify_all()
             return {"bumped": bumped, f"{kind}_seq": d.seq}
 
     def cam_detecting(self, cam: str | None = None) -> dict:
@@ -194,7 +217,70 @@ class State:
                 "call_enabled": self._call_on(now),
                 "call_allow_remaining_s": self._call_remaining(now),
                 "camera_ok": self._camera_ok(),
+                "tag": self._hub_rev(now),
             }
+
+    # ---- 허브 기다리기(바뀔 때까지 기다렸다 답하기) ----
+    def _hub_rev(self, now: float) -> str:
+        """바뀜 판단 값의 지문(16자 hex). call_allow_remaining_s 는 매초 바뀌므로 넣지 않는다"""
+        m, s = self.det["motion"], self.det["sound"]
+        v = [m.active(now), m.seq, s.active(now), s.seq, self._call_on(now), self._camera_ok()]
+        return hashlib.sha256(json.dumps(v).encode()).hexdigest()[:16]
+
+    def _next_change(self, now: float) -> float:
+        """시간만으로 지문이 바뀔 수 있는 가장 이른 시각(유지 시간 끝, 통화 허용 끝, 공기계 끊김 판정)"""
+        ts = [d.until for d in self.det.values() if d.active(now)]
+        if self._call_on(now):
+            ts.append(self._call_until)
+        ts += [x.next_flip(now) for x in [self.camera, *self.extra_links]]
+        return min(ts, default=math.inf)
+
+    def _wake(self):
+        with self.lock:
+            self.changed.notify_all()
+
+    def hub_wait(self, since: str, wait_s: float, max_waiters: int, ip: str = "") -> str:
+        """지문이 since 와 다르면 바로, 같으면 바뀌는 순간 또는 wait_s 가 다 될 때 돌아온다(알림으로 깨움, 반복 확인 없음).
+        같은 ip 에서 새 기다림이 오면 옛 것은 바로 돌아온다(드라이버를 다시 켜면 옛 연결이 남을 수 있음).
+        반환: changed | timeout | busy(동시 기다림 상한) | superseded(같은 곳의 새 기다림) | stopping(서버 끝나는 중)"""
+        with self.lock:
+            if self._hub_stop:
+                return "stopping"
+            now = self.clock()
+            if self._hub_rev(now) != since:
+                return "changed"
+            replacing = ip in self._hub_latest
+            if self.hub_waiting >= max_waiters and not replacing:
+                return "busy"
+            self._hub_seq += 1
+            me = self._hub_seq
+            self._hub_latest[ip] = me
+            if replacing:
+                self.changed.notify_all()   # 같은 곳의 옛 기다림을 깨워 돌려보낸다
+            self.hub_waiting += 1
+            try:
+                end = now + wait_s
+                while True:
+                    if self._hub_stop:
+                        return "stopping"
+                    if self._hub_latest.get(ip) != me:
+                        return "superseded"
+                    if self._hub_rev(now) != since:
+                        return "changed"
+                    if now >= end:
+                        return "timeout"
+                    self.changed.wait(max(0.01, min(end, self._next_change(now)) - now))
+                    now = self.clock()
+            finally:
+                self.hub_waiting -= 1
+                if self._hub_latest.get(ip) == me:
+                    del self._hub_latest[ip]
+
+    def hub_stop(self):
+        """서버 종료: 기다리는 허브 요청을 모두 바로 돌려보낸다"""
+        with self.lock:
+            self._hub_stop = True
+            self.changed.notify_all()
 
     def _camera_ok(self) -> bool | None:
         """모든 공기계를 합친 연결 상태: 한 대라도 끊기면 false, 모두 아직 모르면 null, 그 밖에는 true."""
@@ -232,6 +318,7 @@ class State:
             now = self.clock()
             was = self._call_on(now)
             self._call_until = now + self.call_allow_s if enabled else None
+            self.changed.notify_all()
         if was != enabled:
             self._notify(enabled)
         return enabled
@@ -257,6 +344,7 @@ class State:
     def web_status(self, camera: CameraLink | None = None) -> dict:
         """camera: 보여 줄 공기계(없으면 첫 공기계). 감지·허브 값은 전체를 합친 값이다."""
         hub = self.hub_status(mark_poll=False)
+        hub.pop("tag", None)
         with self.lock:
             now = self.clock()
             cam = camera or self.camera
@@ -267,7 +355,9 @@ class State:
                     "last_seen_s": None if cam.last_seen is None else round(now - cam.last_seen, 1),
                     **cam.info,
                 },
-                "hub_last_poll_s": None if self.hub_last_poll is None else round(now - self.hub_last_poll, 1),
+                # 허브가 기다리는 중이면 지금 조회 중으로 본다(기다리기는 최대 25초 동안 답이 없다)
+                "hub_last_poll_s": 0.0 if self.hub_waiting else
+                                   None if self.hub_last_poll is None else round(now - self.hub_last_poll, 1),
                 "recent": list(self.recent)[:20],
             }
 
@@ -280,6 +370,7 @@ class CamState:
         self.main = main
         self.cam_id = cam_id
         self.camera = CameraLink(offline_after_s, main.clock)
+        self.camera.on_up = main._wake
         main.extra_links.append(self.camera)
 
     def report_detection(self, kind: str, event_id: str | None, age_ms: int, level=None) -> dict:

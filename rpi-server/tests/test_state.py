@@ -1,3 +1,5 @@
+import threading
+import time
 import unittest
 
 from homecam.state import CamState, State
@@ -148,6 +150,76 @@ class DetectionTest(unittest.TestCase):
         self.st.set_call_enabled(False)                                         # 바로 끄기
         self.assertEqual(self.st.hub_status()["call_allow_remaining_s"], 0)
         self.assertEqual(got, [True, False, True, False])
+
+
+class HubWaitStateTest(unittest.TestCase):
+    """허브 기다리기의 State 쪽: 서버 종료 때 바로 돌려보내기, 공기계가 다시 붙으면 깨우기, 지문 기준"""
+
+    def _start(self, st, rev):
+        box = {}
+        t = threading.Thread(target=lambda: box.update(r=st.hub_wait(rev, 20, 4)))
+        t.start()
+        for _ in range(200):
+            if st.hub_waiting:
+                break
+            time.sleep(0.01)
+        return t, box
+
+    def test_stop_releases_waiter(self):
+        st = State(hold_s=30, offline_after_s=15)
+        rev = st.hub_status()["tag"]
+        t, box = self._start(st, rev)
+        t0 = time.monotonic()
+        st.hub_stop()
+        t.join(2)
+        self.assertEqual(box["r"], "stopping")
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(st.hub_waiting, 0)
+        self.assertEqual(st.hub_wait(rev, 20, 4), "stopping")   # 끝난 뒤의 요청도 바로
+
+    def test_camera_up_wakes(self):
+        st = State(hold_s=30, offline_after_s=15)
+        rev = st.hub_status()["tag"]                             # camera_ok null(모름)
+        t, box = self._start(st, rev)
+        st.camera.seen()                                         # 연결 → camera_ok true
+        t.join(2)
+        self.assertEqual(box["r"], "changed")
+
+    def test_busy_and_supersede(self):
+        st = State(hold_s=30, offline_after_s=15)
+        rev = st.hub_status()["tag"]
+        box = {}
+
+        def run(key, ip):
+            box[key] = st.hub_wait(rev, 20, 2, ip)
+        ts = [threading.Thread(target=run, args=(k, ip)) for k, ip in (("a", "h1"), ("b", "h2"))]
+        for t in ts:
+            t.start()
+        for _ in range(200):
+            if st.hub_waiting == 2:
+                break
+            time.sleep(0.01)
+        self.assertEqual(st.hub_wait(rev, 20, 2, "h3"), "busy")         # 다른 곳: 상한 넘음
+        t3 = threading.Thread(target=run, args=("c", "h1"))            # 같은 곳(h1): 옛 것(a)을 대신함
+        t3.start()
+        ts[0].join(2)
+        self.assertEqual(box["a"], "superseded")
+        st.report_detection("motion", "x", 0)
+        ts[1].join(2); t3.join(2)
+        self.assertEqual((box["b"], box["c"]), ("changed", "changed"))
+        self.assertEqual((st.hub_waiting, st._hub_latest), (0, {}))
+
+    def test_rev_ignores_remaining_seconds(self):
+        clk = Clock()
+        st = State(hold_s=30, offline_after_s=15, clock=clk, wall=lambda: 1.7e9, call_allow_s=60)
+        st.set_call_enabled(True)
+        a = st.hub_status()
+        clk.t += 5
+        b = st.hub_status()
+        self.assertNotEqual(a["call_allow_remaining_s"], b["call_allow_remaining_s"])
+        self.assertEqual(a["tag"], b["tag"])                      # 남은 초만 바뀌면 같은 지문
+        clk.t += 56
+        self.assertNotEqual(st.hub_status()["tag"], a["tag"])     # 허용 시간 끝: 바뀜
 
 
 if __name__ == "__main__":
