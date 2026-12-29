@@ -30,6 +30,7 @@ import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
+import com.homecam.cam.core.Night
 import com.homecam.cam.core.Noise
 import com.homecam.cam.core.PacketSink
 import java.util.concurrent.Executor
@@ -61,7 +62,15 @@ class CameraPipeline(
     focus: FocusSetting = FocusSetting(),
     /** 노이즈 제거([Noise.MODES]). 렌즈가 지원하는 값으로 맞춘 것 */
     noiseMode: String = Noise.AUTO,
+    /** 야간 모드(가변 AE 범위)로 시작할지 */
+    night: Boolean = false,
 ) {
+    @Volatile private var night = night
+    /** 야간에 쓸 가변 AE 범위([Night.pickRange]). 렌즈가 맞는 범위를 지원하지 않으면 null(고정 범위 그대로) */
+    @Volatile var nightRange: IntArray? = null
+        private set
+    /** 지금 요청한 AE 범위 [아래, 위](IFC-05 `night_fps_range`) */
+    val fpsRange: IntArray get() = (if (night) nightRange else null) ?: intArrayOf(cfg.fps, cfg.fps)
     @Volatile private var zoom = zoom
     @Volatile private var focus = focus
     @Volatile private var noiseMode = noiseMode
@@ -171,6 +180,10 @@ class CameraPipeline(
             mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
         }
         val chars = mgr.getCameraCharacteristics(camId).also { this.chars = it }
+        val aeRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.map { intArrayOf(it.lower, it.upper) } ?: emptyList()
+        nightRange = Night.pickRange(aeRanges, cfg.fps)
+        Log.i(TAG, "ae ranges ${aeRanges.joinToString { "[${it[0]},${it[1]}]" }}, night ${nightRange?.let { "[${it[0]},${it[1]}]" } ?: "none"}")
         sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
@@ -233,7 +246,7 @@ class CameraPipeline(
         return try {
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 surfaces.forEach { addTarget(it) }
-                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
+                applyFpsRange(this)
                 applyZoom(this)
                 applyFocus(this)
                 applyNoise(this)
@@ -286,7 +299,7 @@ class CameraPipeline(
         val d = device ?: throw IllegalStateException("no_device")
         val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
             surfaces.forEach { addTarget(it) }
-            set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
+            applyFpsRange(this)
             applyZoom(this)
             applyFocus(this)
             applyNoise(this)
@@ -303,6 +316,22 @@ class CameraPipeline(
     fun setNoise(mode: String) {
         noiseMode = mode
         handler.post { if (running) repeat() }
+    }
+
+    /**
+     * 야간 모드와 노이즈 제거를 함께 바꾼다(파이프라인은 그대로, 반복 요청만 다시 건다).
+     * @param noise 야간 여부를 반영해 정한 실제 노이즈 제거([Night.noiseMode])
+     */
+    fun setNight(active: Boolean, noise: String) {
+        night = active
+        noiseMode = noise
+        handler.post { if (running) repeat() }
+    }
+
+    /** AE 범위를 요청에 넣는다. 낮에는 [fps, fps], 야간에는 [nightRange](없으면 고정 범위) */
+    private fun applyFpsRange(b: CaptureRequest.Builder) {
+        val r = fpsRange
+        b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(r[0], r[1]))
     }
 
     /** 노이즈 제거 방식을 요청에 넣는다. auto는 손대지 않음(TEMPLATE_RECORD 기본값) */

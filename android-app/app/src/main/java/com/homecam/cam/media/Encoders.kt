@@ -51,6 +51,9 @@ class VideoEncoder(
         private set
     @Volatile var frames = 0L
         private set
+    /** 지금까지 내보낸 영상 바이트(실제 비트레이트 진단, IFC-05 `enc_diag`) */
+    @Volatile var bytes = 0L
+        private set
     @Volatile var error: String? = null
         private set
     var onFormat: ((MediaFormat) -> Unit)? = null
@@ -104,6 +107,18 @@ class VideoEncoder(
         private set
     @Volatile private var lastKeyRequestMs = 0L
     @Volatile private var lastKeyOutMs = 0L
+    /** 마지막 키프레임의 시각(µs). 아직 없으면 MIN_VALUE */
+    private var lastKeyPtsUs = Long.MIN_VALUE
+    /** [takeMaxKeyIntervalUs] 이후 본 가장 긴 키프레임 간격(µs) */
+    @Volatile private var maxKeyIntervalUs = 0L
+    private var lastWatchRequestMs = 0L
+
+    /** 지난번 부른 뒤로 본 가장 긴 키프레임 간격(µs, 진단용)을 돌려주고 0으로 되돌린다. 없으면 0 */
+    fun takeMaxKeyIntervalUs(): Long {
+        val v = maxKeyIntervalUs
+        maxKeyIntervalUs = 0
+        return v
+    }
 
     /**
      * 다음 프레임을 키프레임으로 만들게 한다(새 실시간 시청자가 바로 볼 수 있게).
@@ -119,6 +134,32 @@ class VideoEncoder(
             codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
         } catch (e: IllegalStateException) {
             Log.w(TAG, "key frame request failed: $label")
+        }
+    }
+
+    /**
+     * 키프레임 간격을 시각으로 약 1초 안에 둔다(야간 모드의 가변 fps 대비).
+     * KEY_I_FRAME_INTERVAL(1초)을 프레임 수(설정 fps × 1)로 세는 인코더는 실제 fps가 내려가면 간격이 길어진다.
+     * 그러면 사전 버퍼·저화질 분할·실시간 첫 화면이 늦어지므로, 마지막 키프레임에서 1초가 지났는데 키프레임이 아니면
+     * 다음 프레임을 키프레임으로 요청한다. 고정 fps에서는 정기 키프레임이 먼저 나오므로 요청하지 않는다.
+     */
+    private fun watchKeyInterval(ptsUs: Long, key: Boolean) {
+        if (key) {
+            if (lastKeyPtsUs != Long.MIN_VALUE) maxKeyIntervalUs = maxOf(maxKeyIntervalUs, ptsUs - lastKeyPtsUs)
+            lastKeyPtsUs = ptsUs
+            return
+        }
+        if (lastKeyPtsUs == Long.MIN_VALUE) return
+        val gap = ptsUs - lastKeyPtsUs
+        maxKeyIntervalUs = maxOf(maxKeyIntervalUs, gap)
+        val now = SystemClock.elapsedRealtime()
+        if (gap >= KEY_MAX_US && now - lastWatchRequestMs >= 500) {
+            lastWatchRequestMs = now
+            try {
+                codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "key frame watch request failed: $label")
+            }
         }
     }
 
@@ -143,6 +184,7 @@ class VideoEncoder(
                             buf.get(data)
                             val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                             if (key) lastKeyOutMs = SystemClock.elapsedRealtime()
+                            watchKeyInterval(info.presentationTimeUs, key)
                             // 출력 시각이 거꾸로 가면 B프레임이다(Android 9는 B프레임 끄기 키가 없다). 처음 한 번만 알린다
                             if (info.presentationTimeUs < lastOutPtsUs && !bFramesSeen) {
                                 bFramesSeen = true
@@ -151,6 +193,7 @@ class VideoEncoder(
                             lastOutPtsUs = info.presentationTimeUs
                             sink.onPacket(Packet(true, info.presentationTimeUs, data, key))
                             frames++
+                            bytes += info.size
                         }
                         codec.releaseOutputBuffer(idx, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
@@ -169,6 +212,11 @@ class VideoEncoder(
         try { codec.stop() } catch (e: Exception) { Log.w(TAG, "$label stop failed", e) }
         codec.release()
         surface.release()
+    }
+
+    private companion object {
+        /** 키프레임 간격 한도(µs). 이만큼 지나도 키프레임이 아니면 다음 프레임을 키프레임으로 요청한다 */
+        const val KEY_MAX_US = 1_000_000L
     }
 }
 

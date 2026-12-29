@@ -168,6 +168,8 @@ flowchart LR
                 "af_fov": [0, 0, 4000, 3000], "crop_region": [0, 0, 4000, 3000], "zoom_ratio": 1.0, "af_trigger_ms": 1733300000000},
  "noise_modes": ["auto", "off", "high"], "noise_mode": "high",
  "capture_diag": {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600},
+ "enc_diag": {"lq": {"kbps": 620, "kbit_per_frame": 20.7, "key_max_ms": 1000}, "hq": {"kbps": 4090, "kbit_per_frame": 136.3, "key_max_ms": 1000}},
+ "night_active": false, "night_lux": 3.2, "night_reason": "auto", "night_fps_range": [30, 30],
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
  "update_state": "none", "update_version": null, "update_error": null,
  "last_auto_start": {"trigger": "update", "received_ms": 1733300000000, "launch": "ok", "notified": true,
@@ -237,6 +239,16 @@ flowchart LR
   - `exposure_ms`: 노출 시간(ms, 소수 한 자리). fps를 낮추면 최대 노출이 1/fps까지 길어질 수 있다
   - `iso`: 감도(SENSOR_SENSITIVITY)
   - 기기가 주지 않는 값은 null
+- `enc_diag`: 인코더 실제 출력(지난 10초). 카메라가 꺼져 있으면 null, 고화질이 꺼져 있으면 `hq`가 null
+  - `kbps`: 실제 비트레이트
+  - `kbit_per_frame`: 프레임당 kbit(= kbps / fps). 야간 모드에서 fps가 내려갈 때 프레임당 비트가 늘어나는지(줄지 않는지) 보는 값
+  - `key_max_ms`: 가장 긴 키프레임 간격(ms). 1초 남짓이어야 정상
+- 야간 모드(IFC-07 `night_*`)
+  - `night_active`: 지금 야간 모드로 찍는지. 바뀌면 SSE `status`를 바로 보낸다
+  - `night_lux`: 조도 센서의 마지막 값(lux, 소수 한 자리). `night_mode`가 `off`여도 보인다. 센서가 없거나 아직 값이 없으면 null. 10초 주기에만 실린다
+  - `night_reason`: `off`(설정 꺼짐), `manual`(설정 `on`), `auto`(조도로 판단 중), `no_sensor`(`auto`인데 조도 센서 없음, 켜지 않음)
+  - `night_fps_range`: 지금 요청한 AE 범위 [아래, 위]. 낮에는 [fps, fps]. 카메라가 꺼져 있으면 null
+  - 야간이면 `noise_mode`(실제 값)가 바뀔 수 있다(IFC-07 `night_mode`)
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
 - 값이 없으면 null
@@ -284,6 +296,10 @@ flowchart LR
 | `focus_mode` | `"auto"` | `auto`, `point`, `far` 중 지금 렌즈의 `focus_modes`에 있는 것 | 초점 방식(CAM-12) |
 | `focus_x`, `focus_y` | 0.5 | 0~1 | 지점 초점 위치. 저화질 실시간 프레임(회전 적용 전) 기준, 왼쪽 위가 (0, 0) |
 | `focus_af` | `"once"` | `once`, `video`, `picture` | 지점 초점의 AF 방식. 웹에는 보이지 않아도 된다(실기 비교·진단용) |
+| `night_mode` | `"off"` | `off`, `on`, `auto` | 야간 모드(사용자 결정 2026-12-29). `auto`는 조도 센서로 켜고 끔 |
+| `night_on_lux` | 5 | 0~1000 | 조도가 이 값 이하로 `night_hold_s` 이어지면 켬 |
+| `night_off_lux` | 15 | 0~2000, `night_on_lux`보다 큼 | 조도가 이 값 이상으로 `night_hold_s` 이어지면 끔 |
+| `night_hold_s` | 30 | 5~600(정수) | 조건이 이만큼 이어져야 바꿈 |
 | `noise_mode` | `"auto"` | `auto`, `off`, `high` | 노이즈 제거(사용자 결정 2026-12-29). `auto`는 카메라 기본값(TEMPLATE_RECORD, 지금까지와 같음), `off`는 끔, `high`는 HIGH_QUALITY |
 
 - 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 720×480·848×480·854×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
@@ -294,6 +310,20 @@ flowchart LR
   - 예전 설정 파일(값 없음)은 `auto`로 읽는다. 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:noise_mode`
   - 잘못된 값: 400 `bad_noise_mode`, 문자열이 아니면 400 `not_string:noise_mode`
   - `high`는 처리량이 많아 fps가 떨어질 수 있다. IFC-05 `lq_fps`·`hq_fps`로 확인한다
+- 야간 모드(`night_*`)
+  - 바꿔도 촬영을 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다. `off`·`on`은 바로, `auto`는 유지 시간을 지켜 바뀐다
+  - 야간에 하는 일
+    - AE 범위를 [fps, fps]에서 [아래, fps]로 넓힌다. 아래는 렌즈가 지원하는 범위(CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) 중 위쪽이 fps이고 아래쪽이 10 이상인 것 가운데 가장 낮은 값. 맞는 범위가 없으면 [fps, fps] 그대로
+    - `noise_mode`가 `auto`면 야간에만 `high`(렌즈가 지원할 때). `off`·`high`를 골랐으면 그 값
+  - `auto` 판단
+    - 조도 센서(TYPE_LIGHT)는 값이 바뀔 때만 알려 준다. 마지막 값을 그대로 보고 1초마다 다시 판단한다
+    - `night_on_lux`와 `night_off_lux` 사이 값에서는 지금 상태를 유지한다. 잠깐 가려지거나 불빛이 스치는 것은 `night_hold_s`로 거른다
+    - 조도 센서가 없으면 켜지 않는다(IFC-05 `night_reason` `no_sensor`). 아직 값이 없으면 지금 상태 그대로
+    - `on`에서 `auto`로 바꾸면 켠 상태에서 판단을 시작한다
+  - 전환 직후 3초 동안 움직임 감지를 쉬고 배경을 다시 잡는다(노출이 몇 프레임에 걸쳐 바뀌어 움직임으로 잡히지 않게)
+  - 오류: 잘못된 방식 400 `bad_night_mode`, 범위 밖 400 `out_of_range:night_*`, `night_off_lux`가 `night_on_lux`보다 크지 않으면 400 `night_lux_order`(한 요청에 둘 다 오면 합친 결과로 판단)
+  - 예전 설정 파일(값 없음)은 기본값으로 읽는다. 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:night_mode`
+  - fps가 내려가도 키프레임 간격은 약 1초로 둔다(1초가 지나도 키프레임이 아니면 공기계가 다음 프레임을 키프레임으로 요청). IFC-05 `enc_diag`로 확인한다
 - `record_audio`
   - 바꿔도 다시 시작하지 않는다. 다음 음성 프레임(약 21ms)부터 적용된다
   - 끄면 오디오 트랙을 빼지 않고 무음을 넣는다. init 세그먼트, `X-Codecs`(avc1 + mp4a), 녹화 파일 구조가 그대로라 RPi 중계와 웹 재생(MSE)은 바꿀 것이 없다
@@ -493,6 +523,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-29 | IFC-07 야간 모드 `night_mode`·`night_on_lux`·`night_off_lux`·`night_hold_s`(조도 센서, 촬영 다시 시작 없음), IFC-05 `night_active`·`night_lux`·`night_reason`·`night_fps_range`·`enc_diag` 추가(사용자 결정, PM 요청) |
 | 2026-12-29 | IFC-07 `noise_mode`(노이즈 제거 auto·off·high, 기본 auto, 파이프라인 다시 시작 없음), IFC-05 `noise_modes`·`noise_mode`·`capture_diag`(실제 노이즈 제거·노출 시간·ISO) 추가(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-05 `device_model`(공기계 모델 짧은 이름) 추가. 앱 화면 버전 줄에도 표시(사용자 요청) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |

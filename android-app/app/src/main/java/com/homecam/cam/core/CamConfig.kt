@@ -28,6 +28,14 @@ data class CamConfig(
     val focusAf: String = Focus.AF_ONCE,
     /** 노이즈 제거([Noise.MODES], 사용자 결정 2026-12-29). auto는 템플릿 기본값. 바꿔도 파이프라인을 다시 시작하지 않는다 */
     val noiseMode: String = Noise.AUTO,
+    /**
+     * 야간 모드([Night.MODES], 사용자 결정 2026-12-29). off | on | auto(조도 센서). 바꿔도 파이프라인을 다시 시작하지 않는다.
+     * auto: 조도가 [nightOnLux] 이하로 [nightHoldSeconds] 이어지면 켜고, [nightOffLux] 이상으로 이어지면 끈다
+     */
+    val nightMode: String = Night.OFF,
+    val nightOnLux: Double = 5.0,
+    val nightOffLux: Double = 15.0,
+    val nightHoldSeconds: Int = 30,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -68,6 +76,8 @@ data class CamConfig(
         put("lens_id", lensId); put("zoom", zoom)
         put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY); put("focus_af", focusAf)
         put("noise_mode", noiseMode)
+        put("night_mode", nightMode); put("night_on_lux", nightOnLux); put("night_off_lux", nightOffLux)
+        put("night_hold_s", nightHoldSeconds)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -127,6 +137,10 @@ data class CamConfig(
                     "focus_y" -> c.copy(focusY = patch.dbl(key, 0.0, 1.0))
                     "focus_af" -> c.copy(focusAf = patch.choice(key, Focus.AF_STRATEGIES, "bad_focus_af"))
                     "noise_mode" -> c.copy(noiseMode = patch.choice(key, Noise.MODES, "bad_noise_mode"))
+                    "night_mode" -> c.copy(nightMode = patch.choice(key, Night.MODES, "bad_night_mode"))
+                    "night_on_lux" -> c.copy(nightOnLux = patch.dbl(key, 0.0, 1000.0))
+                    "night_off_lux" -> c.copy(nightOffLux = patch.dbl(key, 0.0, 2000.0))
+                    "night_hold_s" -> c.copy(nightHoldSeconds = patch.int(key, 5, 600))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))
@@ -149,6 +163,8 @@ data class CamConfig(
                 }
             }
             if (c.lqQuotaGb >= c.totalQuotaGb) throw ConfigException("lq_quota_gb_must_be_less_than_total")
+            // 끄는 기준이 켜는 기준보다 커야 한다(사이 값에서 상태 유지). 한 요청에 둘 다 오면 합친 결과로 본다
+            if (c.nightOffLux <= c.nightOnLux) throw ConfigException("night_lux_order")
             return c
         }
 

@@ -68,6 +68,8 @@ import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
+import com.homecam.cam.core.Night
+import com.homecam.cam.core.NightSwitch
 import com.homecam.cam.core.Noise
 import android.hardware.camera2.CameraManager
 import com.homecam.cam.media.LiveHub
@@ -93,6 +95,10 @@ class CamService : Service(), CamBackend {
         private const val TAG = "Homecam"
         private const val CHANNEL_ID = "homecam"
         private const val TICK_MS = 1_000L
+        /** 움직임 분석 간격(µs). 30fps에서 3장에 1장(초당 10장), 10fps에서는 모든 장. 시각 흔들림을 감안해 100ms보다 조금 짧게 */
+        private const val ANALYSIS_INTERVAL_US = 90_000L
+        /** 야간 전환 뒤 움직임 감지를 쉬는 시간 */
+        private const val NIGHT_MOTION_MUTE_MS = 3_000L
         private const val ORIENTATION_PERIOD_US = 200_000
         private const val ORIENTATION_BATCH_US = 500_000
 
@@ -163,6 +169,25 @@ class CamService : Service(), CamBackend {
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
+    /**
+     * 야간 모드(IFC-07 `night_*`). 조도 센서(TYPE_LIGHT)는 값이 바뀔 때만 알려 주므로 마지막 값을 들고 있다가 1초마다 판단한다.
+     * 서비스가 PARTIAL_WAKE_LOCK을 쥐고 있어 화면이 꺼져도 CPU는 깨어 있다. 센서가 wake-up이 아니어도 이벤트는 온다(로그로 확인)
+     */
+    private val nightSwitch = NightSwitch()
+    @Volatile private var lightLux: Float? = null
+    @Volatile private var hasLightSensor = false
+    @Volatile private var nightActive = false
+    @Volatile private var nightReason = Night.REASON_OFF
+    /** 야간 전환 직후 밝기가 몇 프레임에 걸쳐 바뀌므로 이때까지 움직임 감지를 쉰다 */
+    @Volatile private var motionMuteUntilMs = 0L
+    @Volatile private var motionResetPending = false
+    private var lastAnalysisUs = Long.MIN_VALUE
+    private val lightListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            lightLux = e.values[0]
+        }
+        override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+    }
     @Volatile private var lqHub: LiveHub? = null
     @Volatile private var hqHub: LiveHub? = null
     @Volatile private var wallOffsetUs = 0L
@@ -180,6 +205,10 @@ class CamService : Service(), CamBackend {
     private var lastFramesHq = 0L
     @Volatile private var lqFps = 0.0
     @Volatile private var hqFps = 0.0
+    private var lastBytesLq = 0L
+    private var lastBytesHq = 0L
+    /** 지난 10초의 실제 인코더 출력(IFC-05 `enc_diag`): kbps, 프레임당 kbit, 가장 긴 키프레임 간격(ms) */
+    @Volatile private var encDiag: JSONObject? = null
     private val thumbs = LruCache<String, ByteArray>(200)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -268,6 +297,44 @@ class CamService : Service(), CamBackend {
             workHandler.postDelayed(::tick, TICK_MS)
         }
         startOrientation()
+        startLight()
+    }
+
+    private fun startLight() {
+        val sm = getSystemService(SensorManager::class.java)
+        val light = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+        if (light == null) {
+            Log.w(TAG, "no light sensor, night auto stays off")
+            hasLightSensor = false
+            return
+        }
+        val ok = sm.registerListener(lightListener, light, SensorManager.SENSOR_DELAY_NORMAL, workHandler)
+        hasLightSensor = ok
+        // 화면이 꺼진 뒤에도 값이 오는지 실기에서 볼 때 참고: wake-up 여부와 보고 방식(1 = on-change)
+        Log.i(TAG, "light sensor ${light.name} registered=$ok wakeUp=${light.isWakeUpSensor} reporting=${light.reportingMode} max=${light.maximumRange}")
+    }
+
+    /** 야간 모드를 다시 판단하고, 바뀌었으면 촬영 요청만 바꾼다(작업 스레드) */
+    private fun evaluateNight() {
+        val c = cfg
+        val st = nightSwitch.update(
+            System.currentTimeMillis(), c.nightMode, lightLux, hasLightSensor,
+            c.nightOnLux, c.nightOffLux, c.nightHoldSeconds * 1_000L,
+        )
+        val reasonChanged = st.reason != nightReason
+        nightReason = st.reason
+        if (st.active == nightActive) {
+            if (reasonChanged) pushStatus()
+            return
+        }
+        nightActive = st.active
+        val noise = noiseMode(c, lensChoice)
+        Log.i(TAG, "night ${if (st.active) "on" else "off"} (${st.reason}, lux ${lightLux}), noise $noise")
+        // 전환하면 노출이 몇 프레임에 걸쳐 바뀐다. 조명 변화 무시(화면 80% 이상)는 한 번에 바뀔 때만 잡으므로 잠시 쉰다
+        motionMuteUntilMs = System.currentTimeMillis() + NIGHT_MOTION_MUTE_MS
+        motionResetPending = true
+        pipeline?.setNight(st.active, noise)
+        pushStatus()
     }
 
     private fun startOrientation() {
@@ -428,7 +495,7 @@ class CamService : Service(), CamBackend {
     }
 
     /** 설정과 렌즈 지원으로 실제 노이즈 제거 방식을 정한다(지원하지 않으면 auto) */
-    private fun noiseMode(c: CamConfig, choice: Lenses.Choice?) = Noise.applied(c.noiseMode, choice?.lens?.noiseModes)
+    private fun noiseMode(c: CamConfig, choice: Lenses.Choice?) = Night.noiseMode(c.noiseMode, nightActive, choice?.lens?.noiseModes)
 
     /** 설정과 렌즈 지원으로 실제 초점 방식을 정한다(지원하지 않으면 auto) */
     private fun focusSetting(c: CamConfig, choice: Lenses.Choice?) =
@@ -451,6 +518,7 @@ class CamService : Service(), CamBackend {
             zoom = choice?.zoom ?: 1.0,
             focus = focusSetting(c, choice),
             noiseMode = noiseMode(c, choice),
+            night = nightActive,
         )
         try {
             val changed = lensChoice != choice
@@ -542,8 +610,13 @@ class CamService : Service(), CamBackend {
         call.onFrame(img)
         val c = cfg
         if (!c.motionEnabled) return
-        // 30fps 중 10fps만 분석한다.
-        if (frameCount++ % 3 != 0L) return
+        // 초당 10장 정도만 분석한다. 야간 모드에서는 fps가 바뀌므로 프레임 수가 아니라 시각(카메라 시계)으로 센다
+        val tUs = img.timestamp / 1_000
+        if (lastAnalysisUs != Long.MIN_VALUE && tUs - lastAnalysisUs in 0 until ANALYSIS_INTERVAL_US) return
+        lastAnalysisUs = tUs
+        frameCount++
+        if (motionResetPending) { motionResetPending = false; motion.reset() }
+        if (System.currentTimeMillis() < motionMuteUntilMs) return
         val plane = img.planes[0]
         val buf = plane.buffer
         val n = buf.remaining()
@@ -595,6 +668,7 @@ class CamService : Service(), CamBackend {
         ticks++
         val c = cfg
         tracker.tick(System.currentTimeMillis(), c.postRollSeconds * 1_000L, c.maxEventSeconds * 1_000L)
+        evaluateNight()
         if (ticks % 10 == 0L) {
             updateFps()
             checkThermal()
@@ -615,6 +689,21 @@ class CamService : Service(), CamBackend {
         hqFps = ((hqF - lastFramesHq).coerceAtLeast(0)) / 10.0
         lastFramesLq = lqF
         lastFramesHq = hqF
+        val lqB = p?.lq?.bytes ?: 0
+        val hqB = p?.hq?.bytes ?: 0
+        fun one(e: com.homecam.cam.media.VideoEncoder?, bytes: Long, fps: Double): Any {
+            e ?: return JSONObject.NULL
+            val kbps = bytes * 8 / 10.0 / 1000
+            return JSONObject()
+                .put("kbps", Math.round(kbps))
+                .put("kbit_per_frame", if (fps > 0) Math.round(kbps / fps * 10) / 10.0 else JSONObject.NULL)
+                .put("key_max_ms", e.takeMaxKeyIntervalUs() / 1000)
+        }
+        encDiag = if (p == null) null else JSONObject()
+            .put("lq", one(p.lq, (lqB - lastBytesLq).coerceAtLeast(0), lqFps))
+            .put("hq", one(p.hq, (hqB - lastBytesHq).coerceAtLeast(0), hqFps))
+        lastBytesLq = lqB
+        lastBytesHq = hqB
     }
 
     private fun checkThermal() {
@@ -709,6 +798,12 @@ class CamService : Service(), CamBackend {
             put("noise_modes", org.json.JSONArray(lc?.lens?.noiseModes ?: listOf(Noise.AUTO)))
             put("noise_mode", noiseMode(cfg, lc))
             put("capture_diag", captureDiag(pp))
+            put("enc_diag", encDiag ?: JSONObject.NULL)
+            // 야간 모드: 지금 야간으로 찍는지, 마지막 조도(off여도 보임), 이유, 요청한 AE 범위
+            put("night_active", nightActive)
+            put("night_lux", Night.luxRounded(lightLux) ?: JSONObject.NULL)
+            put("night_reason", nightReason)
+            put("night_fps_range", pp?.fpsRange?.let { org.json.JSONArray(it.toList()) } ?: JSONObject.NULL)
             update.toStatus(this)
         }
     }
@@ -746,6 +841,11 @@ class CamService : Service(), CamBackend {
                 Log.i(TAG, "noise mode ${c.noiseMode} -> ${noiseMode(c, lensChoice)}")
                 pushStatus()
             }
+        }
+        if (old.nightMode != c.nightMode || old.nightOnLux != c.nightOnLux || old.nightOffLux != c.nightOffLux ||
+            old.nightHoldSeconds != c.nightHoldSeconds) {
+            // 야간 설정은 촬영을 다시 시작하지 않는다. off·on은 바로, auto는 유지 시간을 지켜 바뀐다
+            workHandler.post { evaluateNight() }
         }
         if (old.recordAudio != c.recordAudio) {
             // 녹음 켜기/끄기는 무음으로 바꾸기만 하므로 파이프라인을 다시 시작하지 않는다(실시간 연결 유지)
@@ -836,6 +936,7 @@ class CamService : Service(), CamBackend {
         running = false
         Log.i(TAG, "stop: $reason")
         try { getSystemService(SensorManager::class.java)?.unregisterListener(orientationListener) } catch (_: Exception) {}
+        try { getSystemService(SensorManager::class.java)?.unregisterListener(lightListener) } catch (_: Exception) {}
         netCallback?.let { cb -> try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
         netCallback = null
         UpdateManager.state.onChange = null

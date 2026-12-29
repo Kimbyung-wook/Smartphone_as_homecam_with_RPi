@@ -108,6 +108,108 @@ class ConfigTest {
         }
     }
 
+    @Test fun nightConfig() {
+        val c = CamConfig()
+        assertEquals("off", c.nightMode)
+        assertEquals(5.0, c.nightOnLux, 0.0)
+        assertEquals(15.0, c.nightOffLux, 0.0)
+        assertEquals(30, c.nightHoldSeconds)
+        // 예전 파일(값 없음)은 기본값
+        val old = CamConfig.fromJson(JSONObject("""{"version":3}"""))
+        assertEquals("off", old.nightMode)
+        assertEquals(30, old.nightHoldSeconds)
+        val auto = CamConfig.merge(c, JSONObject("""{"night_mode":"auto","night_on_lux":2,"night_off_lux":8.5,"night_hold_s":60}"""))
+        assertEquals("auto", auto.nightMode)
+        assertEquals(8.5, auto.nightOffLux, 0.0)
+        // 촬영을 다시 시작하지 않는다
+        assertFalse(c.needsPipelineRestart(auto))
+        assertEquals(auto, CamConfig.fromJson(auto.toJson()).copy(version = auto.version))
+        // 한 요청에 둘 다 오면 합친 결과로 판단: 기존 off 15보다 큰 on 20도 off 30과 함께면 받는다
+        assertEquals(20.0, CamConfig.merge(c, JSONObject("""{"night_on_lux":20,"night_off_lux":30}""")).nightOnLux, 0.0)
+        for ((body, code) in listOf(
+            """{"night_mode":"dark"}""" to "bad_night_mode",
+            """{"night_on_lux":20}""" to "night_lux_order",
+            """{"night_on_lux":10,"night_off_lux":10}""" to "night_lux_order",
+            """{"night_on_lux":-1}""" to "out_of_range:night_on_lux",
+            """{"night_off_lux":2001}""" to "out_of_range:night_off_lux",
+            """{"night_hold_s":4}""" to "out_of_range:night_hold_s",
+            """{"night_hold_s":5.5}""" to "not_integer:night_hold_s",
+        )) {
+            try {
+                CamConfig.merge(c, JSONObject(body))
+                fail("accepted $body")
+            } catch (e: ConfigException) {
+                assertEquals(body, code, e.code)
+            }
+        }
+    }
+
+    @Test fun nightSwitchAuto() {
+        val s = com.homecam.cam.core.NightSwitch()
+        fun u(t: Long, lux: Float?, mode: String = "auto", sensor: Boolean = true) =
+            s.update(t * 1000, mode, lux, sensor, 5.0, 15.0, 30_000)
+        // 아직 값이 없으면 그대로(꺼짐)
+        assertFalse(u(0, null).active)
+        assertEquals("auto", s.reason)
+        // 어두워도 30초가 이어져야 켬
+        assertFalse(u(1, 3f).active)
+        assertFalse(u(30, 3f).active)
+        // 잠깐 밝아지면(불빛이 스침) 처음부터 다시 센다
+        assertFalse(u(20, 50f).active)
+        assertFalse(u(21, 3f).active)
+        assertFalse(u(50, 3f).active)
+        assertTrue(u(51, 4.9f).active)
+        // 기준 사이(5~15)에서는 켠 상태 유지
+        assertTrue(u(100, 10f).active)
+        assertTrue(u(1000, 10f).active)
+        // 밝음(15 이상)이 30초 이어지면 끔. 이벤트가 없어도 마지막 값으로 판단한다
+        assertTrue(u(1001, 15f).active)
+        assertTrue(u(1030, 15f).active)
+        assertFalse(u(1031, 15f).active)
+        // 꺼진 뒤 기준 사이 값이면 꺼진 상태 유지
+        assertFalse(u(2000, 10f).active)
+        assertFalse(u(3000, 10f).active)
+    }
+
+    @Test fun nightSwitchModes() {
+        val s = com.homecam.cam.core.NightSwitch()
+        fun u(t: Long, mode: String, lux: Float? = 100f, sensor: Boolean = true) =
+            s.update(t * 1000, mode, lux, sensor, 5.0, 15.0, 30_000)
+        assertEquals(com.homecam.cam.core.NightSwitch.State(false, "off"), u(0, "off", 0f))
+        assertEquals(com.homecam.cam.core.NightSwitch.State(true, "manual"), u(1, "on"))
+        // on에서 auto로: 켠 상태에서 시작, 밝음이 이어져야 꺼짐
+        assertTrue(u(2, "auto").active)
+        assertFalse(u(32, "auto").active)
+        // 센서가 없으면 auto에서도 켜지 않는다
+        assertEquals(com.homecam.cam.core.NightSwitch.State(false, "no_sensor"), u(40, "auto", 0f, sensor = false))
+        assertFalse(u(100, "auto", 0f, sensor = false).active)
+        // on은 센서와 관계없이 켬
+        assertTrue(u(101, "on", null, sensor = false).active)
+        assertFalse(u(102, "off").active)
+    }
+
+    @Test fun nightRangeAndNoise() {
+        val n = com.homecam.cam.core.Night
+        val ranges = listOf(intArrayOf(15, 15), intArrayOf(24, 24), intArrayOf(7, 30), intArrayOf(10, 30), intArrayOf(15, 30), intArrayOf(30, 30))
+        // 위쪽 30, 아래쪽 10 이상에서 가장 낮은 값(7은 제외)
+        assertEquals(listOf(10, 30), n.pickRange(ranges, 30)!!.toList())
+        assertEquals(listOf(15, 30), n.pickRange(listOf(intArrayOf(15, 30), intArrayOf(30, 30)), 30)!!.toList())
+        // 맞는 범위가 없으면 null(고정 범위 그대로)
+        assertNull(n.pickRange(ranges, 24))
+        assertNull(n.pickRange(listOf(intArrayOf(7, 30)), 30))
+        assertNull(n.pickRange(emptyList(), 30))
+        val all = listOf("auto", "off", "high")
+        // auto면 야간에만 high(렌즈가 지원할 때)
+        assertEquals("high", n.noiseMode("auto", true, all))
+        assertEquals("auto", n.noiseMode("auto", false, all))
+        assertEquals("auto", n.noiseMode("auto", true, listOf("auto", "off")))
+        // 사람이 고른 값은 그대로
+        assertEquals("off", n.noiseMode("off", true, all))
+        assertEquals("high", n.noiseMode("high", false, all))
+        assertEquals(3.2, n.luxRounded(3.24f)!!, 0.0)
+        assertNull(n.luxRounded(null))
+    }
+
     @Test fun noiseSupportAndApplied() {
         val n = com.homecam.cam.core.Noise
         // auto는 항상, off(0)·high_quality(2)만 설정 값으로 보인다
