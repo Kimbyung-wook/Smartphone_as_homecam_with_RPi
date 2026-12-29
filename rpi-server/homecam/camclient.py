@@ -20,6 +20,7 @@ from .state import call_accepts
 log = logging.getLogger(__name__)
 
 SSE_READ_TIMEOUT_S = 20   # heartbeat 가 5초마다 오므로 이만큼 조용하면 끊긴 것으로 본다
+REFRESH_TRIES = 3         # 설정 변경 뒤 배경 상태 읽기: 읽는 사이 더 새 상태가 오면 다시 읽는 횟수(끼어든 응답은 버림)
 
 
 class CameraUnavailable(Exception):
@@ -188,6 +189,11 @@ class CameraEvents:
         self._seen_crash: int | None = None
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
+        # 상태 반영 순서: 상태를 덮을 때마다 번호를 올린다(이벤트 스트림 status, 배경 읽기 둘 다). 배경 읽기는 요청 전 번호를
+        # 기억했다가, 반영할 때 번호가 그대로일 때만 덮는다. 번호 확인과 덮기는 한 잠금 안에서 한다(사이에 끼어들지 못하게).
+        # 잠금 안에서는 HTTP 요청·on_status·감사 기록을 하지 않는다(공기계가 느려도 이벤트 스트림이 멈추지 않게)
+        self._st_lock = threading.Lock()
+        self._st_gen = 0
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
 
     @property
@@ -278,19 +284,35 @@ class CameraEvents:
 
     def refresh_status(self):
         """설정을 바꾼 직후 상태를 바로 한 번 읽는다(백그라운드). 공기계 SSE status 는 10초마다라
-        짧게 껐다 켠 소리 녹음(record_audio) 같은 변화가 빠질 수 있다(앱 0.3.9 는 바꿀 때 바로 보내지 않음)"""
-        threading.Thread(target=self._fetch_status, name="camera-status", daemon=True).start()
+        짧게 껐다 켠 소리 녹음(record_audio) 같은 변화가 빠질 수 있다(앱 0.3.9 는 바꿀 때 바로 보내지 않음).
+        읽는 사이에 더 새 상태가 오면(이벤트 스트림, 겹친 다른 배경 읽기) 응답을 버리고 다시 읽는다(REFRESH_TRIES 번까지)"""
+        threading.Thread(target=self._fetch_status, args=(REFRESH_TRIES,), name="camera-status", daemon=True).start()
 
-    def _fetch_status(self) -> bool:
-        try:
-            status, obj = self.cam.json("GET", "/status")
-            if status == 200 and isinstance(obj, dict):
+    def _fetch_status(self, tries: int = 1) -> bool:
+        """GET /status 를 읽어 상태에 반영한다. 읽는 사이에 다른 상태가 반영됐으면 이 응답은 더 옛 값일 수 있어 버리고
+        다시 읽는다(tries 번까지, 모두 끼어들면 덮지 않음: 반영된 쪽이 더 새 값). 반환값: 공기계가 상태를 돌려줬는지
+        (버린 것은 실패가 아니다). 공기계에 닿지 못하면 바로 그만둔다"""
+        got = False
+        for _ in range(max(1, tries)):
+            if self.stop.is_set():
+                break
+            with self._st_lock:
+                gen = self._st_gen
+            try:
+                status, obj = self.cam.json("GET", "/status")
+            except CameraUnavailable:
+                break
+            if status != 200 or not isinstance(obj, dict):
+                break
+            got = True
+            with self._st_lock:
+                if self._st_gen != gen:
+                    continue   # 그 사이 더 새 상태가 옴: 이 응답은 버리고 다시 읽는다
+                self._st_gen += 1
                 self.state.camera.update(obj)
-                self._status_changed()
-                return True
-        except CameraUnavailable:
-            pass
-        return False
+            self._status_changed()
+            break
+        return got
 
     def _status_changed(self):
         self._audit_app_records(self.state.camera.info)
@@ -369,7 +391,9 @@ class CameraEvents:
             eid = eid if isinstance(eid, str) and 0 < len(eid) <= 64 else None
             self.state.report_detection(kind, eid, age_ms, obj.get("level"))
         elif event == "status":
-            self.state.camera.update(obj)
+            with self._st_lock:
+                self._st_gen += 1
+                self.state.camera.update(obj)
             self._status_changed()
         elif event == "access":
             self._access(obj)

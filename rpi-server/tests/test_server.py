@@ -39,6 +39,25 @@ def wait_for(cond, timeout=5.0):
     return False
 
 
+_NONE = "(없음)"
+
+
+def wait_state(tc, get, want, timeout=5.0):
+    """get() 이 돌려주는 상태(dict)가 want 의 키·값과 모두 같아질 때까지 기다린 뒤, 그 한 번 읽은 상태를 돌려준다.
+    공기계 상태는 이벤트 스트림으로 차례대로 오므로, 다른 필드만 기다리면 앞서 나간 상태(설정 변경 때 보낸 것)를
+    읽을 수 있다. 비교할 값 자체를 기다리고, 값들은 같은 한 번의 읽기에서 꺼낸다. 끝내 안 오면 마지막 값으로 실패한다"""
+    last = {}
+
+    def ok():
+        last.clear()
+        last.update(get())
+        return all(last.get(k, _NONE) == v for k, v in want.items())
+
+    wait_for(ok, timeout)
+    tc.assertEqual({k: last.get(k, _NONE) for k in want}, want)
+    return dict(last)
+
+
 ADMIN_PW = "admin-pw-for-test-12"
 PW_HASH = hash_password("pw-for-test")
 ADMIN_HASH = hash_password(ADMIN_PW)
@@ -461,9 +480,7 @@ class ServerTest(unittest.TestCase):
             cfg = self.req("GET", "/api/config", headers=ck)[1]
             self.assertEqual([cfg[k] for k in ("night_mode", "night_on_lux", "night_off_lux", "night_hold_s")],
                              ["off", 5, 15, 30])
-            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "off"))
-            c = cam()
-            self.assertEqual((c["night_active"], c["night_fps_range"]), (False, [cfg["fps"], cfg["fps"]]))
+            wait_state(self, cam, {"night_reason": "off", "night_active": False, "night_fps_range": [cfg["fps"], cfg["fps"]]})
             for body, code in (({"night_mode": "dark"}, "bad_night_mode"), ({"night_mode": 1}, "not_string:night_mode"),
                                ({"night_hold_s": 3}, "out_of_range:night_hold_s"),
                                ({"night_hold_s": 30.5}, "not_integer:night_hold_s"),   # 앱 CamConfig 와 같은 코드
@@ -476,10 +493,8 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual((s, j.get("code")), (400, code), body)
             s, j, _ = self.req("PUT", "/api/config", {"night_mode": "on", "night_hold_s": 60.0}, js)
             self.assertEqual((s, j["night_mode"], j["night_hold_s"]), (200, "on", 60))   # 60.0 은 정수로 받음
-            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "manual"))
-            c = cam()
-            self.assertTrue(c["night_active"])
-            self.assertEqual(c["night_fps_range"], [10, cfg["fps"]])          # 가변 프레임
+            c = wait_state(self, cam, {"night_reason": "manual", "night_active": True,
+                                       "night_fps_range": [10, cfg["fps"]]})   # 가변 프레임
             self.assertLess(c["lq_fps"], cfg["fps"])                           # 실제 프레임은 낮아짐
             self.assertEqual(c["fps"], cfg["fps"])                             # 상태 fps 는 설정 값 그대로(알림 없음)
             self.assertEqual(set(c["enc_diag"]), {"lq", "hq"})                 # 인코더 진단(관리자)
@@ -488,13 +503,11 @@ class ServerTest(unittest.TestCase):
             self.req("PUT", "/api/config", {"night_mode": "auto", "night_on_lux": 2, "night_off_lux": 10}, js)
             self.assertEqual(lux(50.0, settle=True)["night_active"], False)
             self.assertEqual(lux(1.24, settle=True)["night_active"], True)
-            self.assertTrue(wait_for(lambda: cam().get("night_lux") == 1.2))
-            c = cam()
-            self.assertEqual((c["night_active"], c["night_reason"], c["night_source"]), (True, "auto", "camera"))
-            self.assertEqual(c["night_sensor_lux"], 0.7)                       # 조도 센서 참고값(화면 켜짐)
+            # 센서 0.7: 조도 센서 참고값(화면 켜짐), 카메라 1.2: 카메라 추정값(소스와 상관없이)
+            wait_state(self, cam, {"night_lux": 1.2, "night_active": True, "night_reason": "auto", "night_source": "camera",
+                                   "night_sensor_lux": 0.7, "night_camera_lux": 1.2})
             self.assertEqual(lux(5.0, settle=True)["night_active"], True)    # 켜는·끄는 밝기 사이면 그대로(겹침 막기)
             self.assertEqual(lux(10.0, settle=True)["night_active"], False)
-            self.assertEqual(c["night_camera_lux"], 1.2)                       # 카메라 추정값(소스와 상관없이)
             # 조도 소스(0.3.27~): 설정은 그대로 넘기고, 잘못된 값은 공기계가 400
             self.assertEqual(cfg["night_source"], "camera")
             for body, code in (({"night_source": "light"}, "bad_night_source"), ({"night_source": 1}, "not_string:night_source")):
@@ -503,31 +516,26 @@ class ServerTest(unittest.TestCase):
             s, j, _ = self.req("PUT", "/api/config", {"night_source": "sensor"}, js)
             self.assertEqual((s, j["night_source"]), (200, "sensor"))
             self.assertEqual(lux(20.0, settle=True)["night_active"], False)    # 센서 12 lux ≥ 끄는 밝기 10
-            self.assertTrue(wait_for(lambda: cam().get("night_source") == "sensor"))
-            self.assertEqual((cam()["night_lux"], cam()["night_camera_lux"], cam()["night_sensor_lux"]), (12.0, 20.0, 12.0))
+            wait_state(self, cam, {"night_source": "sensor", "night_lux": 12.0, "night_camera_lux": 20.0,
+                                   "night_sensor_lux": 12.0})
             self.assertEqual(lux(3.0, settle=True)["night_active"], True)      # 센서 1.8 lux ≤ 켜는 밝기 2
             self.assertEqual(lux(50.0, screen=False, settle=True)["night_active"], True)   # 센서 값 없음: 지금 상태 유지
-            self.assertTrue(wait_for(lambda: cam().get("night_lux", 0) is None))
-            self.assertEqual(cam()["night_camera_lux"], 50.0)
+            wait_state(self, cam, {"night_lux": None, "night_camera_lux": 50.0, "night_sensor_lux": None,
+                                   "night_active": True})
             self.req("PUT", "/api/config", {"night_source": "camera"}, js)
             self.assertEqual(lux(50.0, settle=True)["night_active"], False)
             # 공기계 화면이 꺼지면 센서 참고값만 없어지고, 카메라 밝기로 계속 판단한다
             self.assertEqual(lux(1.0, screen=False, settle=True)["night_active"], True)
-            self.assertTrue(wait_for(lambda: cam().get("night_sensor_lux", 0) is None))
-            self.assertEqual((cam()["night_lux"], cam()["night_reason"]), (1.0, "auto"))
+            wait_state(self, cam, {"night_sensor_lux": None, "night_lux": 1.0, "night_reason": "auto", "night_source": "camera"})
             lux(None)                                                          # 카메라 밝기를 모름
-            self.assertTrue(wait_for(lambda: cam().get("night_lux", 0) is None))
+            wait_state(self, cam, {"night_lux": None, "night_camera_lux": None})
             # 옛 앱(0.3.23~0.3.24): night_source 없음, 조도 센서로 판단, 센서 없으면 no_sensor
             lux(None, sensor=False, app="old")
-            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "no_sensor"))
-            self.assertNotIn("night_source", cam())
-            self.assertIsNone(cam()["night_lux"])
+            wait_state(self, cam, {"night_reason": "no_sensor", "night_source": _NONE, "night_lux": None})
             self.assertNotIn("night_source", self.req("GET", "/api/config", headers=ck)[1])   # 설정도 모름(웹은 칸을 숨김)
             # 0.3.26 앱: 카메라로만 판단, night_camera_lux 없음
             lux(4.0, app="v026")
-            self.assertTrue(wait_for(lambda: cam().get("night_source") == "camera"))
-            self.assertNotIn("night_camera_lux", cam())
-            self.assertEqual(cam()["night_lux"], 4.0)
+            wait_state(self, cam, {"night_source": "camera", "night_lux": 4.0, "night_camera_lux": _NONE})
             chs = [x["changes"] for x in self.app.audit.recent(200) if x["ev"] == "config_change"]
             self.assertEqual(chs[0]["night_source"], ["sensor", "camera"])          # 조도 소스 바꾼 것도 기록
             self.assertEqual(next(c for c in chs if "night_mode" in c)["night_mode"], ["on", "auto"])
@@ -545,24 +553,22 @@ class ServerTest(unittest.TestCase):
         js = {**ck, "Content-Type": "application/json"}
         try:
             self.assertEqual(self.req("GET", "/api/config", headers=ck)[1]["noise_mode"], "auto")
-            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
-            self.assertEqual((cam["noise_mode"], cam["noise_modes"]), ("auto", ["auto", "off", "high"]))
+            camst = lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"]
+            wait_state(self, camst, {"noise_mode": "auto", "noise_modes": ["auto", "off", "high"]})
             s, j, _ = self.req("PUT", "/api/config", {"noise_mode": "high"}, js)
             self.assertEqual((s, j["noise_mode"]), (200, "high"))
-            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("noise_mode") == "high"))
+            wait_state(self, camst, {"noise_mode": "high",
+                                     "capture_diag": {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600}})
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual(ch["noise_mode"], ["auto", "high"])
             for body, code in (({"noise_mode": "max"}, "bad_noise_mode"), ({"noise_mode": 1}, "not_string:noise_mode")):
                 s, j, _ = self.req("PUT", "/api/config", body, js)
                 self.assertEqual((s, j.get("code")), (400, code))
-            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
-            self.assertEqual(cam["capture_diag"], {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600})
             # 지원하지 않는 렌즈(전면)로 바꿔도 앱처럼 저장하고, 실제로는 auto 로 동작한다
             s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-1", "noise_mode": "high"}, js)
             self.assertEqual((s, j["noise_mode"]), (200, "high"))
-            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("noise_modes") == ["auto", "off"]))
-            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
-            self.assertEqual((cam["noise_mode"], cam["capture_diag"]["noise_reduction"]), ("auto", "fast"))
+            nr = lambda: (lambda c: {**c, "noise_reduction": (c.get("capture_diag") or {}).get("noise_reduction")})(camst())
+            wait_state(self, nr, {"noise_modes": ["auto", "off"], "noise_mode": "auto", "noise_reduction": "fast"})
             lenses = self.req("GET", "/api/lenses", headers=ck)[1]["lenses"]
             self.assertFalse(any("noise_modes" in l for l in lenses))              # 렌즈 목록에는 없다
         finally:
@@ -746,9 +752,8 @@ class ServerTest(unittest.TestCase):
         try:
             s, j, _ = self.req("PUT", "/api/config", {"focus_mode": "point", "focus_x": 0.25, "focus_y": 0.75}, js)
             self.assertEqual((s, j["focus_mode"], j["focus_x"], j["focus_y"]), (200, "point", 0.25, 0.75))
-            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("focus_mode") == "point"))
-            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
-            self.assertEqual((cam["focus_x"], cam["focus_y"], cam["focus_modes"]), (0.25, 0.75, ["auto", "point", "far"]))
+            cam = wait_state(self, lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"],
+                             {"focus_mode": "point", "focus_x": 0.25, "focus_y": 0.75, "focus_modes": ["auto", "point", "far"]})
             self.assertIn(cam["focus_state"], ("focused", "locked"))
             self.assertEqual((cam["focus_af"], cam["focus_diag"]["af_mode"]), ("once", "auto"))   # 진단(0.3.6)
             self.assertIsInstance(cam["focus_diag"]["af_trigger_ms"], int)
