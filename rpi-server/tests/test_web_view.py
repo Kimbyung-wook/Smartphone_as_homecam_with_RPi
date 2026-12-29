@@ -179,16 +179,25 @@ process.stdout.write(JSON.stringify(cases.map(run)));
             {"night_active": False, "night_reason": "no_sensor", "night_lux": None, "night_fps_range": [30, 30]},
             {"night_active": "yes", "night_lux": 3},
             {"night_active": True, "night_reason": "<x>", "night_lux": "9", "night_fps_range": [10, "30"]},
+            # 새 앱(0.3.26~): 카메라가 잰 밝기(추정) + 조도 센서 참고값(화면이 켜져 있을 때만)
+            {"night_active": True, "night_reason": "auto", "night_lux": 1.24, "night_fps_range": [10, 30],
+             "night_source": "camera", "night_sensor_lux": 0.7},
+            {"night_active": False, "night_reason": "auto", "night_lux": 80, "night_source": "camera", "night_sensor_lux": None},
+            {"night_active": False, "night_reason": "auto", "night_lux": None, "night_source": "camera", "night_sensor_lux": "3"},
         ]
         out = self.run_js(m1.group(0) + m2.group(0) + "const run = (c) => [nightText(c), nightLuxText(c)];", cases)
+        old = " (공기계 화면이 꺼져 있으면 바뀌지 않을 수 있음)"   # 옛 앱: 조도 센서 값이 멈출 수 있음
         self.assertEqual(out, [
-            [None, "지금 이 공기계가 잰 밝기: 모름"],
-            ["꺼짐 · 120 lux", "지금 이 공기계가 잰 밝기: 120 lux"],
-            ["켜짐(자동) · 1.2 lux · 프레임 10~30", "지금 이 공기계가 잰 밝기: 1.2 lux"],
-            ["켜짐(항상) · 프레임 10~30", "지금 이 공기계가 잰 밝기: 모름"],
+            [None, "지금 이 공기계가 잰 밝기: 모름" + old],
+            ["꺼짐 · 120 lux", "지금 이 공기계가 잰 밝기: 120 lux" + old],
+            ["켜짐(자동) · 1.2 lux · 프레임 10~30", "지금 이 공기계가 잰 밝기: 1.2 lux" + old],
+            ["켜짐(항상) · 프레임 10~30", "지금 이 공기계가 잰 밝기: 모름" + old],
             ["꺼짐(조도 센서 없음)", "이 공기계에서는 조도 센서를 쓸 수 없습니다"],
-            [None, "지금 이 공기계가 잰 밝기: 3 lux"],
-            ["켜짐", "지금 이 공기계가 잰 밝기: 모름"],
+            [None, "지금 이 공기계가 잰 밝기: 3 lux" + old],
+            ["켜짐", "지금 이 공기계가 잰 밝기: 모름" + old],
+            ["켜짐(자동) · 약 1.2 lux · 프레임 10~30", "지금 카메라로 잰 밝기: 약 1.2 lux · 조도 센서 0.7 lux"],
+            ["꺼짐(자동) · 약 80 lux", "지금 카메라로 잰 밝기: 약 80 lux"],
+            ["꺼짐(자동)", "지금 카메라로 잰 밝기: 모름"],
         ])
 
     def test_enc_text(self):
@@ -384,6 +393,65 @@ class CanvasViewTest(unittest.TestCase):
         m = re.search(r"const fullDiag = \{.*?^\};", s, re.S | re.M)
         self.assertNotIn("location", m.group(0))                                                              # 주소 안 담음
         self.assertNotIn("camSel", m.group(0))                                                                # 기기 이름 안 담음
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class SettingsOptionTextTest(unittest.TestCase):
+    """설정 폼의 모든 목록 칸: 실제로 칸을 만드는 함수(strSelect, choiceSelect)를 불러 모든 항목 글자가 비지 않았는지 본다.
+    0.3.25 에서 야간 모드 칸이 항목 3개 모두 빈 글자였다(글자를 렌즈 지원 표시(fillStr)에만 맡김)."""
+
+    def test_every_option_has_text(self):
+        src = app_src()
+        noise = re.search(r"^const NOISE_MODE = .*?;\n", src, re.M)
+        body = re.search(r"^const GB = 1e9;\n.*?^function fpsFor\(ctx, hq, lq\) \{.*?^\}\n", src, re.S | re.M)
+        self.assertIsNotNone(noise)
+        self.assertIsNotNone(body)
+        script = """
+class El {
+  constructor(t) { this.tagName = t; this.children = []; this.dataset = {}; this.textContent = ""; this._v = ""; }
+  append(...c) { this.children.push(...c); } prepend(c) { this.children.unshift(c); }
+  get options() { return this.children; } set value(v) { this._v = v; } get value() { return this._v; }
+}
+globalThis.document = { createElement: (t) => new El(t) };
+let settingsData = {};
+""" + noise.group(0) + body.group(0) + """
+function run() {
+  const bad = [], seen = { str: 0, multi: 0 };
+  const ctxs = [{}, { hqSizes: [{ w: 1280, h: 720, fps: [30] }], lqSizes: [{ w: 640, h: 360, fps: [15, 30] }], fps: [30],
+                      space: 20e9, nightOn: 5 }];
+  for (const [title, fields] of SETTINGS) for (const [a, b] of fields) {
+    if (typeof b === "string") continue;   // 켜고 끄기(목록 아님)
+    const check = (sel, why) => {
+      if (!sel.options.length) bad.push(`${title}/${a} ${why}: 항목 없음`);
+      for (const o of sel.options) if (!String(o.textContent).trim()) bad.push(`${title}/${a} ${why}: ${o.value} 글자 없음`);
+    };
+    if (b.str) {
+      seen.str++;
+      for (const v of [...Object.keys(b.options), "새값"]) check(strSelect(b, v), `저장 ${v}`);
+      continue;
+    }
+    seen.multi++;
+    for (const ctx of ctxs) {
+      settingsData = {}; b.paths.forEach((p, i) => { settingsData[p] = b.def[i]; });
+      check(choiceSelect(b, ctx), "기본값");
+      b.paths.forEach((p) => { settingsData[p] = 7; });   // 목록에 없는 저장 값
+      check(choiceSelect(b, ctx), "목록 밖 값");
+    }
+  }
+  const night = SETTINGS.find(([t]) => t === "야간 모드")[1][0][1];
+  const s = strSelect(night, "auto");
+  return { bad, seen, night: s.options.map((o) => [o.value, o.textContent]), value: s.value,
+           unknown: strSelect(night, "새값").options.map((o) => o.textContent).pop() };
+}
+"""
+        out = run_node(script, [])
+        self.assertEqual(out["bad"], [])
+        self.assertEqual(out["seen"]["str"], 2)                     # 노이즈 제거, 야간 모드
+        self.assertGreaterEqual(out["seen"]["multi"], 15)
+        self.assertEqual(out["night"], [["off", "끄기 (기본)"], ["on", "항상 켜기"], ["auto", "자동 (밝기에 따라)"]])
+        self.assertEqual(out["value"], "auto")
+        self.assertEqual(out["unknown"], "새값 (지금)")
+        self.assertIn("input = strSelect(b, settingsData[b.str]);", src)   # 설정 폼이 이 함수를 쓴다
 
 
 if __name__ == "__main__":

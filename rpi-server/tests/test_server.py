@@ -489,11 +489,21 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(lux(50.0, settle=True)["night_active"], False)
             self.assertEqual(lux(1.24, settle=True)["night_active"], True)
             self.assertTrue(wait_for(lambda: cam().get("night_lux") == 1.2))
-            self.assertEqual((cam()["night_active"], cam()["night_reason"]), (True, "auto"))
+            c = cam()
+            self.assertEqual((c["night_active"], c["night_reason"], c["night_source"]), (True, "auto", "camera"))
+            self.assertEqual(c["night_sensor_lux"], 0.7)                       # 조도 센서 참고값(화면 켜짐)
             self.assertEqual(lux(5.0, settle=True)["night_active"], True)    # 켜는·끄는 밝기 사이면 그대로(겹침 막기)
             self.assertEqual(lux(10.0, settle=True)["night_active"], False)
-            lux(None, sensor=False)
+            # 공기계 화면이 꺼지면 센서 참고값만 없어지고, 카메라 밝기로 계속 판단한다
+            self.assertEqual(lux(1.0, screen=False, settle=True)["night_active"], True)
+            self.assertTrue(wait_for(lambda: cam().get("night_sensor_lux", 0) is None))
+            self.assertEqual((cam()["night_lux"], cam()["night_reason"]), (1.0, "auto"))
+            lux(None)                                                          # 카메라 밝기를 모름
+            self.assertTrue(wait_for(lambda: cam().get("night_lux", 0) is None))
+            # 옛 앱(0.3.23~0.3.24): night_source 없음, 조도 센서로 판단, 센서 없으면 no_sensor
+            lux(None, sensor=False, app="old")
             self.assertTrue(wait_for(lambda: cam().get("night_reason") == "no_sensor"))
+            self.assertNotIn("night_source", cam())
             self.assertIsNone(cam()["night_lux"])
             ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
             self.assertEqual(ch["night_mode"], ["on", "auto"])

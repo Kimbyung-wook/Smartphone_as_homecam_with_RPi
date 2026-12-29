@@ -1395,7 +1395,8 @@ function nightText(c) {
   if (typeof c.night_active !== "boolean") return null;
   const why = Object.prototype.hasOwnProperty.call(NIGHT_REASON, c.night_reason) ? NIGHT_REASON[c.night_reason] : "";
   const out = [`${c.night_active ? "켜짐" : "꺼짐"}${why ? `(${why})` : ""}`];
-  if (typeof c.night_lux === "number" && Number.isFinite(c.night_lux) && c.night_lux >= 0) out.push(`${+c.night_lux.toFixed(1)} lux`);
+  if (typeof c.night_lux === "number" && Number.isFinite(c.night_lux) && c.night_lux >= 0)
+    out.push(`${c.night_source === "camera" ? "약 " : ""}${+c.night_lux.toFixed(1)} lux`);   // 새 앱은 카메라 추정값
   const r = c.night_fps_range;
   if (Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === "number" && Number.isFinite(x) && x > 0) && r[0] !== r[1])
     out.push(`프레임 ${+r[0].toFixed(1)}~${+r[1].toFixed(1)}`);
@@ -1749,11 +1750,11 @@ const SETTINGS = [
       options: NOISE_MODE,
       note: "강하게는 어두운 곳의 색 노이즈를 줄이지만 세부가 뭉개지거나 프레임이 떨어질 수 있음" }],
   ]],
-  // 야간 모드(IFC-07 night_*). 공기계 조도 센서로 켜고 끈다. 밝기·유지 시간은 "자동"일 때만 고른다.
+  // 야간 모드(IFC-07 night_*). 새 앱은 카메라가 잰 밝기(추정), 옛 앱은 조도 센서로 켜고 끈다. 밝기·유지 시간은 "자동"일 때만 고른다.
   // 끄는 밝기는 켜는 밝기보다 큰 값만(공기계도 아니면 400 night_lux_order). 옛 앱이면 묶음이 나오지 않는다
   ["야간 모드", [
     ["야간 모드", { str: "night_mode", def: "off",
-      options: { off: "끄기", on: "항상 켜기", auto: "자동 (공기계 조도 센서)" } }],
+      options: { off: "끄기", on: "항상 켜기", auto: "자동 (밝기에 따라)" } }],
     ["켜는 밝기 (이하가 이어지면)", one("night_on_lux", 5, [0.5, 1, 2, 3, 5, 10, 20, 50], (v) => `${v} lux`)],
     ["끄는 밝기 (이상이 이어지면)", one("night_off_lux", 15, [2, 3, 5, 10, 15, 30, 50, 100], (v) => `${v} lux`,
       (v, c) => typeof c.nightOn !== "number" || v > c.nightOn)],
@@ -1800,6 +1801,23 @@ function choiceSelect(spec, ctx, pick) {
   if (!opts.some((o) => key(o) === key(cur)))
     add(cur, key(cur) === key(saved) ? savedText : `${spec.text(cur)} (안 됨)`, true);
   sel.value = key(cur);
+  return sel;
+}
+// 문자열 값 고르기 칸(노이즈 제거, 야간 모드). 항목 글자는 여기서 늘 넣는다(0.3.25 까지 글자를 fillStr 에만 맡겨
+// modes 가 없는 야간 모드 칸이 빈 글자였다). 웹이 모르는 값(새 앱)은 "값 (지금)"으로 맨 아래에 두어 그대로 둘 수 있다.
+// 렌즈 지원 여부 표시는 fillStr 이 이 글자 뒤에 덧붙인다
+function strText(spec, v) {
+  return (Object.hasOwn(spec.options, v) ? spec.options[v] : `${v} (지금)`) + (v === spec.def ? " (기본)" : "");
+}
+function strSelect(spec, saved) {
+  const sel = document.createElement("select");
+  sel.dataset.path = spec.str; sel.dataset.kind = "str";
+  const keys = Object.keys(spec.options);
+  if (!Object.hasOwn(spec.options, String(saved))) keys.push(String(saved));
+  for (const v of keys) {
+    const o = document.createElement("option"); o.value = v; o.textContent = strText(spec, v); sel.append(o);
+  }
+  sel.value = String(saved);
   return sel;
 }
 // 렌즈의 지원 크기 목록(IFC-07 GET /lenses 의 hq_sizes·lq_sizes: [{w, h, fps:[…]}])
@@ -2066,10 +2084,17 @@ const nightLux = {
     el.textContent = nightLuxText(c);
   },
 };
+// 새 앱(night_source "camera"): 카메라로 잰 밝기(추정)와 조도 센서 참고값(공기계 화면이 켜져 있을 때만).
+// 옛 앱(night_source 없음): 조도 센서 값. 공기계 화면이 꺼지면 센서 값이 멈출 수 있어 그렇게 알린다
 function nightLuxText(c) {
+  const ok = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const t = (v) => `${+v.toFixed(1)} lux`;
+  if (c.night_source === "camera") {
+    return `지금 카메라로 잰 밝기: ${ok(c.night_lux) ? `약 ${t(c.night_lux)}` : "모름"}`
+      + (ok(c.night_sensor_lux) ? ` · 조도 센서 ${t(c.night_sensor_lux)}` : "");
+  }
   if (c.night_reason === "no_sensor") return "이 공기계에서는 조도 센서를 쓸 수 없습니다";
-  const lux = typeof c.night_lux === "number" && Number.isFinite(c.night_lux) && c.night_lux >= 0 ? c.night_lux : null;
-  return `지금 이 공기계가 잰 밝기: ${lux == null ? "모름" : `${+lux.toFixed(1)} lux`}`;
+  return `지금 이 공기계가 잰 밝기: ${ok(c.night_lux) ? t(c.night_lux) : "모름"} (공기계 화면이 꺼져 있으면 바뀌지 않을 수 있음)`;
 }
 async function loadSettings() {
   const form = $("settings-form");
@@ -2102,7 +2127,7 @@ async function loadSettings() {
     for (const o of r.input.options) {
       const no = modes && !modes.includes(o.value);
       o.disabled = no && o.value !== saved;
-      o.textContent = (r.spec.options[o.value] ?? `${o.value} (지금)`) + (o.value === r.spec.def ? " (기본)" : "")
+      o.textContent = strText(r.spec, o.value)
         + (no ? (o.value === saved ? " (이 렌즈는 지원 안 함, 자동으로 동작)" : " (이 렌즈는 지원 안 함)") : "");
     }
     if (r.input.selectedOptions[0]?.disabled) r.input.value = saved;
@@ -2139,15 +2164,7 @@ async function loadSettings() {
         input.dataset.path = a; input.dataset.kind = invert ? "boolneg" : "bool";
       } else if (b.str) {   // 문자열 값 고르기(초점 방식 칸과 같은 방식)
         if (settingsData[b.str] === undefined) continue;
-        label = a; input = document.createElement("select");
-        input.dataset.path = b.str; input.dataset.kind = "str";
-        for (const v of Object.keys(b.options)) {
-          const o = document.createElement("option"); o.value = v; input.append(o);
-        }
-        if (!(settingsData[b.str] in b.options)) {   // 웹이 모르는 값(새 앱)은 그대로 둘 수 있게
-          const o = document.createElement("option"); o.value = settingsData[b.str]; input.append(o);
-        }
-        input.value = settingsData[b.str];
+        label = a; input = strSelect(b, settingsData[b.str]);
       } else {
         if (b.paths.some((p) => settingsData[p] === undefined)) continue;
         if (b.paths[0] === "fps")
@@ -2180,7 +2197,9 @@ async function loadSettings() {
       what.textContent = "어두우면 프레임을 낮춰 빛을 더 받고 노이즈 제거를 강하게 합니다. 움직임이 더 번질 수 있습니다";
       const ref = document.createElement("p"); ref.className = "note";
       ref.textContent = "대략 1 이하는 거의 깜깜한 방, 1~5는 수면등, 10~50은 어두운 조명, 100 이상은 보통 실내등입니다. "
-        + "센서는 보통 화면 쪽에 있어 놓는 방향과 기종에 따라 값이 다르니, 위에 보이는 값을 보고 공기계마다 맞추세요";
+        + (lastState?.camera?.night_source === "camera"
+          ? "밝기는 카메라가 비추는 곳을 보고 추정한 값이라 조도계와 다를 수 있습니다. 위에 보이는 값을 보고 공기계마다 기준을 맞추세요"
+          : "센서는 보통 화면 쪽에 있어 놓는 방향과 기종에 따라 값이 다르니, 위에 보이는 값을 보고 공기계마다 맞추세요");   // 옛 앱
       fs.append(warn, what, ref);
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
