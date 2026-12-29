@@ -64,6 +64,11 @@ sequenceDiagram
   - RPi가 기다리기를 거절함(`wait_s: 0`. 까닭 `wait_result`는 바뀔 때만 logcat에 경고)
   - 바뀐 것 없이 기다릴 시간보다 1초 넘게 일찍 온 답
 - 조회는 기기 스레드와 따로 도는 cosock 작업이 한다. 기다리는 동안에도 스위치 명령, 새로고침, startStream, 만료 조회는 바로 처리된다
+- 함께 돈 조회의 순서 뒤바뀜(LPS-04): 요청이 도는 사이 다른 응답이 먼저 반영됐으면, 이 응답이 더 오래된 것으로 보일 때 버리고 바로 다시 읽는다
+  - seq가 하나라도 줄었음 → 버림(RPi 재시작으로 보고 기준을 다시 잡으면 다음 응답에서 같은 감지 알림이 한 번 더 나가므로)
+  - seq가 하나라도 올랐음 → 반영
+  - seq는 같은데 `tag`가 다름(유지 시간 끝 등, 어느 쪽이 새것인지 모름) → 버림
+  - 함께 돈 요청이 없을 때의 seq 감소는 예전처럼 RPi 재시작으로 본다
 - 주소·토큰·주기 설정을 바꾸거나 기기를 지우면 옛 작업은 지금 요청이 끝나는 대로 멈추고, 그 응답은 반영하지 않는다. 새 작업은 바로 시작한다(RPi는 같은 허브 IP의 옛 기다림을 바로 돌려보냄)
 - 실패로 세는 경우: 연결 실패·timeout, HTTP 200이 아님, 서명이 없거나 틀림, JSON이 아님, `ok`가 `true`가 아님, 응답이 16KB를 넘음, 필드 형식·범위가 틀림
 - 허브 토큰이 비어 있으면 조회하지 않고 실패로 센다(서명을 확인할 수 없음)
@@ -72,7 +77,7 @@ sequenceDiagram
   - 필드 검사: `motion`은 active/inactive, `sound`는 detected/not detected, `*_seq`는 0 이상 정수, `call_enabled`·`camera_ok`는 true/false, `call_allow_remaining_s`는 0~86400 정수. null은 통과한다(값 없음)
   - 하나라도 틀리면 응답을 통째로 버리고 필드 이름만 로그에 남긴다(값은 남기지 않음). 모르는 필드는 무시한다
   - 스위치 POST 응답의 `call_allow_remaining_s`가 틀리면 그 값만 버리고 기본 60초로 만료 조회를 잡는다
-  - `nonce`(RPi가 낸 1회용 값)와 `tag`는 16~64자 hex, `wait_s`는 0~25 정수
+  - `nonce`(RPi가 낸 1회용 값)는 16~64자 hex, `tag`는 소문자 hex 16자(RPi와 같은 규칙, LPS-05), `wait_s`는 0~25 정수
 - 서명과 재전송 방지 (SECR-08, 아래 [서명](#서명))
 - 움직임·소리
   - 값이 바뀌면 이벤트를 보낸다.
@@ -367,7 +372,7 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(185개, 카메라 기기 73개, 기다리는 조회 34개 포함) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(196개, 카메라 기기 73개, 기다리는 조회 45개 포함) |
 | `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
 | `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
 
