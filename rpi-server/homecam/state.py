@@ -137,6 +137,10 @@ class State:
         self.wall = wall
         self.lock = threading.Lock()
         self.det = {k: Detection(hold_s) for k in KINDS}
+        # 공기계별 감지(웹 관리자 화면의 영상 위 배지용). 키: None = 첫 공기계, 그 밖에는 공기계 id.
+        # 허브 응답(IFH-01)과 seq 는 위의 합친 값(self.det)만 쓴다. 유지 시간은 같은 hold_s
+        self.hold_s = hold_s
+        self.cam_det: dict[str | None, dict[str, Detection]] = {}
         self.camera = CameraLink(offline_after_s, clock)
         # 둘째 공기계부터의 연결 상태(공기계 여러 대). 허브 camera_ok 는 모든 공기계를 합친다
         self.extra_links: list[CameraLink] = []
@@ -155,7 +159,10 @@ class State:
         with self.lock:
             now = self.clock()
             d = self.det[kind]
-            bumped = d.report(event_id, now - max(0, age_ms) / 1000.0, now)
+            at = now - max(0, age_ms) / 1000.0
+            bumped = d.report(event_id, at, now)
+            per = self.cam_det.setdefault(cam, {k: Detection(self.hold_s) for k in KINDS})
+            per[kind].report(event_id, at, now)
             if bumped:
                 self.recent.appendleft({
                     "kind": kind, "event_id": event_id, "time_ms": int((self.wall() - age_ms / 1000.0) * 1000),
@@ -163,6 +170,13 @@ class State:
                     **({"cam": cam} if cam else {}),
                 })
             return {"bumped": bumped, f"{kind}_seq": d.seq}
+
+    def cam_detecting(self, cam: str | None = None) -> dict:
+        """공기계 한 대가 지금 감지 중인지(마지막 감지 뒤 hold_s 동안). cam: None = 첫 공기계"""
+        with self.lock:
+            now = self.clock()
+            per = self.cam_det.get(cam)
+            return {k: bool(per and per[k].active(now)) for k in KINDS}
 
     # ---- 허브 응답 (IFH-01) ----
     def hub_status(self, mark_poll: bool = True) -> dict:

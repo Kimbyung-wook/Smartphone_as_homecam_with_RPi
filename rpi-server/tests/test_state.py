@@ -28,6 +28,26 @@ class DetectionTest(unittest.TestCase):
         s = self.st.hub_status()
         self.assertEqual((s["motion"], s["motion_seq"]), ("inactive", 1))
 
+    def test_per_camera_detection(self):
+        """공기계별 감지(웹 배지): 감지한 공기계만 켜지고, 같은 hold_s 가 지나면 꺼진다. 허브 값은 합친 그대로"""
+        door = CamState(self.st, "door", 15)
+        self.assertEqual(self.st.cam_detecting(None), {"motion": False, "sound": False})
+        door.report_detection("sound", "e1", 0)
+        self.assertEqual(self.st.cam_detecting("door"), {"motion": False, "sound": True})
+        self.assertEqual(self.st.cam_detecting(None), {"motion": False, "sound": False})   # 첫 공기계는 감지 안 함
+        self.assertEqual(self.st.cam_detecting("nope"), {"motion": False, "sound": False})
+        self.assertEqual(self.st.hub_status()["sound"], "detected")
+        self.clk.t += 20
+        self.st.report_detection("motion", "e1", 0)                                        # 첫 공기계(같은 번호여도 따로)
+        self.assertEqual(self.st.cam_detecting(None), {"motion": True, "sound": False})
+        self.clk.t += 10.5                                                                 # door 소리: 30초 지남
+        self.assertEqual(self.st.cam_detecting("door"), {"motion": False, "sound": False})
+        self.assertEqual(self.st.hub_status()["sound"], "not detected")
+        self.assertEqual(self.st.cam_detecting(None)["motion"], True)
+        self.clk.t += 20
+        self.assertEqual(self.st.cam_detecting(None), {"motion": False, "sound": False})
+        self.assertEqual(self.st.hub_status()["motion"], "inactive")
+
     def test_same_event_does_not_bump(self):
         self.st.report_detection("motion", "e1", 0)
         self.clk.t += 10

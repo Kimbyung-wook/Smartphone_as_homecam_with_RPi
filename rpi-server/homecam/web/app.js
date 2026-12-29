@@ -64,6 +64,7 @@ const camSel = {
     this.id = id;
     try { if (id) localStorage.setItem("homecam.cam", id); else localStorage.removeItem("homecam.cam"); } catch (_) { /* 기억 못 해도 동작 */ }
     lastState = null;
+    detBadge.clear();   // 옛 공기계의 감지 배지를 바로 숨긴다
     timeline.reset();
     renderEventList();
     player.live();
@@ -347,6 +348,7 @@ const liveBeat = {
       const w = c.watch.state(), s = w === "ok" && c.cam.rec === true ? "rec" : w;
       if (s !== c.state) c.paint();
     }
+    detBadge.render();   // 녹화 재생으로 가거나 공기계를 바꾸면 바로 숨긴다
     if (player.mode !== "live" || !player.labelLive) return;
     this.watch.poll();
     const s = this.calc();
@@ -1047,6 +1049,29 @@ const recMute = {
 };
 // 1초마다(화면 회전·감지 표시 반응, 평균 0.5초). 앞 요청이 아직 안 끝났거나 화면이 숨겨져 있으면 건너뛴다(RPi 부하)
 let pollBusy = false;
+// ---------------- 감지 배지(영상 위, 격자 칸) ----------------
+// 보고 있는 공기계가 감지 중일 때만 "움직임"·"소리"를 글자와 색으로 보인다(cams[].motion·sound, 관리자 상태에만 있음).
+// 실시간일 때만 보이고, 녹화 재생·상태를 못 읽음·공기계를 바꿈이면 숨긴다. 손님 상태에는 값이 없어 늘 숨김.
+// 화면 읽기 프로그램(aria-live)이 매초 읽지 않게, 보일 배지가 바뀔 때만 고친다
+const detBadge = {
+  det: null,   // {sel, motion, sound}: sel = 읽을 때 고른 공기계(camSel.id)
+  set(s, sel) {
+    const c = Array.isArray(s.cams) ? s.cams.find((x) => x.id === s.cam) : null;
+    this.det = c && (typeof c.motion === "boolean" || typeof c.sound === "boolean")
+      ? { sel, motion: c.motion === true, sound: c.sound === true } : null;
+    this.render();
+  },
+  clear() { this.det = null; this.render(); },
+  render() {
+    const d = this.det, on = !!d && d.sel === camSel.id && player.mode === "live";
+    const m = on && d.motion, so = on && d.sound;
+    const key = `${m}${so}`;
+    if (key === this.key) return;
+    this.key = key;
+    $("det-motion").hidden = !m; $("det-sound").hidden = !so;
+    $("det-badges").hidden = !(m || so);
+  },
+};
 async function pollState() {
   if (pollBusy || document.hidden) return;
   pollBusy = true;
@@ -1058,6 +1083,7 @@ async function pollState() {
     if (camSel.id !== want) return;
     grid.sync(camSel.list);
     lastState = s;
+    detBadge.set(s, want);
     role.apply(s);
     recMute.update();
     webBuild.check(s.web_build);
@@ -1074,6 +1100,8 @@ async function pollState() {
     if ($("tab-status").classList.contains("on")) renderStatus(s, null);
   } catch (_) {
     setDot("dot-cam", "");
+    detBadge.clear();   // 못 읽으면 옛 감지 값을 남기지 않는다
+    grid.clearDet();
   } finally {
     pollBusy = false;
   }
@@ -2726,18 +2754,23 @@ class LiveCell {
     this.dot.setAttribute("aria-hidden", "true");
     this.name = document.createElement("span");
     this.label.append(this.dot, this.name);
+    // 감지 배지(작게, 칸 이름 밑). 글자는 칸 버튼의 aria-label 에 붙인다
+    this.det = Object.assign(document.createElement("span"), { className: "cell-det", hidden: true });
+    this.det.setAttribute("aria-hidden", "true");
+    this.detM = Object.assign(document.createElement("span"), { className: "det-badge motion", textContent: "움직임", hidden: true });
+    this.detS = Object.assign(document.createElement("span"), { className: "det-badge sound", textContent: "소리", hidden: true });
+    this.det.append(this.detM, this.detS);
     // 칸마다 같은 규칙의 작은 점(녹화 중 = cams[].rec, 관리자에게만 있음). 글자는 칸 이름 뒤에 짧게 붙인다
     this.watch = new FrameWatch(this.video, () => { this.paint(); if (this.state === "ok" || this.state === "rec") beatDot(this.dot, this.state === "rec"); });
     this.state = "wait";
     this.msg = Object.assign(document.createElement("span"), { className: "cell-msg", textContent: "연결 중…" });
-    this.el.append(this.video, this.label, this.msg);
+    this.el.append(this.video, this.label, this.det, this.msg);
     this.el.addEventListener("click", () => grid.pick(this.cam.id));
     this.update(cam);
   }
   update(cam) {
     this.cam = cam;
     this.paint();
-    this.el.setAttribute("aria-label", `${cam.name} 크게 보기`);
     const r = cam.rot || 0;   // 화면 회전·반전(공기계별, RPi 저장)
     const flip = `${cam.flip_h === true ? -1 : 1},${cam.flip_v === true ? -1 : 1}`;
     if (r !== this.rot || flip !== this.flip) { this.rot = r; this.flip = flip; this.fit(); }
@@ -2748,6 +2781,11 @@ class LiveCell {
     for (const c of ["ok", "rec", "stall", "wait"]) this.el.classList.toggle(c, c === s);
     const extra = this.cam.ok === false ? " (끊김)" : s === "stall" ? " · 영상 멈춤" : s === "rec" ? " · 녹화 중" : "";
     setText(this.name, `${this.cam.name}${extra}`);
+    const m = this.cam.motion === true, so = this.cam.sound === true;
+    this.detM.hidden = !m; this.detS.hidden = !so; this.det.hidden = !(m || so);
+    const det = [m && "움직임", so && "소리"].filter(Boolean).join("·");
+    const al = `${this.cam.name} 크게 보기${det ? ` (${det} 감지)` : ""}`;
+    if (this.el.getAttribute("aria-label") !== al) this.el.setAttribute("aria-label", al);
   }
   fit() {   // 칸 가운데에 프레임 비율 그대로 가장 크게(fitSize), 돌리고 뒤집는다. 반전은 돌린 뒤 보이는 화면 기준(scale 이 rotate 앞)
     const v = this.video, r = this.rot || 0, flip = this.flip || "1,1";
@@ -2848,6 +2886,9 @@ class LiveCell {
 
 const grid = {
   on: false, cells: new Map(),
+  clearDet() {   // 상태를 못 읽음: 칸의 감지 배지를 숨긴다
+    for (const c of this.cells.values()) if (c.cam.motion || c.cam.sound) { c.cam = { ...c.cam, motion: false, sound: false }; c.paint(); }
+  },
   want() { try { return localStorage.getItem("homecam.grid") === "1"; } catch (_) { return false; } },
   remember(on) { try { localStorage.setItem("homecam.grid", on ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ } },
   // 상태를 읽을 때마다: 버튼 보이기, 기억한 격자 보기로 들어가기, 칸 이름·회전 맞추기

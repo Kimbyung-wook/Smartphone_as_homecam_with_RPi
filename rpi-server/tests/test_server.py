@@ -1010,6 +1010,7 @@ class GuestModeTest(unittest.TestCase):
         full = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual(full["role"], "admin")
         self.assertIs(full["cams"][0]["rec"], False)                                          # 격자 칸 붉은 점(관리자)
+        self.assertEqual({k: type(full["cams"][0][k]) for k in ("motion", "sound")}, {"motion": bool, "sound": bool})   # 감지 배지(관리자)
         self.assertGreater(full["admin_left_s"], 1790)
         self.assertIn("recent", full)
         self.assertIn("app_version", full["camera"])
@@ -1335,6 +1336,29 @@ class MultiCamTest(unittest.TestCase):
         self.app.state.report_detection("motion", eid, 0)
         time.sleep(0.2)
         self.assertEqual(self.req("GET", "/hub/status")[1]["motion_seq"], n + 1)
+
+    def test_detection_per_camera(self):
+        """영상 위 감지 배지: cams[].motion·sound 는 감지한 공기계에만(관리자). 손님 cams 에는 없고, 허브 응답 모양은 그대로"""
+        with self.app.state.lock:
+            self.app.state.cam_det.clear()   # 다른 시험의 감지(유지 시간 30초)를 지운다
+        ck = self.login()
+        cams = lambda: {c["id"]: (c["motion"], c["sound"]) for c in self.req("GET", "/api/state", headers=ck)[1]["cams"]}
+        self.assertEqual(cams(), {"living": (False, False), "door": (False, False)})
+        self.fakes[1].detect("sound")
+        self.assertTrue(wait_for(lambda: cams()["door"] == (False, True)))
+        self.assertEqual(cams()["living"], (False, False))                                  # 감지 안 한 공기계는 꺼짐
+        # cam=door 로 읽어도 cams 는 같다(공기계마다의 값)
+        j = self.req("GET", "/api/state?cam=door", headers=ck)[1]
+        self.assertEqual({c["id"]: c["sound"] for c in j["cams"]}, {"living": False, "door": True})
+        hub = self.req("GET", "/hub/status")[1]
+        self.assertEqual(set(hub), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled",
+                                    "call_allow_remaining_s", "camera_ok", "rtsp", "nonce"})
+        self.assertEqual((hub["sound"], hub["motion"] in ("active", "inactive")), ("detected", True))   # 합친 값, 뜻 그대로
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        for c in g["cams"]:
+            self.assertEqual(set(c), {"id", "name", "ok", "rot", "flip_h", "flip_v"})       # 손님: 감지 값 없음
+        for k in ("motion", "sound", "motion_seq", "sound_seq", "recent"):
+            self.assertNotIn(k, g)
 
     def test_call_accept_per_camera(self):
         ck = self.login()

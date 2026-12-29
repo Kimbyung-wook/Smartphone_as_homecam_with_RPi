@@ -675,12 +675,15 @@ class Handler(BaseHTTPRequestHandler):
         """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
         # rot: 실제로 돌려 보일 각도, flip_h·flip_v: 좌우·상하 반전(격자 보기 칸마다 씀)
         # rec: 고화질 이벤트 녹화 중(격자 칸의 붉은 점). 감지 상황을 드러내므로 손님에게는 뺀다(GUEST_CAMS_KEYS 에 없음)
+        # motion·sound: 이 공기계가 지금 감지 중인지(true/false, 유지 시간 hold_s). 영상 위 감지 배지용. 손님에게는 뺀다
         out = []
         for u in self.app.units.values():
             v = u.view.get(u.state.camera.info.get("upright_rotation"))
+            det = self.app.state.cam_detecting(None if u is self.app.primary else u.id)
             out.append({"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
                         "rot": v["effective"], "flip_h": v["flip_h"], "flip_v": v["flip_v"],
-                        "rec": u.state.camera.info.get("hq_recording") is True})
+                        "rec": u.state.camera.info.get("hq_recording") is True,
+                        "motion": det["motion"], "sound": det["sound"]})
         return out
 
     @property

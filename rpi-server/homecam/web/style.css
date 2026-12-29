@@ -133,6 +133,23 @@ body.pseudo-full-on { overflow: hidden; }
 .label.rec .beat, .cell.rec .beat { background: #ff3b30; }
 .label.stall .beat, .cell.stall .beat, .label.wait .beat, .cell.wait .beat { background: #9a9a9a; }
 .grid .cell-name .beat { display: inline-block; width: 7px; height: 7px; margin-right: 5px; }
+/* 감지 배지: 왼쪽 위 표시 밑. 영상과 함께 돌리거나 뒤집지 않는다(틀에 붙어 늘 바로 읽힘). 색만으로 구분하지 않게 글자를 같이 쓴다 */
+.det-badges { position: absolute; left: 10px; top: 38px; z-index: 1; display: flex; gap: 6px; pointer-events: none; }
+.det-badges[hidden], .det-badge[hidden], .grid .cell-det[hidden] { display: none; }
+.det-badge {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: #fff;
+  background: rgba(0,0,0,.6); padding: 3px 9px 3px 7px; border-radius: 6px; border-left: 4px solid;
+}
+.det-badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.det-badge.motion { border-left-color: var(--event); } .det-badge.motion::before { background: var(--event); }
+.det-badge.sound { border-left-color: var(--sound); } .det-badge.sound::before { background: var(--sound); }
+@media (prefers-reduced-motion: no-preference) {
+  .det-badge:not([hidden]) { animation: det-in .25s ease-out; }
+  @keyframes det-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+}
+.grid .cell-det { position: absolute; left: 6px; top: 30px; display: flex; gap: 4px; pointer-events: none; }
+.grid .cell-det .det-badge { font-size: 11px; padding: 1px 6px 1px 5px; border-left-width: 3px; gap: 4px; }
+.grid .cell-det .det-badge::before { width: 6px; height: 6px; }
 .player .msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #ddd; font-size: 14px; text-align: center; padding: 16px; pointer-events: none;
