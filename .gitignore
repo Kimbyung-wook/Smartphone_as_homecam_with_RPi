@@ -26,3 +26,6 @@ rpi-server/config.dev*.toml
 *.p12
 *.jks
 *.keystore
+
+# graphify 자동 생성 결과
+graphify-out/

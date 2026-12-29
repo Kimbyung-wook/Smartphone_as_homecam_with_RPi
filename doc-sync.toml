@@ -1,6 +1,6 @@
-# doc-sync 설정(최소 구성). 이 파일이 있는 폴더 기준으로 경로를 읽는다.
-# 문서 형식은 바꾸지 않는다: 변경 기록 미반영(☐), 요구사항 상태 대조, 확인 기록 점검은 쓰지 않는다.
-# 쓰는 점검: 담당별 커밋 안 된 파일, 다른 세션에 맡긴 파일(--expect)이 실제로 바뀌었는지.
+# doc-sync 설정. 이 파일이 있는 폴더 기준으로 경로를 읽는다.
+# 쓰는 점검: 담당별 커밋 안 된 파일, 다른 세션에 맡긴 파일(--expect), 실기 시험 상태 ↔ 확인 기록 대조.
+# 쓰지 않는 점검: 변경 기록 미반영(☐). 변경 기록은 docs/changelog.md의 지금 형식을 유지한다.
 
 [project]
 root = "."
@@ -23,3 +23,23 @@ globs = ["rpi-server/*"]
 [[roles]]
 role = "드라이버"          # SmartThings Edge 드라이버 구현
 globs = ["edge-driver/*"]
+
+# 실기 시험 표(설계 8.1절, RT-nn). 마지막 칸이 "상태"
+[requirements]
+path = "docs/design.md"
+id_pattern = '\bRT-\d{2}\b'
+status_column = -1
+segment_separator = " · "         # 첫 조각만 대조. 예: 확인(S21U 2026-12-05) · Note8 확인 전
+confirm_prefixes = ["확인("]       # "확인 전"은 확인 주장이 아님
+
+# 실기 확인 기록
+[verify_log]
+path = "docs/VERIFY_LOG.md"
+results = ["통과", "부분", "실패"]
+checked_results = ["통과", "부분"]
+unknown_date = "이전"
+columns = { date = 0, target = 1, ids = 2, scope = 3, result = 4, note = 5 }
+
+# 확인 대상. 정식 이름만 쓴다(S21U·Note8·S8은 공기계, 스마트폰은 사용자의 휴대전화)
+[targets]
+names = ["S21U", "Note8", "S8", "RPi", "스마트폰", "PC"]
