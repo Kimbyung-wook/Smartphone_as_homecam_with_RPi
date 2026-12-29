@@ -295,6 +295,81 @@ for (const k of ["waiting", "stalled", "playing", "pause", "emptied", "abort", "
   video.addEventListener(k, () => diag.add(k));
 }
 video.addEventListener("error", () => diag.add("error", { code: video.error && video.error.code, msg: video.error && String(video.error.message).slice(0, 120) }));
+// ---------------- 동작 중 표시(영상 왼쪽 위, 격자 칸) ----------------
+// 새 프레임이 실제로 그려졌는지로 판단한다(requestVideoFrameCallback, 없는 브라우저는 currentTime 변화).
+// 연결은 살아 있어도 화면이 멈추면 STALL_MS 뒤 "영상 멈춤"(회색 점, 시각도 멈춤). 야간 모드 약 10fps 는 0.1초 간격이라 충분히 짧다.
+// 녹화 중(고화질 이벤트 녹화 hq_recording, 관리자 상태에만 있음): 붉은 점 깜빡임 + "녹화 중". 그 밖: 초록 점 맥박 + "실시간".
+// 저화질은 늘 녹화되므로 붉은 점의 기준으로 쓰지 않는다. 손님 상태에는 hq_recording 이 없어 "실시간"·"영상 멈춤"만 보인다.
+// 맥박·깜빡임은 새 프레임이 온 초마다 한 번 일으킨다. 움직임 줄이기 설정이면 일으키지 않고 색과 글자만 쓴다
+const STALL_MS = 3000;
+const reduceMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
+class FrameWatch {
+  constructor(v, onSecond) {
+    this.v = v; this.onSecond = onSecond; this.last = 0; this.sec = -1; this.lastWall = 0; this.pending = false; this.prevT = -1;
+    this.rvfc = typeof v.requestVideoFrameCallback === "function";
+    if (this.rvfc) for (const ev of ["loadeddata", "playing"]) v.addEventListener(ev, () => this.arm());
+  }
+  arm() {   // 콜백을 하나만 걸어 둔다(src 를 바꿔도 다시 건다)
+    if (!this.rvfc || this.pending) return;
+    this.pending = true;
+    this.v.requestVideoFrameCallback(() => { this.pending = false; this.frame(); this.arm(); });
+  }
+  poll() {   // requestVideoFrameCallback 이 없으면 재생 위치가 움직였는지로 본다
+    if (this.rvfc) { this.arm(); return; }
+    const t = this.v.currentTime;
+    if (t !== this.prevT && !this.v.paused) { this.prevT = t; this.frame(); }
+  }
+  frame() {
+    this.last = performance.now(); this.lastWall = Date.now();
+    const s = Math.floor(this.lastWall / 1000);
+    if (s !== this.sec) { this.sec = s; this.onSecond(); }
+  }
+  reset() { this.last = 0; this.sec = -1; this.prevT = this.v.currentTime; }
+  state(now = performance.now()) { return !this.last ? "wait" : now - this.last > STALL_MS ? "stall" : "ok"; }
+}
+// 점 하나를 맥박(초록) 또는 깜빡임(빨강)으로 한 번 움직인다
+function beatDot(dot, rec) {
+  if (reduceMotion.matches || !dot || !dot.animate) return;
+  dot.animate(rec ? [{ opacity: 1 }, { opacity: 0.15 }, { opacity: 1 }]
+                  : [{ transform: "scale(1.7)", opacity: 0.55 }, { transform: "scale(1)", opacity: 1 }],
+              { duration: rec ? 900 : 600, easing: "ease-out" });
+}
+function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
+const liveBeat = {
+  watch: null, state: "wait",
+  init() { this.watch = new FrameWatch(video, () => this.second()); setInterval(() => this.tick(), 250); },
+  rec() { return player.mode === "live" && lastState?.camera?.hq_recording === true; },
+  second() { this.render(); if (this.state !== "wait" && this.state !== "stall") beatDot($("label").querySelector(".beat"), this.state === "rec"); },
+  reset() { this.watch?.reset(); },
+  tick() {
+    for (const c of grid.cells.values()) {   // 격자 칸도 같은 규칙
+      c.watch.poll();
+      const w = c.watch.state(), s = w === "ok" && c.cam.rec === true ? "rec" : w;
+      if (s !== c.state) c.paint();
+    }
+    if (player.mode !== "live" || !player.labelLive) return;
+    this.watch.poll();
+    const s = this.calc();
+    if (s !== this.state) this.render();
+  },
+  calc() {
+    const w = this.watch ? this.watch.state() : "wait";
+    return w === "ok" && this.rec() ? "rec" : w;
+  },
+  render() {
+    const el = $("label"), live = !!player.labelLive && player.mode === "live";
+    const s = live ? this.calc() : "";
+    this.state = s || "wait";
+    for (const c of ["ok", "rec", "stall", "wait"]) el.classList.toggle(c, c === s);
+    const base = player.labelText || "";
+    const text = !live ? base : s === "stall" ? "영상 멈춤" : s === "rec" ? base.replace(/^실시간/, "녹화 중") : base;
+    const n = camSel.name();
+    // 화면 읽기 프로그램(role="status")이 매번 읽지 않게, 글자가 실제로 바뀔 때만 고친다. 시각은 aria-hidden
+    setText($("label-text"), n ? `${n} · ${text}` : text);
+    // 시각: 마지막으로 새 프레임이 그려진 때(멈추면 그대로). 첫 프레임 전에는 비운다
+    setText($("label-clock"), live && this.watch?.lastWall && s !== "wait" ? fmtTime(this.watch.lastWall) : "");
+  },
+};
 const player = {
   mode: "live",         // live | lq | hq
   liveQ: (() => { try { return localStorage.getItem("homecam.q") === "hq" ? "hq" : "lq"; } catch (_) { return "lq"; } })(),
@@ -304,8 +379,8 @@ const player = {
 
   setLabel(text, live) {
     this.labelText = text; this.labelLive = live;
-    const n = camSel.name();
-    $("label").textContent = n ? `${n} · ${text}` : text; $("label").classList.toggle("live", !!live);
+    $("label").classList.toggle("live", !!live);
+    liveBeat.render();
     recMute.at = null; recMute.update();
     const q = $("quality");
     q.hidden = !live;
@@ -326,6 +401,7 @@ const player = {
     this.stopLive();
     this.mode = "live"; this.seg = null; this.ev = null;
     video.removeAttribute("src"); video.load();
+    liveBeat.reset();   // 새로 연결: 첫 프레임까지 회색
     this.setLabel(this.liveQ === "hq" ? "실시간 · 고화질" : "실시간", true); this.setMsg("연결 중…");
     timeline.followNow();
     return this.liveFmp4();
@@ -2148,6 +2224,32 @@ const playerEl = $("player");
 // 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 1초마다 /api/state 로 맞춘다.
 // 고른 값(choice)은 "auto" 또는 0·90·180·270. 자동이면 RPi가 공기계 자세로 정한 effective 로 돌린다
 // 반전(flip_h·flip_v): 돌린 뒤 보이는 화면의 좌우·상하. fx·fy 는 1(그대로) 또는 -1(뒤집음). 옛 RPi(값 없음)는 끔
+// 영상 상자를 프레임 비율 그대로, 틀 안에 들어가는 가장 큰 크기로 정한다(VIEW-09·10).
+// 예전에는 상자를 틀 크기(돌리면 가로세로를 바꾼 크기)로 두고 object-fit: contain 에 맡겼다. 그러면 상자 비율이 프레임과
+// 달라(가로 화면 + 90° 전체 보기면 0.3배) object-fit 을 무시하고 상자에 맞춰 그리는 경로(안드로이드 Chrome 전체 화면 영상 등)에서
+// 영상이 늘어난다. 상자 자체를 프레임 비율로 두면 어느 경로로 그려도 비율이 바뀌지 않는다. 남는 곳은 틀의 검은 바탕
+// pw, ph: 틀 크기, vw, vh: 프레임 크기, rot: 표시 회전. 돌아가는 값은 돌리기 전 상자 크기(px). 모르면 null
+function fitSize(pw, ph, vw, vh, rot) {
+  if (!(pw > 0 && ph > 0 && vw > 0 && vh > 0)) return null;
+  const side = rot % 180 !== 0;
+  const s = Math.min(pw / (side ? vh : vw), ph / (side ? vw : vh));
+  return { w: vw * s, h: vh * s };
+}
+function fitVideo(box, v, rot) {
+  const f = fitSize(box.clientWidth, box.clientHeight, v.videoWidth, v.videoHeight, rot || 0);
+  // 크기를 모르면(메타데이터 전) CSS 기본값(틀 크기 + object-fit)으로 둔다
+  v.style.width = f ? `${f.w}px` : ""; v.style.height = f ? `${f.h}px` : "";
+}
+const fitAll = () => { fitVideo(playerEl, video, viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); };
+// 전체 보기 때 고정할 화면 방향. 세로 영상 + 지금 가로 화면이면 고정하지 않는다(null). 가로 영상은 지금처럼 가로로 고정
+function lockTarget(side, landscapeNow) {
+  if (side) return landscapeNow ? null : "portrait";
+  return "landscape";
+}
+function isLandscapeNow() {
+  const t = screen.orientation && screen.orientation.type;
+  return typeof t === "string" ? t.startsWith("landscape") : window.innerWidth > window.innerHeight;
+}
 const viewRot = {
   rot: 0, side: false, applied: false, choice: "auto", fx: 1, fy: 1, flipH: false, flipV: false,
   apply(v) {
@@ -2179,6 +2281,7 @@ const viewRot = {
     this.applied = true; this.rot = rot; this.side = rot === 90 || rot === 270;
     document.documentElement.style.setProperty("--rot", `${rot}deg`);
     for (const el of document.querySelectorAll(".rotatable")) el.classList.toggle("rot-side", this.side);
+    fitAll();
     if (bigView.isFull()) bigView.lockOrientation();
   },
 };
@@ -2216,6 +2319,7 @@ const bigView = {
     document.body.classList.toggle("cinema", on);
     $("btn-cinema").setAttribute("aria-pressed", String(on));
     try { localStorage.setItem("homecam.cinema", on ? "1" : "0"); } catch (_) { /* 저장 못 해도 동작 */ }
+    fitAll();   // ResizeObserver 를 기다리지 않고 바로 맞춘다(화면이 가려진 동안에는 관찰이 늦다)
   },
   isFull() {
     return this.pseudo || (document.fullscreenElement || document.webkitFullscreenElement) === playerEl;
@@ -2252,10 +2356,16 @@ const bigView = {
     if (!fromHistory && history.state && history.state.homecamFull) history.back();
     this.sync();
   },
-  // 스마트폰: 영상 방향에 맞춰 화면 방향을 고정한다. 안 되면(데스크톱, 아이폰 등) 기기 회전에 맡긴다
+  // 스마트폰: 영상 방향에 맞춰 화면 방향을 고정한다. 안 되면(데스크톱, 아이폰 등) 기기 회전에 맡긴다.
+  // 눕힌 스마트폰(화면이 이미 가로)에서 세로 영상이면 세로로 억지로 고정하지 않는다(lockTarget → null).
+  // 고정이 거부되거나 늦으면 가로 화면에 세로 영상이 남고, 그때 기기가 영상을 늘려 보이는 일이 있었다(사용자 보고).
+  // 가로 화면 가운데에 세로 영상을 비율대로 두고 양옆은 검은 띠. 사용자가 스마트폰을 세우면 그때 크게 보인다
   lockOrientation() {
     const o = screen.orientation;
-    if (o && o.lock) o.lock(viewRot.side ? "portrait" : "landscape").catch(() => {});
+    if (!o) return;
+    const t = lockTarget(viewRot.side, isLandscapeNow());
+    if (t === null) { try { o.unlock && o.unlock(); } catch (_) { /* 잠그지 않았음 */ } return; }
+    if (o.lock) o.lock(t).catch(() => {});
   },
   // Esc, 뒤로 가기, 시스템 버튼으로 나와도 버튼 상태를 맞춘다
   sync() {
@@ -2266,6 +2376,7 @@ const bigView = {
       document.body.classList.remove("pseudo-full-on");
     }
     const full = this.isFull();
+    fitAll();
     $("btn-full").setAttribute("aria-pressed", String(full));
     const label = full ? "전체 보기 나가기 (f, Esc)" : "전체 보기 (f, 영상 두 번 누르기)";
     $("btn-full").title = label;
@@ -2444,7 +2555,15 @@ class LiveCell {
     this.el.type = "button"; this.el.className = "cell";
     this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, autoplay: true });
     this.video.disableRemotePlayback = true;
+    for (const ev of ["loadedmetadata", "resize"]) this.video.addEventListener(ev, () => this.fit());   // 프레임 크기를 안 뒤 맞춤
     this.label = Object.assign(document.createElement("span"), { className: "cell-name" });
+    this.dot = Object.assign(document.createElement("span"), { className: "beat" });
+    this.dot.setAttribute("aria-hidden", "true");
+    this.name = document.createElement("span");
+    this.label.append(this.dot, this.name);
+    // 칸마다 같은 규칙의 작은 점(녹화 중 = cams[].rec, 관리자에게만 있음). 글자는 칸 이름 뒤에 짧게 붙인다
+    this.watch = new FrameWatch(this.video, () => { this.paint(); if (this.state === "ok" || this.state === "rec") beatDot(this.dot, this.state === "rec"); });
+    this.state = "wait";
     this.msg = Object.assign(document.createElement("span"), { className: "cell-msg", textContent: "연결 중…" });
     this.el.append(this.video, this.label, this.msg);
     this.el.addEventListener("click", () => grid.pick(this.cam.id));
@@ -2452,24 +2571,34 @@ class LiveCell {
   }
   update(cam) {
     this.cam = cam;
-    this.label.textContent = cam.ok === false ? `${cam.name} (끊김)` : cam.name;
+    this.paint();
     this.el.setAttribute("aria-label", `${cam.name} 크게 보기`);
     const r = cam.rot || 0;   // 화면 회전·반전(공기계별, RPi 저장)
     const flip = `${cam.flip_h === true ? -1 : 1},${cam.flip_v === true ? -1 : 1}`;
     if (r !== this.rot || flip !== this.flip) { this.rot = r; this.flip = flip; this.fit(); }
   }
-  fit() {   // 90·270° 면 칸에 맞게 가로세로를 바꿔 돌린다. 반전은 돌린 뒤 보이는 화면 기준(scale 이 rotate 앞)
+  paint() {   // 칸 이름과 점: 녹화 중(관리자) · 실시간 · 영상 멈춤 · 끊김
+    const w = this.watch.state(), s = w === "ok" && this.cam.rec === true ? "rec" : w;
+    this.state = s;
+    for (const c of ["ok", "rec", "stall", "wait"]) this.el.classList.toggle(c, c === s);
+    const extra = this.cam.ok === false ? " (끊김)" : s === "stall" ? " · 영상 멈춤" : s === "rec" ? " · 녹화 중" : "";
+    setText(this.name, `${this.cam.name}${extra}`);
+  }
+  fit() {   // 칸 가운데에 프레임 비율 그대로 가장 크게(fitSize), 돌리고 뒤집는다. 반전은 돌린 뒤 보이는 화면 기준(scale 이 rotate 앞)
     const v = this.video, r = this.rot || 0, flip = this.flip || "1,1";
-    const tf = (r ? ` rotate(${r}deg)` : "");
-    const all = flip === "1,1" ? tf.trim() : `scale(${flip})${tf}`;
-    if (r % 180 === 0) { v.style.cssText = all ? `transform: ${all}` : ""; return; }
+    const tf = `${flip === "1,1" ? "" : `scale(${flip}) `}${r ? `rotate(${r}deg)` : ""}`.trim();
     const w = this.el.clientWidth, h = this.el.clientHeight;
-    if (!w || !h) return;   // 아직 화면에 없음(붙인 뒤 다시 부름)
-    v.style.cssText = `position:absolute; left:${(w - h) / 2}px; top:${(h - w) / 2}px; width:${h}px; height:${w}px; transform: ${all}`;
+    const f = fitSize(w, h, v.videoWidth, v.videoHeight, r);
+    if (!f && r % 180 === 0) { v.style.cssText = tf ? `transform: ${tf}` : ""; return; }   // 크기 모름: 칸 크기 + object-fit
+    if (!f && (!w || !h)) return;   // 아직 화면에 없음(붙인 뒤 다시 부름)
+    const all = `translate(-50%, -50%)${tf ? ` ${tf}` : ""}`;
+    const [bw, bh] = f ? [f.w, f.h] : [h, w];   // 프레임 크기를 모르면 칸의 가로세로를 바꾼 상자(object-fit 이 맞춤)
+    v.style.cssText = `position:absolute; left:50%; top:50%; width:${bw}px; height:${bh}px; transform: ${all}`;
   }
   setMsg(t) { this.msg.textContent = t || ""; this.msg.hidden = !t; }
   stop() {
     this.gen++;
+    this.watch.reset();
     clearTimeout(this.retry); this.retry = null;
     if (this.abort) { this.abort.abort(); this.abort = null; }
     if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
@@ -2609,7 +2738,17 @@ const grid = {
   },
 };
 $("grid-btn").addEventListener("click", () => { if (grid.on) { grid.exit(); player.live(); } else grid.enter(); });
-window.addEventListener("resize", () => { for (const c of grid.cells.values()) c.fit(); });
+window.addEventListener("resize", () => { for (const c of grid.cells.values()) c.fit(); fitAll(); });
+liveBeat.init();
+// 틀 크기가 바뀌거나(전체 보기, 시네마, 기기 회전, 화면 덮기) 프레임 크기가 바뀌면(화질 바꾸기, 재연결) 상자를 다시 맞춘다
+if (window.ResizeObserver) {
+  const ro = new ResizeObserver(fitAll);
+  ro.observe(playerEl); ro.observe($("call"));
+}
+for (const v of [video, $("call-remote")]) {
+  v.addEventListener("loadedmetadata", fitAll); v.addEventListener("resize", fitAll);
+}
+for (const ev of ["fullscreenchange", "webkitfullscreenchange", "orientationchange"]) window.addEventListener(ev, () => requestAnimationFrame(fitAll));
 
 // ---------------- 시작 ----------------
 // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.

@@ -117,7 +117,17 @@ body.pseudo-full-on { overflow: hidden; }
 .player .unmute.rec-off { display: inline-flex; align-items: center; gap: 5px; color: #ffd25a; opacity: 1; cursor: not-allowed; }
 .player .unmute svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .player .unmute svg[hidden] { display: none; }
-.player .label.live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #e33; margin-right: 6px; vertical-align: 1px; }
+/* 동작 중 표시(영상 왼쪽 위): 실시간일 때만 점이 보인다. 색만으로 구분하지 않게 글자(녹화 중·실시간·영상 멈춤)를 같이 둔다.
+   맥박·깜빡임은 CSS 가 계속 돌리지 않고, 새 프레임이 실제로 그려질 때 app.js 가 1초에 한 번 일으킨다(liveBeat) */
+/* 머리줄 알약의 .dot 과 다른 이름(.beat)을 쓴다. .dot 을 건드리면 머리줄 점이 사라진다 */
+.beat { display: none; width: 8px; height: 8px; border-radius: 50%; background: #9a9a9a; margin-right: 6px; vertical-align: 0; flex: 0 0 auto; }
+.player .label.live .beat { display: inline-block; }
+.player .label { font-variant-numeric: tabular-nums; z-index: 1; }
+.player .label #label-clock:not(:empty)::before { content: " · "; }
+.label.ok .beat, .cell.ok .beat { background: #34c759; }
+.label.rec .beat, .cell.rec .beat { background: #ff3b30; }
+.label.stall .beat, .cell.stall .beat, .label.wait .beat, .cell.wait .beat { background: #9a9a9a; }
+.grid .cell-name .beat { display: inline-block; width: 7px; height: 7px; margin-right: 5px; }
 .player .msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   color: #ddd; font-size: 14px; text-align: center; padding: 16px; pointer-events: none;

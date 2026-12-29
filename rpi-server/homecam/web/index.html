@@ -36,7 +36,7 @@
         <button type="button" class="vbtn" id="btn-cinema" aria-pressed="false" aria-label="시네마 뷰 (t)" title="시네마 뷰 (t)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/></svg></button>
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
-      <div class="label live" id="label">실시간</div>
+      <div class="label live wait" id="label" role="status"><span class="beat" aria-hidden="true"></span><span id="label-text">실시간</span><span id="label-clock" aria-hidden="true"></span></div>
       <div class="focus-hint" id="focus-hint" hidden></div>
       <div class="focus-mark" id="focus-mark" hidden></div>
       <div class="msg" id="msg">연결 중…</div>

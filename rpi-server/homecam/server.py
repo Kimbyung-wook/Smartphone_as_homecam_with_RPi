@@ -674,11 +674,13 @@ class Handler(BaseHTTPRequestHandler):
     def cams(self) -> list[dict]:
         """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
         # rot: 실제로 돌려 보일 각도, flip_h·flip_v: 좌우·상하 반전(격자 보기 칸마다 씀)
+        # rec: 고화질 이벤트 녹화 중(격자 칸의 붉은 점). 감지 상황을 드러내므로 손님에게는 뺀다(GUEST_CAMS_KEYS 에 없음)
         out = []
         for u in self.app.units.values():
             v = u.view.get(u.state.camera.info.get("upright_rotation"))
             out.append({"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
-                        "rot": v["effective"], "flip_h": v["flip_h"], "flip_v": v["flip_v"]})
+                        "rot": v["effective"], "flip_h": v["flip_h"], "flip_v": v["flip_v"],
+                        "rec": u.state.camera.info.get("hq_recording") is True})
         return out
 
     @property

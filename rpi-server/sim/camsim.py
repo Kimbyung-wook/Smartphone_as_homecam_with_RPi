@@ -21,6 +21,7 @@
   상태 night_active·night_lux·night_reason·night_fps_range. 켜지면 실제 프레임만 낮아진다(상태 fps 는 설정 값 그대로)
 - POST /sim/lux {"lux": 숫자|null, "sensor"?: bool, "settle"?: bool} 시뮬레이터 전용: 조도 센서 흉내.
   sensor false 면 센서 없음(no_sensor). settle true 면 유지 시간을 기다리지 않고 바로 켜고 끈다
+- POST /sim/detect {"kind": "motion"|"sound"} 시뮬레이터 전용: 표준 입력 m·s 와 같은 감지(고화질 이벤트 녹화 시작, status 바로 보냄)
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
@@ -746,6 +747,10 @@ def make_handler(cam: FakeCamera, token: str):
                 SIM_LENSES[:] = [l for l in SIM_LENSES if l["id"] != body.get("id")]
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"lenses": SIM_LENSES})
+            if path == "/sim/detect" and isinstance(body, dict) and body.get("kind") in ("motion", "sound"):
+                cam.detect(body["kind"])
+                cam.publish("status", cam.status())
+                return self.send_json(200, {"hq_recording": cam.current is not None})
             if path == "/sim/update-approve":
                 if not cam.update["offer"]:
                     return self.send_json(409, {"ok": False, "error": "no_offer"})

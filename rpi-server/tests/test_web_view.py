@@ -105,7 +105,7 @@ class CssOrderTest(unittest.TestCase):
         for r in flipped:
             self.assertRegex(r, r"scale\(var\(--fx, 1\), var\(--fy, 1\)\) rotate\(var\(--rot, 0deg\)\)")
         js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("`scale(${flip})${tf}`", js)                              # 격자 칸
+        self.assertIn("`${flip === \"1,1\" ? \"\" : `scale(${flip}) `}${r ? `rotate(${r}deg)` : \"\"}`", js)   # 격자 칸: scale 이 rotate 앞
 
     def test_notes(self):
         html = (WEB / "index.html").read_text(encoding="utf-8")
@@ -219,6 +219,128 @@ process.stdout.write(JSON.stringify(cases.map(run)));
                           [[night, cfg], [{**night, "fps": 24}, cfg]])
         self.assertEqual(out[0], [])                                          # 야간(실제 11.8fps)이어도 알림 없음
         self.assertEqual(len(out[1]), 1)                                      # 설정과 다른 fps 는 그대로 알림
+
+
+
+def run_node(script, cases):
+    r = subprocess.run([NODE, "-e", script + """
+const cases = JSON.parse(require("fs").readFileSync(0, "utf8"));
+process.stdout.write(JSON.stringify(run(cases)));
+"""], input=json.dumps(cases), capture_output=True, text=True, encoding="utf-8", timeout=30)
+    if r.returncode != 0:
+        raise AssertionError(r.stderr)
+    return json.loads(r.stdout)
+
+
+def app_src():
+    return (WEB / "app.js").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class FitSizeTest(unittest.TestCase):
+    """전체 화면 늘어남(VIEW-09·10): 영상 상자는 늘 프레임 비율 그대로, 틀 안에 가장 크게.
+    object-fit 을 무시하고 상자에 맞춰 그리는 경로가 있어도 비율이 바뀌지 않게 한다."""
+
+    def test_all_combinations(self):
+        m = re.search(r"^function fitSize\(pw, ph, vw, vh, rot\) \{.*?^\}\n", app_src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        # 틀: 세로 스마트폰(보통·시네마·전체), 가로 스마트폰(보통·시네마·전체), PC. 프레임: 저화질 720x480, 고화질 1920x1080, 세로 프레임
+        frames = ((720, 480), (1920, 1080), (480, 640))
+        boxes = ((412, 232), (412, 781), (412, 915), (174, 309), (915, 306), (915, 412), (1280, 720))
+        cases = [[pw, ph, vw, vh, rot] for pw, ph in boxes for vw, vh in frames for rot in ROTS]
+        out = run_node(m.group(0) + "const run = (cs) => cs.map((c) => fitSize(...c));", cases)
+        for (pw, ph, vw, vh, rot), f in zip(cases, out):
+            with self.subTest(box=(pw, ph), frame=(vw, vh), rot=rot):
+                self.assertAlmostEqual(f["w"] / f["h"], vw / vh, places=6)            # 상자 = 프레임 비율
+                dw, dh = (f["h"], f["w"]) if rot % 180 else (f["w"], f["h"])          # 돌린 뒤 보이는 크기
+                self.assertLessEqual(dw, pw + 1e-6)                                    # 잘리지 않음
+                self.assertLessEqual(dh, ph + 1e-6)
+                self.assertTrue(abs(dw - pw) < 1e-6 or abs(dh - ph) < 1e-6)            # 가장 크게(한쪽이 꽉 참)
+        bad = run_node(m.group(0) + "const run = (cs) => cs.map((c) => fitSize(...c));",
+                       [[0, 100, 720, 480, 0], [100, 100, 0, 0, 90]])
+        self.assertEqual(bad, [None, None])                                            # 모르면 CSS 기본값
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class FrameWatchTest(unittest.TestCase):
+    """동작 중 표시: 새 프레임이 실제로 그려졌는지로 실시간·영상 멈춤을 가른다(야간 10fps 도 멈춤 아님)."""
+
+    def test_states(self):
+        m = re.search(r"^const STALL_MS = .*?^class FrameWatch \{.*?^\}\n", app_src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        script = """
+let now = 0; globalThis.performance = { now: () => now }; Date.now = () => 1767000000000 + now;
+const window = {};
+""" + m.group(0) + """
+function run() {
+  const v = { currentTime: 0, paused: false, addEventListener() {} };   // requestVideoFrameCallback 없는 브라우저
+  let beats = 0;
+  const w = new FrameWatch(v, () => beats++);
+  const out = [w.state()];                                              // 첫 프레임 전
+  for (let i = 0; i < 100; i++) { now += 100; v.currentTime += 0.1; w.poll(); }   // 10fps 로 10초
+  out.push(w.state(), beats);
+  now += 2900; w.poll(); out.push(w.state());                           // 2.9초 프레임 없음
+  now += 200; w.poll(); out.push(w.state());                            // 3.1초 → 멈춤
+  const wall = w.lastWall;
+  now += 5000; w.poll(); out.push(w.lastWall === wall);                 // 시각도 멈춤
+  v.currentTime += 0.1; w.poll(); out.push(w.state());                  // 다시 나옴
+  v.paused = true; now += 4000; v.currentTime += 0.1; w.poll(); out.push(w.state());   // 멈춘 재생은 프레임이 아님
+  w.reset(); out.push(w.state());                                       // 다시 연결
+  let called = 0;                                                        // requestVideoFrameCallback 이 있으면 그것만 본다
+  const rv = { currentTime: 0, paused: false, addEventListener() {}, requestVideoFrameCallback(cb) { called++; this.cb = cb; } };
+  const w2 = new FrameWatch(rv, () => {});
+  w2.poll(); w2.poll(); rv.currentTime += 1; w2.poll();
+  out.push(called, w2.state());                                         // 콜백 하나만, 재생 위치만 움직여서는 프레임 아님
+  rv.cb(); out.push(w2.state());
+  return out;
+}
+"""
+        self.assertEqual(run_node(script, []), ["wait", "ok", 11, "ok", "stall", True, "ok", "stall", "wait", 1, "wait", "ok"])
+
+    def test_text_and_motion_rules(self):
+        s = app_src()
+        self.assertIn('base.replace(/^실시간/, "녹화 중")', s)                      # 녹화 중 글자
+        self.assertIn('"영상 멈춤"', s)
+        self.assertIn("lastState?.camera?.hq_recording === true", s)               # 저화질 녹화는 기준이 아님
+        self.assertIn("if (reduceMotion.matches || !dot || !dot.animate) return;", s)   # 움직임 줄이기면 깜빡이지 않음
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="label-text"', html)
+        self.assertIn('id="label-clock"', html)
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class LockTargetTest(unittest.TestCase):
+    """눕힌 스마트폰 + 세로 영상 + 전체 보기: 세로로 억지로 고정하지 않는다(가로 화면에 비율대로, 양옆 검은 띠)."""
+
+    def test_targets(self):
+        m = re.search(r"^function lockTarget\(side, landscapeNow\) \{.*?^\}\n", app_src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        cases = [[True, True], [True, False], [False, True], [False, False]]
+        out = run_node(m.group(0) + "const run = (cs) => cs.map((c) => lockTarget(...c));", cases)
+        self.assertEqual(out, [None, "portrait", "landscape", "landscape"])
+        self.assertIn("const t = lockTarget(viewRot.side, isLandscapeNow());", app_src())
+        self.assertIn("if (t === null) { try { o.unlock && o.unlock(); }", app_src())
+
+
+class IndicatorStyleTest(unittest.TestCase):
+    """동작 중 표시는 .beat 를 쓰고, 머리줄 알약의 .dot(공기계·움직임·소리)은 숨기지 않는다. 화면 읽기는 글자만."""
+
+    def test_header_dot_not_hidden(self):
+        css = re.sub(r"/\*.*?\*/", "", (WEB / "style.css").read_text(encoding="utf-8"), flags=re.S)   # 주석 빼고
+        for m in re.finditer(r"([^{}]+)\{([^}]*)\}", css):
+            sels = [x.strip() for x in m.group(1).split(",")]
+            if any(re.search(r"(^|[\s>+~])\.dot(?![\w-])", x) for x in sels):
+                self.assertNotIn("display: none", m.group(2), m.group(1))   # 머리줄 점을 숨기는 규칙 없음
+        self.assertIn(".beat { display: none;", css)
+
+    def test_screen_reader(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<span id="label-clock" aria-hidden="true"></span>', html)   # 매초 바뀌는 시각은 읽지 않음
+        for i in ("dot-cam", "dot-motion", "dot-sound"):
+            self.assertIn(f'<span class="dot" id="{i}"></span>', html)
+        s = app_src()
+        self.assertIn("function setText(el, t) { if (el.textContent !== t) el.textContent = t; }", s)
+        self.assertNotIn('$("label-text").textContent =', s)
 
 
 if __name__ == "__main__":

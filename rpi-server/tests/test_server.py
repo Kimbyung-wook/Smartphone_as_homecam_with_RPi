@@ -967,8 +967,10 @@ class GuestModeTest(unittest.TestCase):
         self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state"})
         self.assertNotIn("capture_diag", j["camera"])                                      # 촬영 진단은 관리자만
         self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot", "flip_h", "flip_v"})   # 반전도 같이 보여야 함
+        self.assertNotIn("hq_recording", j["camera"])                                      # 녹화 중(붉은 점)은 관리자만
         full = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual(full["role"], "admin")
+        self.assertIs(full["cams"][0]["rec"], False)                                          # 격자 칸 붉은 점(관리자)
         self.assertGreater(full["admin_left_s"], 1790)
         self.assertIn("recent", full)
         self.assertIn("app_version", full["camera"])
