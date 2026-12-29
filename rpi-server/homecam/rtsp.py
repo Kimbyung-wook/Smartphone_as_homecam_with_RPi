@@ -45,6 +45,9 @@ IO_TIMEOUT_S = 10.0        # 쓰기가 이만큼 막히면 끊는다(읽기는 �
 READY_WAIT_S = 8.0         # DESCRIBE 때 공기계 영상(init)을 기다리는 시간(웹 시청과 같음)
 TAKE_TIMEOUT_S = 15.0      # 보내는 중 이만큼 조각이 없으면 끊는다(웹 시청과 같음)
 NONCE_TTL_S = 300
+PENDING_FAILS = 3          # 한 연결에서 이만큼 틀리면 바로 잠금에 센다
+LOG_EVERY_S = 60           # 인증 진단 로그는 주소·까닭마다 이 간격에 한 줄(RTS-14)
+LOG_KEYS_MAX = 256         # 진단 로그 제한이 기억하는 (주소, 까닭) 수 상한
 MAX_CONNS = 16
 MAX_CONNS_PER_IP = 8
 RTP_MAX = 1400             # RTP 본문 최대(FU-A 로 나눔)
@@ -240,6 +243,29 @@ def safe_host(uri: str) -> str:
     if ":" in host:
         host = f"[{host}]"
     return f"{host}:{port}" if port else host
+
+
+SHAPE_VALUE = re.compile(r"[^A-Za-z0-9-]")
+
+
+def auth_shape(req: "Request") -> str:
+    """진단용: Authorization 헤더의 방식과 칸 이름(값은 빼고). algorithm·qop 값과 uri 가 요청과 같은지만 덧붙인다."""
+    value = req.headers.get("authorization", "")
+    parsed = parse_auth(value) if value else None
+    if not parsed:
+        return "형식 없음" if value else "헤더 없음"
+    scheme, data = parsed
+    if scheme == "basic":
+        return "basic"
+    keys = ",".join(sorted(data))
+    extra = []
+    for k in ("algorithm", "qop"):
+        v = data.get(k)
+        if v is not None:
+            extra.append(f"{k}={SHAPE_VALUE.sub('', v)[:16]}")   # 바깥 값이라 글자를 좁혀 남긴다(RTS-15)
+    if "uri" in data:
+        extra.append("uri=" + ("같음" if uri_path(data["uri"]) == uri_path(req.uri) else "다름"))
+    return f"digest[{keys}] " + " ".join(extra)
 
 
 def parse_auth(value: str) -> tuple[str, dict[str, str] | str] | None:
@@ -569,6 +595,7 @@ class RtspServer:
         self.sessions: dict[str, "Conn"] = {}
         self.blocked = lambda: None   # 사생활 모드(SRV-09)를 넣을 때 이유 문자열을 돌려주게 한다
         self.basic_ok: dict[str, float] = {}   # Basic: 맞은 헤더 값의 해시 → 시각(매 요청 scrypt 를 피함)
+        self.log_marks: dict[tuple, list] = {}   # (주소, 까닭) → [다음에 남길 수 있는 시각, 그동안 건너뛴 수]
         host = cfg.host if host is None else host
         fam = socket.AF_INET6 if ":" in host else socket.AF_INET
         self.sock = socket.socket(fam, socket.SOCK_STREAM)
@@ -600,6 +627,24 @@ class RtspServer:
             conns = list(self.sessions.values())
         for c in conns:
             c.close(reason)
+
+    def log_slot(self, ip: str, why: str) -> int | None:
+        """인증 진단 로그를 남겨도 되면 그동안 건너뛴 수(0 이상), 아니면 None(RTS-14).
+        주소·까닭마다 LOG_EVERY_S 에 한 번. 처음 나온 까닭은 늘 남는다. 기억하는 수는 LOG_KEYS_MAX 까지."""
+        now = time.monotonic()
+        key = (ip, why)
+        with self.lock:
+            mark = self.log_marks.get(key)
+            if mark is not None and mark[0] > now:
+                mark[1] += 1
+                return None
+            skipped = mark[1] if mark else 0
+            if mark is None and len(self.log_marks) >= LOG_KEYS_MAX:
+                self.log_marks = {k: v for k, v in self.log_marks.items() if v[0] > now}
+                if len(self.log_marks) >= LOG_KEYS_MAX:
+                    self.log_marks.clear()   # 가득 차면 비운다(새 까닭이 늘 먼저 남게)
+            self.log_marks[key] = [now + LOG_EVERY_S, 0]
+            return skipped
 
     def who(self, ip: str) -> str:
         return "허브" if ip in self.hub_ips else "그 밖"
@@ -682,13 +727,15 @@ class RtspServer:
         return f'Digest realm="{REALM}", nonce="{self.nonce(ip)}"' + (", stale=TRUE" if stale else "")
 
     def check(self, req: Request, ip: str) -> str:
-        """ok / none(자격 없음) / stale / wrong"""
+        """ok / none(자격 없음) / stale / wrong(암호가 틀림, 잠금에 셈) / bad:<까닭>(형식이 안 맞음, 세지 않음).
+        잠금에는 사용자 이름·realm·uri 가 맞고 응답값만 틀린 경우(암호 추측)만 센다. 그 밖은 클라이언트 동작
+        (재시도·미리 보낸 헤더·이름 없는 첫 시도 등)일 수 있어 다시 묻기만 한다(0.3.20 실기 시험: 시청마다 "틀림" 3번)."""
         value = req.headers.get("authorization")
         if not value:
             return "none"
         parsed = parse_auth(value)
         if parsed is None:
-            return "wrong"
+            return "bad:parse"
         scheme, data = parsed
         user = self.cfg.rtsp_user
         if self.cfg.rtsp_auth == "basic":
@@ -699,7 +746,9 @@ class RtspServer:
                 if self.basic_ok.get(key, 0) > time.monotonic():
                     return "ok"
             u, _, pw = data.partition(":")
-            if u == user and self.cfg.rtsp_password_hash and verify_password(pw, self.cfg.rtsp_password_hash):
+            if u != user:
+                return "bad:user"
+            if self.cfg.rtsp_password_hash and verify_password(pw, self.cfg.rtsp_password_hash):
                 with self.lock:
                     if len(self.basic_ok) > 64:
                         self.basic_ok.clear()
@@ -709,11 +758,15 @@ class RtspServer:
         if scheme != "digest":
             return "none"
         d = data
-        if d.get("username") != user or d.get("realm") != REALM or not d.get("uri") or not d.get("response"):
-            return "wrong"
+        if d.get("username") != user:
+            return "bad:user"
+        if d.get("realm") != REALM:
+            return "bad:realm"
+        if not d.get("uri") or not d.get("response"):
+            return "bad:fields"
         want_path = uri_path(req.uri)
         if len(d["uri"]) > MAX_URI or want_path is None or uri_path(d["uri"]) != want_path:
-            return "wrong"   # 엿본 응답을 다른 경로·카메라 요청에 다시 쓰지 못하게(RT-03)
+            return "bad:uri"   # 엿본 응답을 다른 경로·카메라 요청에 다시 쓰지 못하게(RTS-03). 받지 않되 암호 추측은 아니다
         st = self.nonce_state(d.get("nonce", ""), ip)
         if st != "ok":
             return "stale" if st == "stale" else "none"
@@ -724,7 +777,7 @@ class RtspServer:
         qop = d.get("qop")
         if qop:
             if qop != "auth" or not d.get("nc") or not d.get("cnonce"):
-                return "wrong"
+                return "bad:qop"
             want = _md5(f"{ha1}:{d['nonce']}:{d['nc']}:{d['cnonce']}:{qop}:{ha2}")
         else:
             want = _md5(f"{ha1}:{d['nonce']}:{ha2}")
@@ -750,6 +803,8 @@ class Conn:
         self.wlock = threading.Lock()       # 응답과 RTP 가 섞이지 않게
         self.state_lock = threading.Lock()  # 닫기(쓰기 중에도 바로 닫을 수 있게 wlock 과 따로)
         self.authed = False
+        self.fail_lock = threading.Lock()   # pending_fails 만 지킨다(잡은 채로 다른 잠금을 잡지 않음)
+        self.pending_fails = 0   # 이 연결에서 아직 잠금에 넣지 않은 "틀림"(같은 연결에서 곧 맞히면 세지 않음)
         self.cam_id: str | None = None
         self.unit = None
         self.tracks: list[RtpTrack] = []
@@ -785,7 +840,17 @@ class Conn:
             lines.append(f"Content-Length: {len(raw)}")
         self.send(("\r\n".join(lines) + "\r\n\r\n").encode() + raw)
 
+    def commit_fails(self):
+        """미뤄 둔 실패를 잠금에 넣는다."""
+        with self.fail_lock:   # 읽기 스레드와 보내기 스레드(close)가 함께 부를 수 있다(RTS-16). 다른 잠금은 잡지 않는다
+            n, self.pending_fails = self.pending_fails, 0
+        if n:
+            for _ in range(n):
+                self.srv.limiter.failed(self.ip)
+            log.warning("RTSP: 암호가 틀림 %d번(%s)", n, self.srv.who(self.ip))
+
     def close(self, reason: str):
+        self.commit_fails()
         with self.state_lock:
             if self.reason is None:
                 self.reason = reason
@@ -847,10 +912,32 @@ class Conn:
         st = self.srv.check(req, ip)
         if st != "ok":
             if st == "wrong":
-                self.srv.limiter.failed(ip)
-                self.srv.app.audit.write("rtsp_denied", ip, why="wrong", src=self.srv.who(ip))
-                log.warning("RTSP: 암호가 틀림(%s)", self.srv.who(ip))
+                # 같은 연결에서 곧 맞히는 클라이언트 재시도는 잠금에 넣지 않는다. 연결당 PENDING_FAILS 번이 넘거나,
+                # 맞히지 못하고 연결이 끝나면 모두 넣는다(추측은 결국 다 센다)
+                with self.fail_lock:
+                    self.pending_fails += 1
+                    full = self.pending_fails >= PENDING_FAILS
+                self.srv.app.audit.write("rtsp_denied", ip, why="wrong", src=self.srv.who(ip), method=req.method)
+                skipped = self.srv.log_slot(ip, "wrong")
+                if skipped is not None:
+                    log.info("RTSP: 응답값이 맞지 않음(%s, %s, %s)%s", self.srv.who(ip), req.method, auth_shape(req),
+                             f", 앞 {LOG_EVERY_S}초 동안 {skipped}번 더" if skipped else "")
+                if full:
+                    self.commit_fails()
+            elif st.startswith("bad:"):
+                # 세지 않는다. 원인을 알 수 있게 모양만 남긴다(값·암호는 남기지 않음)
+                if self.srv.app.audit.once(("rtsp_bad_auth", ip, st), 600):
+                    self.srv.app.audit.write("rtsp_denied", ip, why=st.replace(":", "_"), src=self.srv.who(ip),
+                                             method=req.method)
+                skipped = self.srv.log_slot(ip, st)
+                if skipped is not None:
+                    log.info("RTSP: 인증 형식이 맞지 않아 다시 물음(%s, %s, %s, %s)%s", st[4:], self.srv.who(ip),
+                             req.method, auth_shape(req), f", 앞 {LOG_EVERY_S}초 동안 {skipped}번 더" if skipped else "")
             return self.reply(req, 401, {"WWW-Authenticate": self.srv.challenge(ip, st == "stale")})
+        with self.fail_lock:
+            dropped, self.pending_fails = self.pending_fails, 0
+        if dropped:
+            log.info("RTSP: 같은 연결의 앞선 실패 %d번은 클라이언트 재시도로 보고 세지 않음", dropped)
         if not self.authed:
             self.srv.limiter.succeeded(ip)
             self.authed = True

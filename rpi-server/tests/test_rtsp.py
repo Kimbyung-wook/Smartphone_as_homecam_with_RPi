@@ -316,6 +316,8 @@ class ProtocolTest(ServerCase):
             c = self.client(srv)
             c.send("DESCRIBE", "/cam1")
             self.assertEqual(c.send("DESCRIBE", "/cam1", password="wrong-pass-999")[0], 401)
+            c.close()                                                  # 맞히지 못하고 끝난 연결의 실패는 센다
+        time.sleep(0.5)
         c = self.client(srv)
         st, hdr, _ = c.send("DESCRIBE", "/cam1")
         self.assertEqual(st, 403)                                      # 5번 틀리면 잠김(맞는 암호도)
@@ -323,6 +325,122 @@ class ProtocolTest(ServerCase):
         evs = [e for e in app.audit.recent(50) if e["ev"] == "rtsp_denied"]
         self.assertEqual(sum(e.get("why") == "wrong" for e in evs), 5)
         self.assertTrue(any(e.get("why") == "locked_ip" for e in evs))
+
+    def test_retry_on_same_connection_not_counted(self):
+        """같은 연결에서 틀렸다가 곧 맞히면(클라이언트 재시도) 잠금에 세지 않는다(0.3.20 실기 시험)."""
+        srv, _ = self.start(rtsp_cfg(), cams=("cam1", "cam2"))
+        for _ in range(4):
+            c = self.client(srv)
+            c.send("DESCRIBE", "/cam1")
+            self.assertEqual(c.send("DESCRIBE", "/cam1", password="wrong-pass-999")[0], 401)
+            self.assertEqual(c.send("DESCRIBE", "/cam1", password="wrong-pass-998")[0], 401)
+            self.assertEqual(c.send("DESCRIBE", "/cam1", password=PW)[0], 200)
+            c.close()
+        time.sleep(0.3)
+        self.assertEqual(srv.limiter.failures("127.0.0.1"), 0)
+        self.assertEqual(len(srv.limiter._recent), 0)                 # 전체 잠금 수에도 들어가지 않음
+
+    def test_many_wrong_on_one_connection_counted_at_once(self):
+        srv, _ = self.start(rtsp_cfg())
+        c = self.client(srv)
+        c.send("DESCRIBE", "/cam1")
+        for _ in range(rtsp.PENDING_FAILS):
+            c.send("DESCRIBE", "/cam1", password="wrong-pass-999")
+        self.assertEqual(srv.limiter.failures("127.0.0.1"), rtsp.PENDING_FAILS)   # 연결이 열려 있어도 바로 셈
+        self.assertEqual(c.send("DESCRIBE", "/cam1", password=PW)[0], 200)
+        self.assertEqual(srv.limiter.failures("127.0.0.1"), 0)                    # 맞히면 주소별 실패는 지움
+
+    def test_bad_shape_not_counted(self):
+        """사용자 이름·realm·uri 가 다른 것은 암호 추측이 아니라 다시 묻기만 한다(세지 않음)."""
+        srv, app = self.start(rtsp_cfg(), cams=("cam1", "cam2"))
+        for _ in range(6):
+            c = self.client(srv)
+            c.send("DESCRIBE", "/cam1")
+            self.assertEqual(c.send("DESCRIBE", "/cam1", password=PW, user="admin")[0], 401)
+            self.assertEqual(self.raw_describe(c, f"rtsp://127.0.0.1:{srv.port}/cam2",
+                                               f"rtsp://127.0.0.1:{srv.port}/cam1")[0], 401)
+            c.s.sendall(b"DESCRIBE /cam1 RTSP/1.0\r\nCSeq: 99\r\nAuthorization: Digest junk\r\n\r\n")
+            self.assertEqual(c.response()[0], 401)
+            c.close()
+        time.sleep(0.3)
+        self.assertIsNone(srv.limiter.blocked("127.0.0.1"))
+        whys = {e.get("why") for e in app.audit.recent(50) if e["ev"] == "rtsp_denied"}
+        self.assertTrue({"bad_user", "bad_uri"} <= whys, whys)
+        self.assertNotIn("wrong", whys)
+
+    def test_auth_log_rate_limited(self):
+        """RTS-14: 인증 진단 로그는 주소·까닭마다 1분에 한 줄. 처음 나온 까닭은 꼭 남는다."""
+        srv, _ = self.start(rtsp_cfg())
+        with self.assertLogs("homecam.rtsp", level="INFO") as cm:
+            for _ in range(3):
+                c = self.client(srv)
+                c.send("DESCRIBE", "/cam1")
+                for _ in range(4):
+                    self.assertEqual(c.send("DESCRIBE", "/cam1", password=PW, user="admin")[0], 401)
+                self.assertEqual(c.send("DESCRIBE", "/cam1", password="wrong-pass-999")[0], 401)
+                self.assertEqual(c.send("DESCRIBE", "/cam1", password=PW)[0], 200)
+                c.close()
+            time.sleep(0.2)
+        bad = [m for m in cm.output if "인증 형식이 맞지 않아" in m]
+        wrong = [m for m in cm.output if "응답값이 맞지 않음" in m]
+        self.assertEqual(len(bad), 1, bad)
+        self.assertIn("user", bad[0])
+        self.assertIn("digest[", bad[0])                               # 처음 것은 모양까지 남는다
+        self.assertEqual(len(wrong), 1, wrong)
+
+    def test_log_slot_bounded(self):
+        srv, _ = self.start(rtsp_cfg())
+        self.assertEqual(srv.log_slot("10.0.0.1", "bad:user"), 0)
+        self.assertIsNone(srv.log_slot("10.0.0.1", "bad:user"))
+        self.assertIsNone(srv.log_slot("10.0.0.1", "bad:user"))
+        self.assertEqual(srv.log_slot("10.0.0.1", "bad:uri"), 0)       # 까닭이 다르면 따로
+        self.assertEqual(srv.log_slot("10.0.0.2", "bad:user"), 0)      # 주소가 다르면 따로
+        srv.log_marks[("10.0.0.1", "bad:user")][0] = 0                 # 1분이 지난 셈
+        self.assertEqual(srv.log_slot("10.0.0.1", "bad:user"), 2)      # 건너뛴 수를 알린다
+        for i in range(rtsp.LOG_KEYS_MAX * 3):
+            self.assertEqual(srv.log_slot(f"10.1.{i // 250}.{i % 250}", "wrong"), 0)   # 새 주소는 늘 남는다
+            self.assertLessEqual(len(srv.log_marks), rtsp.LOG_KEYS_MAX)
+
+    def test_auth_shape_value_chars(self):
+        """RTS-15: algorithm·qop 값은 [A-Za-z0-9-] 만 남긴다."""
+        auth = ('Digest username="homecam", realm="homecam", nonce="n", uri="rtsp://h/cam1", response="r", '
+                'algorithm="MD5\\u001b[31m;rm -rf", qop="auth\\r\\nX: y"')
+        shape = rtsp.auth_shape(rtsp.Request("DESCRIBE", "rtsp://h/cam1", {"authorization": auth}))
+        alg = shape.split("algorithm=")[1].split(" ")[0]
+        qop = shape.split("qop=")[1].split(" ")[0]
+        self.assertRegex(alg, r"^[A-Za-z0-9-]{0,16}$")
+        self.assertRegex(qop, r"^[A-Za-z0-9-]{0,16}$")
+        self.assertTrue(alg.startswith("MD5"))
+        self.assertIn("uri=같음", shape)
+
+    def test_pending_fails_locked(self):
+        """RTS-16: 여러 스레드가 commit_fails 를 함께 불러도 실패는 한 번씩만 센다. 교착 없음."""
+        srv, _ = self.start(rtsp_cfg())
+        counted = []
+        cnt_lock = threading.Lock()
+
+        class Lim:
+            def failed(self, ip):
+                with cnt_lock:
+                    counted.append(ip)
+
+        conn = rtsp.Conn.__new__(rtsp.Conn)
+        conn.srv = type("S", (), {"limiter": Lim(), "who": staticmethod(lambda ip: "그 밖")})()
+        conn.ip = "10.0.0.9"
+        conn.fail_lock = threading.Lock()
+        conn.state_lock = threading.Lock()
+        for _ in range(20):
+            conn.pending_fails = 500
+            ts = [threading.Thread(target=conn.commit_fails) for _ in range(8)]
+            with conn.state_lock:                                      # close 가 state_lock 을 잡은 사이에도 막히지 않는다
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join(5)
+            self.assertFalse(any(t.is_alive() for t in ts))
+            self.assertEqual(conn.pending_fails, 0)
+        self.assertEqual(len(counted), 20 * 500)
+        self.assertFalse(conn.fail_lock.locked())
 
     def test_no_credentials_and_stale_nonce_do_not_count(self):
         srv, app = self.start(rtsp_cfg())
