@@ -113,7 +113,9 @@ class ServerTest(unittest.TestCase):
         s, j, _ = self.req("GET", "/hub/status")
         self.assertEqual(s, 200)
         self.assertEqual(set(j), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok",
-                                  "rtsp", "nonce"})
+                                  "rtsp", "nonce", "tag", "wait_s"})
+        self.assertEqual(j["wait_s"], 0)                          # 기다리기 지원(옛 서버에는 없음). 안 기다렸으면 0
+        self.assertRegex(j["tag"], r"^[0-9a-f]{16}$")
         self.assertTrue(j["camera_ok"])
         # RTSP(ST-04): 꺼져 있으면 enabled false·port null, 카메라 목록은 늘 있다(드라이버가 카메라 기기를 맞춤)
         self.assertEqual((j["rtsp"]["enabled"], j["rtsp"]["port"]), (False, 0))
@@ -1240,6 +1242,207 @@ class PasswordChangeAuditTest(unittest.TestCase):
             self.assertFalse(any("w1" in m for m in cm.output))
 
 
+class HubWaitTest(unittest.TestCase):
+    """허브 기다리기(GET /hub/status?wait=&since=<tag>): 바뀌면 바로, 아니면 시간이 다 될 때 답한다. 유지 시간 1초, 통화 허용 1.5초"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.fake = camsim.FakeCamera(1, Path(cls.tmp.name), FFMPEG)
+        cam_srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(cls.fake, CAM_TOKEN))
+        cam_srv.daemon_threads = True
+        cam_port = start(cam_srv)
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=f"http://127.0.0.1:{cam_port}", hold_s=1.0, call_allow_s=1.5)
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+        cls.app.start()
+        assert wait_for(lambda: cls.app.events.connected), "이벤트 스트림 연결 안 됨"
+
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+    hub_sig = staticmethod(ServerTest.hub_sig)
+
+    def setUp(self):
+        # 앞 시험의 감지·통화 허용이 끝난 조용한 상태에서 시작한다
+        st = self.app.state
+        st.set_call_enabled(False)
+        assert wait_for(lambda: self.req("GET", "/hub/status")[1]["motion"] == "inactive"
+                        and self.req("GET", "/hub/status")[1]["sound"] == "not detected", 5)
+        self.n = 0
+
+    def nonce(self):
+        self.n += 1
+        return hashlib.sha256(f"{self.id()}-{self.n}-{time.time()}".encode()).hexdigest()[:32]
+
+    def wait_req(self, wait, since, nonce=None, sig=None, timeout=40):
+        """서명한 기다리기 요청. (상태, 본문, 걸린 초, 응답 서명이 맞는지)"""
+        nonce = nonce or self.nonce()
+        q = f"wait={wait}&since={since}"
+        sig = sig if sig is not None else self.hub_sig(f"GET /hub/status?{q}", nonce, b"")
+        t0 = time.monotonic()
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+        c.request("GET", f"/hub/status?{q}", headers={"X-Hub-Nonce": nonce, "X-Hub-Sig": sig})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        dt = time.monotonic() - t0
+        j = json.loads(raw)
+        return r.status, j, dt, r.getheader("X-Hub-Sig") == self.hub_sig("GET /hub/status", nonce, raw)
+
+    def rev(self):
+        return self.req("GET", "/hub/status")[1]["tag"]
+
+    def in_bg(self, fn):
+        box = {}
+        t = threading.Thread(target=lambda: box.update(r=fn()), daemon=True)
+        t.start()
+        return t, box
+
+    def test_immediate_when_different(self):
+        s, j, dt, sig_ok = self.wait_req(20, "0" * 16)
+        self.assertEqual((s, j["wait_result"], j["wait_s"], sig_ok), (200, "changed", 20, True))
+        self.assertLess(dt, 1.0)
+        s, j, dt, _ = self.wait_req(20, "")                         # since 가 없거나 틀리면 기다리지 않음
+        self.assertEqual((s, j["wait_s"]), (200, 0))
+        self.assertLess(dt, 1.0)
+
+    def test_wakes_on_detection(self):
+        rev = self.rev()
+        t, box = self.in_bg(lambda: self.wait_req(20, rev))
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        t0 = time.perf_counter()   # Windows 의 monotonic 은 약 16ms 단위라 지연 측정에 perf_counter
+        self.app.state.report_detection("motion", "wake-1", 0)
+        t.join(5)
+        lat = time.perf_counter() - t0
+        s, j, _, sig_ok = box["r"]
+        self.assertEqual((s, j["wait_result"], j["motion"], sig_ok), (200, "changed", "active", True))
+        self.assertNotEqual(j["tag"], rev)
+        self.assertLess(lat, 0.3, f"감지 → 응답 {lat:.3f}초")
+        print(f"\n[허브 기다리기] 감지 → 응답 {lat * 1000:.1f}ms")
+
+    def test_wakes_on_call_enable(self):
+        rev = self.rev()
+        t, box = self.in_bg(lambda: self.wait_req(20, rev))
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        self.app.state.set_call_enabled(True)
+        t.join(5)
+        self.assertEqual((box["r"][1]["wait_result"], box["r"][1]["call_enabled"]), ("changed", True))
+
+    def test_timeout(self):
+        s, j, dt, sig_ok = self.wait_req(1, self.rev())
+        self.assertEqual((s, j["wait_result"], j["wait_s"], sig_ok), (200, "timeout", 1, True))
+        self.assertGreaterEqual(dt, 0.95)
+        self.assertLess(dt, 2.0)
+
+    def test_hold_and_call_expiry_wake(self):
+        """유지 시간이 끝나 inactive 가 되는 것, 통화 허용 시간이 끝나는 것도 바뀜으로 깨운다(시간 깨우기)"""
+        self.app.state.report_detection("sound", "exp-1", 0)
+        s, j, dt, _ = self.wait_req(20, self.rev())
+        self.assertEqual((j["wait_result"], j["sound"]), ("changed", "not detected"))
+        self.assertLess(dt, 1.6)
+        self.app.state.set_call_enabled(True)
+        s, j, dt, _ = self.wait_req(20, self.rev())
+        self.assertEqual((j["wait_result"], j["call_enabled"]), ("changed", False))
+        self.assertGreater(dt, 1.0)
+        self.assertLess(dt, 2.2)
+
+    def test_range_and_supersede(self):
+        """wait 가 0~25 밖이면 기다리지 않고(wait_s 0), 같은 IP 의 새 기다림이 오면 옛 것은 바로 돌아간다"""
+        rev = self.rev()
+        for w in (0, 26, 600):
+            s, j, dt, _ = self.wait_req(w, rev)
+            self.assertEqual((s, j["wait_s"]), (200, 0), w)
+            self.assertLess(dt, 1.0)
+        t, box = self.in_bg(lambda: self.wait_req(20, rev))
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        t2, box2 = self.in_bg(lambda: self.wait_req(20, rev))   # 드라이버를 다시 켜 새로 건 경우
+        t.join(2)
+        self.assertEqual((box["r"][1]["wait_result"], box["r"][1]["wait_s"]), ("superseded", 0))
+        self.assertTrue(wait_for(lambda: self.app.state.hub_waiting == 1))   # 새 것만 남음
+        self.app.state.report_detection("motion", "sup-1", 0)
+        t2.join(5)
+        self.assertEqual((box2["r"][1]["wait_result"], box2["r"][1]["wait_s"]), ("changed", 20))
+        self.assertEqual(self.app.state.hub_waiting, 0)
+
+    def test_post_not_blocked_while_waiting(self):
+        """기다리는 동안에도 다른 허브 요청(조회, 쓰기)은 바로 처리된다. 통화 허용을 켜면 기다리던 요청도 깨어난다"""
+        rev = self.rev()
+        t, box = self.in_bg(lambda: self.wait_req(20, rev))
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        t0 = time.perf_counter()
+        st, j, r = self.req("GET", "/hub/status")
+        rn = j["nonce"]
+        payload = json.dumps({"enabled": True}).encode()
+        s, _, _ = self.req("POST", "/hub/call-enable", payload,
+                           {"Content-Type": "application/json", "X-Hub-Nonce": rn,
+                            "X-Hub-Sig": self.hub_sig("POST /hub/call-enable", rn, payload)})
+        self.assertEqual((st, s), (200, 200))
+        self.assertLess(time.perf_counter() - t0, 1.0)
+        t.join(5)
+        self.assertEqual((box["r"][1]["wait_result"], box["r"][1]["call_enabled"]), ("changed", True))
+
+    def test_bad_signature_and_replay(self):
+        rev = self.rev()
+        s, j, dt, _ = self.wait_req(20, rev, sig="0" * 64)           # 서명 틀림
+        self.assertEqual(s, 401)
+        self.assertLess(dt, 1.0)
+        n = self.nonce()                                             # 서명 대상의 쿼리를 바꿔치기
+        s, *_ = self.wait_req(20, rev, nonce=n, sig=self.hub_sig("GET /hub/status?wait=1&since=" + rev, n, b""))
+        self.assertEqual(s, 401)
+        self.assertTrue([x for x in self.app.audit.recent(200) if x["ev"] == "hub_sig_bad"])   # 감사 기록(1분에 한 번)
+        self.assertEqual(self.app.hub_rejects.info()["why"], "sig_bad")                    # 웹 상태 경고
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)   # 서명 없음: 기다리지 않고 바로(옛 방식과 같음)
+        c.request("GET", f"/hub/status?wait=20&since={rev}", headers={"X-Hub-Nonce": self.nonce()})
+        r = c.getresponse()
+        j = json.loads(r.read())
+        c.close()
+        self.assertEqual((r.status, j["wait_s"], j["wait_result"]), (200, 0, "unsigned"))
+        j = self.req("GET", "/hub/status?wait=abc&since=x")[1]        # 형식 틀림: 바로
+        self.assertEqual((j["wait_s"], j["wait_result"]), (0, "bad_query"))
+        self.assertEqual(self.app.state.hub_waiting, 0)
+        # 같은 nonce 로 다시 보내면 기다리지 않는다
+        n = self.nonce()
+        s, j, dt, _ = self.wait_req(1, rev, nonce=n)
+        self.assertEqual(j["wait_result"], "timeout")
+        s, j, dt, sig_ok = self.wait_req(20, rev, nonce=n)
+        self.assertEqual((s, j["wait_result"], j["wait_s"], sig_ok), (200, "replay", 0, True))
+        self.assertLess(dt, 1.0)
+
+    def test_old_style_and_last_poll(self):
+        s, j, r = self.req("GET", "/hub/status")
+        self.assertEqual(s, 200)
+        self.assertNotIn("wait_result", j)
+        self.assertEqual(self.req("GET", "/hub/status?x=1")[1].get("wait_result"), None)   # 다른 쿼리는 무시(지금처럼)
+        ck = self.login()
+        rev = self.rev()
+        t, box = self.in_bg(lambda: self.wait_req(3, rev))
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        time.sleep(1.2)
+        self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["hub_last_poll_s"], 0.0)   # 기다리는 중 = 조회 중
+        t.join(5)
+        self.assertLess(self.req("GET", "/api/state", headers=ck)[1]["hub_last_poll_s"], 1.0)
+        self.assertNotIn("tag", self.req("GET", "/api/state", headers=ck)[1])
+
+    def test_disconnect_cleanup(self):
+        """기다리는 사이 허브가 끊어도, 깨어날 때 조용히 정리되고 스레드·기다림 수가 남지 않는다"""
+        import socket as so
+        base = threading.active_count()
+        rev, n = self.rev(), self.nonce()
+        q = f"wait=20&since={rev}"
+        s = so.create_connection(("127.0.0.1", self.port))
+        s.sendall(f"GET /hub/status?{q} HTTP/1.1\r\nHost: x\r\nX-Hub-Nonce: {n}\r\n"
+                  f"X-Hub-Sig: {self.hub_sig('GET /hub/status?' + q, n, b'')}\r\n\r\n".encode())
+        assert wait_for(lambda: self.app.state.hub_waiting == 1)
+        s.close()
+        self.app.state.report_detection("motion", "dc-1", 0)
+        self.assertTrue(wait_for(lambda: self.app.state.hub_waiting == 0, 3))
+        self.assertTrue(wait_for(lambda: threading.active_count() <= base, 3))
+        self.assertEqual(self.req("GET", "/hub/status")[0], 200)
+
+
 class MultiCamTest(unittest.TestCase):
     """공기계 여러 대 1단계(실시간 중계·녹화 목록·재생만 공기계별). 공기계마다 토큰이 다르다."""
 
@@ -1352,7 +1555,7 @@ class MultiCamTest(unittest.TestCase):
         self.assertEqual({c["id"]: c["sound"] for c in j["cams"]}, {"living": False, "door": True})
         hub = self.req("GET", "/hub/status")[1]
         self.assertEqual(set(hub), {"ok", "motion", "motion_seq", "sound", "sound_seq", "call_enabled",
-                                    "call_allow_remaining_s", "camera_ok", "rtsp", "nonce"})
+                                    "call_allow_remaining_s", "camera_ok", "rtsp", "nonce", "tag", "wait_s"})
         self.assertEqual((hub["sound"], hub["motion"] in ("active", "inactive")), ("detected", True))   # 합친 값, 뜻 그대로
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
         for c in g["cams"]:

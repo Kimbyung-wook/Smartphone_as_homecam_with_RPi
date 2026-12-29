@@ -306,6 +306,7 @@ def main(argv=None) -> int:
         logging.info("홈캠 서버 시작: HTTP 포트 %s (HTTPS 꺼짐)", cfg.port)
 
     def stop(*_):
+        app.state.hub_stop()   # 기다리는 허브 요청(최대 25초)을 바로 돌려보내 종료가 늦어지지 않게
         def run():
             if tls_srv:
                 tls_srv.shutdown()

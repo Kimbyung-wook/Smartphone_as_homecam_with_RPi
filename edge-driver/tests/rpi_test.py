@@ -56,10 +56,12 @@ def skip(label, reason):
 
 def real_http(r):
     u = urllib.parse.urlsplit(r["url"])
-    conn = http.client.HTTPConnection(u.netloc, timeout=5)
+    # 드라이버가 정한 소켓 제한 시간(기다리는 조회는 기다림 + 5초)과 쿼리를 그대로 쓴다
+    conn = http.client.HTTPConnection(u.netloc, timeout=r.get("timeout") or 5)
     try:
         body = r["body"].encode() if r["body"] is not None else None
-        conn.request(r["method"], u.path, body=body, headers=r["headers"] or {})
+        target = u.path + ("?" + u.query if u.query else "")
+        conn.request(r["method"], target, body=body, headers=r["headers"] or {})
         resp = conn.getresponse()
         body = resp.read().decode("utf-8", "replace")
         return (True, resp.status, body, {k.lower(): v for k, v in resp.getheaders()})
@@ -362,7 +364,7 @@ try:
     dev2.fields.sent_switch = "on"
     wait_until(lambda s: s["call_enabled"] is False, ALLOW + 3)
     T.lifecycle_handlers.init(D, dev2)
-    live(dev2, "homecam-first-poll")[0].fn()
+    poll(dev2)  # 시작 뒤 첫 조회
     check("허브 재시작 중 만료 → 첫 조회에서 off", only(events(dev2), "switch"), [("switch", "off", False)])
 
     # 공기계 소식 끊김 → 열림, 회복 → 닫힘

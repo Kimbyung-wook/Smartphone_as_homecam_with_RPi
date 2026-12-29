@@ -10,6 +10,7 @@ SRC = os.environ.get("HOMECAM_DRIVER_SRC") or os.path.join(os.path.dirname(os.pa
 lua = lupa_mod.LuaRuntime(unpack_returned_tuples=True)
 
 # 가짜 HTTP 응답 대기열: (ok, code, body) 또는 (ok, code, body, opts)
+# - opts["elapsed"]: 요청에 걸린 시간(가짜 시계), opts["during"]: True면 응답 전에 Lua 전역 DURING()을 부름
 # - 200 응답은 가짜 RPi가 서명한다(키 HUB_KEY, 요청의 X-Hub-Nonce). opts["sig"]: "none"(서명 없음), "bad"(틀린 서명), 문자열(그대로)
 responses = []
 HUB_KEY = {"value": "tok"}
@@ -19,8 +20,10 @@ def sign(key, method, path, nonce, body):
     text = "\n".join([SIGN_VERSION, method + " " + path, nonce, body])
     return hmac.new(key.encode(), text.encode(), hashlib.sha256).hexdigest()
 
-def _path(url):
-    return "/" + url.split("://", 1)[-1].split("/", 1)[-1]
+def _path(url, query=False):
+    """서명에 쓰는 경로. 응답 서명에는 쿼리를 넣지 않고, 기다리는 요청의 서명에는 넣는다(query=True)."""
+    p = "/" + url.split("://", 1)[-1].split("/", 1)[-1]
+    return p if query else p.split("?", 1)[0]
 
 def response_headers(r, code, body, opts):
     """가짜 RPi 응답 헤더. r: url, method, headers(dict|None)"""
@@ -53,7 +56,7 @@ def check_request_sig(r):
     """POST 요청의 서명이 가짜 RPi 키로 맞는지 기록한다(r["sig_ok"])."""
     h = r.get("headers") or {}
     if "X-Hub-Sig" in h:
-        r["sig_ok"] = hmac.compare_digest(h["X-Hub-Sig"], sign(HUB_KEY["value"], r["method"], _path(r["url"]),
+        r["sig_ok"] = hmac.compare_digest(h["X-Hub-Sig"], sign(HUB_KEY["value"], r["method"], _path(r["url"], True),
                                                                h.get("X-Hub-Nonce", ""), r.get("body") or ""))
 requests = []
 logs = []
@@ -74,6 +77,7 @@ def py_request(req):
     if req["source"] is not None:
         r["body"] = req["source"]()
     check_request_sig(r)
+    r["timeout"] = req["timeout"]
     requests.append(r)
     if not responses:
         return (None, "timeout")
@@ -84,12 +88,26 @@ def py_request(req):
         item = responses.pop(0)
     ok, code, body = item[:3]
     opts = item[3] if len(item) > 3 else None
+    # opts["elapsed"]: 이 요청에 걸린 시간(가짜 시계를 넘김). opts["during"]: 응답 전에 부를 함수(기다리는 동안 온 명령 흉내)
+    if opts and opts.get("elapsed"):
+        pending["elapsed"] += opts["elapsed"]
+    if opts and opts.get("during"):
+        pending["during"] = True
     if not ok:
         return (None, code)
     fail = feed_sink(req["sink"], body)
     if fail:
         return fail
     return (1, code, lua.table_from(response_headers(r, code, body, opts)))
+
+pending = {"elapsed": 0, "during": False}
+def py_take_elapsed():
+    v, pending["elapsed"] = pending["elapsed"], 0
+    return v
+
+def py_take_during():
+    v, pending["during"] = pending["during"], False
+    return v
 
 def py_decode(s):
     try:
@@ -112,11 +130,13 @@ g = lua.globals()
 g.py_request = py_request
 g.py_decode = py_decode
 g.py_log = py_log
+g.py_take_elapsed = py_take_elapsed
+g.py_take_during = py_take_during
 
 def set_transport(fn):
     """fn(req) -> (ok, code_or_err, body). req: url, method, headers(dict|None), body(str|None)"""
     def bridge(req):
-        r = {"url": req["url"], "method": req["method"],
+        r = {"url": req["url"], "method": req["method"], "timeout": req["timeout"],
              "headers": dict(req["headers"]) if req["headers"] is not None else None,
              "body": req["source"]() if req["source"] is not None else None}
         check_request_sig(r)
@@ -172,14 +192,40 @@ package.preload["cosock"] = function()
     local r = { url = req.url, method = req.method, headers = req.headers,
                 sink = req.sink, source = req.source }
     assert(type(req.create) == "function", "create 없음")
-    return py_request(r)
+    req.create()  -- 소켓 제한 시간을 LAST_TIMEOUT에 남긴다
+    r.timeout = LAST_TIMEOUT
+    local res = table.pack(py_request(r))
+    FAKE_NOW = FAKE_NOW + py_take_elapsed()  -- 코루틴 안에서는 Python이 Lua 전역을 바로 못 바꾸므로 여기서 넘김
+    -- opts["during"]: 응답을 돌려주기 전에 Lua 함수 DURING을 부른다(기다리는 동안 온 명령 흉내). 코루틴 안이라 Lua에서 부른다
+    if py_take_during() then local f = DURING; DURING = nil; if f then f() end end
+    return table.unpack(res, 1, res.n)
   end }
   return {
     asyncify = function(name) assert(name == "socket.http"); return http end,
-    socket = { tcp = function() return { settimeout = function() end } end,
-               sleep = function(s) SLEEPS = SLEEPS + 1 end },
+    -- 소켓 제한 시간은 LAST_TIMEOUT에 남긴다(요청마다 create가 불림)
+    socket = { tcp = function() return { settimeout = function(_, s) LAST_TIMEOUT = s end } end,
+               gettime = function() return FAKE_NOW end,
+               -- cosock 작업(spawn) 안에서는 시계를 그만큼 넘기고 멈춘다(시험이 resume으로 다음 단계를 돌림)
+               sleep = function(s)
+                 if coroutine.isyieldable() then
+                   table.insert(SLEPT, s); FAKE_NOW = FAKE_NOW + s; coroutine.yield(s)
+                 else
+                   SLEEPS = SLEEPS + 1
+                 end
+               end },
+    spawn = function(fn, name)
+      local t = { co = coroutine.create(fn), name = name }
+      table.insert(TASKS, t)
+      local ok, err = coroutine.resume(t.co)  -- 첫 sleep까지 돈다
+      if not ok then error(err) end
+      return t
+    end,
   }
 end
+FAKE_NOW = 1000.0
+SLEPT = {}
+TASKS = {}
+LAST_TIMEOUT = nil
 DRIVER = nil
 package.preload["st.driver"] = function()
   return function(name, tmpl)
@@ -247,14 +293,20 @@ def events(dev):
 def status(**kw):
     d = {"ok": True, "nonce": secrets.token_hex(16), "motion": "inactive", "motion_seq": 0, "sound": "not detected",
          "sound_seq": 0, "call_enabled": False, "camera_ok": True}
-    sig = kw.pop("_sig", None)
+    opts = {k[1:]: kw.pop(k) for k in ("_sig", "_elapsed", "_during") if k in kw}
     d.update(kw)
-    return (True, 200, json.dumps(d), {"sig": sig}) if sig else (True, 200, json.dumps(d))
+    return (True, 200, json.dumps(d), opts) if opts else (True, 200, json.dumps(d))
 
 def poll(dev):
-    # 주기 타이머 함수 실행
-    sched = [t for t in dev.timers.values() if t.interval and not t.cancelled]
-    sched[-1].fn()
+    """상태 읽기 작업을 한 단계 돌린다(쉬기에서 깨어나 요청 한 번, 반영, 다음 쉬기까지). 쉰 시간을 돌려준다."""
+    t = dev.fields.lp_task
+    r = lua.eval("function(co) return table.pack(coroutine.resume(co)) end")(t.co)
+    if not r[1]:
+        raise RuntimeError(r[2])
+    return r[2] if r.n > 1 else None  # 작업이 끝났으면 None
+
+def task_dead(dev):
+    return lua.eval("coroutine.status")(dev.fields.lp_task.co) == "dead"
 
 def cmd(dev, cap, name):
     T.capability_handlers[cap][name](D, dev, None)
