@@ -28,8 +28,8 @@ end
 
 -- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
 -- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
-local DRIVER_VERSION = "0.3.28"
-local BUILD_DATE = "2026-12-29"
+local DRIVER_VERSION = "0.3.29"
+local BUILD_DATE = "2026-12-30"
 local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
 local MODEL = "homecam-rpi"
 
@@ -242,7 +242,8 @@ local STATUS_FIELDS = {
   call_allow_remaining_s = function(v) return int_in(v, 0, MAX_REMAINING_S) end,
   camera_ok = function(v) return type(v) == "boolean" end,
   nonce = is_nonce,
-  tag = is_nonce,                                        -- 기다리는 조회: 감지 상태 표시값(같은 상태면 같은 값)
+  -- 기다리는 조회: 감지 상태 표시값(같은 상태면 같은 값). RPi와 같은 규칙 ^[0-9a-f]{16}$ (LPS-05)
+  tag = function(v) return type(v) == "string" and #v == 16 and v:match("^[0-9a-f]+$") ~= nil end,
   wait_s = function(v) return int_in(v, 0, LP_MAX_WAIT_S) end,  -- 기다리는 조회: RPi가 적용한 대기 시간
 }
 local STATUS_ORDER = { "motion", "motion_seq", "sound", "sound_seq", "call_enabled", "call_allow_remaining_s", "camera_ok", "nonce",
@@ -580,7 +581,27 @@ local function track_expiry(device, enabled, remaining)
   device:set_field("expiry_at", now + secs)
 end
 
+-- 동시에 돈 요청의 응답이 이미 반영한 응답보다 오래된 것으로 보이는지(LPS-04).
+-- 기다리는 조회와 새로고침·만료 조회·startStream 조회는 함께 돌 수 있어, 먼저 만든 응답이 늦게 도착할 수 있다.
+-- - seq가 하나라도 줄었으면 오래된 응답(RPi 재시작으로 보고 기준을 다시 잡으면 다음 응답에서 같은 감지가 한 번 더 나간다)
+-- - seq가 하나라도 올랐으면 새 응답
+-- - seq가 같은데 tag가 다르면 어느 쪽이 새것인지 모른다(유지 시간 끝 등). 반영하지 않고 바로 다시 읽는다
+local function stale_concurrent(device, data)
+  local lower, higher = false, false
+  for _, key in ipairs({ "motion", "sound" }) do
+    local seq, last = data[key .. "_seq"], device:get_field("seq_" .. key)
+    if type(seq) == "number" and last ~= nil then
+      if seq < last then lower = true elseif seq > last then higher = true end
+    end
+  end
+  if lower then return true end
+  if higher then return false end
+  local applied = device:get_field("applied_tag")
+  return data.tag ~= nil and applied ~= nil and data.tag ~= applied
+end
+
 -- 상태를 한 번 읽어 반영한다. 성공하면 true, 응답 표를 돌려준다.
+-- 동시에 돈 요청 때문에 버린 응답이면 false, nil, true.
 -- lp: 기다리는 조회 작업이 부를 때만 준다 { wait, since, gen }. 이때는 한 번에 하나만 도는 작업이라 polling 표시를 쓰지 않고,
 --     응답이 오는 사이 작업이 바뀌었으면(설정 변경, 기기 삭제) 버린다.
 poll = function(device, force, lp)
@@ -599,6 +620,7 @@ poll = function(device, force, lp)
 
   if not lp then device:set_field("polling", true) end
   local cmd_gen = device:get_field("cmd_gen") or 0
+  local apply_no = device:get_field("apply_no") or 0   -- 이 요청이 도는 사이 다른 응답이 반영됐는지 본다
   local ok, data, err = pcall(fetch_status, addr, hub_token(device), lp and lp.wait, lp and lp.since)
   if not lp then device:set_field("polling", nil) end
   if not ok then
@@ -623,6 +645,14 @@ poll = function(device, force, lp)
     end
     return false
   end
+
+  if (device:get_field("apply_no") or 0) ~= apply_no and stale_concurrent(device, data) then
+    log.info((force and "새로고침: " or "") .. "함께 돈 조회의 응답이 더 새것이라 이 응답은 버림(바로 다시 읽음)")
+    device:set_field("lp_tag", nil)  -- 다음 기다리는 조회는 바로 답을 받아 맞춘다
+    return false, nil, true
+  end
+  device:set_field("apply_no", (device:get_field("apply_no") or 0) + 1)
+  device:set_field("applied_tag", data.tag)
 
   local fails = device:get_field("fails") or 0
   if fails >= FAILS_BEFORE_ALERT then
@@ -786,14 +816,16 @@ local function poll_loop(device, gen)
     local started = now_s()
     local since = device:get_field("lp_tag")
     local wait = since and math.min(poll_seconds(device), LP_MAX_WAIT_S) or 0
-    local ok_call, ok, data = pcall(poll, device, false, { wait = wait, since = since, gen = gen })
+    local ok_call, ok, data, stale = pcall(poll, device, false, { wait = wait, since = since, gen = gen })
     if not ok_call then
       log.error("상태 읽기 작업 오류: " .. tostring(ok))
-      ok = false
+      ok, stale = false, false
       device:set_field("lp_tag", nil)
     end
     if not alive() then break end
-    local delay = next_delay(device, ok, data, wait, since, now_s() - started)
+    local elapsed = now_s() - started
+    -- 동시에 돈 조회 때문에 버린 응답: 바로(시작 간격만 지켜) 기다리지 않는 조회로 맞춘다
+    local delay = stale and math.max(0, LP_MIN_GAP_S - elapsed) or next_delay(device, ok, data, wait, since, elapsed)
     if delay > 0 then cosock.socket.sleep(delay) end
   end
 end

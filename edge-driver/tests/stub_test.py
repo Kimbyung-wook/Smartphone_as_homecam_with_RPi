@@ -829,5 +829,90 @@ T.lifecycle_handlers.removed(D, lpd)
 poll(lpd)
 check("기기 삭제 → 작업이 요청 없이 끝남", (len(requests) - _n, task_dead(lpd)), (0, True))
 
+# 동시에 돈 조회의 순서 뒤바뀜 (LPS-04): 새로고침·만료 조회가 기다리는 조회와 함께 돌 때
+print("\n# 동시 조회 (LPS-04)")
+TD = "d" * 16
+lpc = mkdev()
+set_devices(lpc)
+T.lifecycle_handlers.added(D, lpc)
+T.lifecycle_handlers.init(D, lpc)
+responses.append(lp(TA, wait_s=0, motion_seq=4)); poll(lpc); events(lpc)
+g.LPC = lpc
+REFRESH_IN_LP = lua.eval('''function()
+  LPC.fields.force_at = nil
+  DRIVER.tmpl.capability_handlers.refresh.refresh(DRIVER, LPC, nil)
+end''')
+def detections(evs):
+    return [e for e in evs if e[0] == "motion" and e[1] == "active" and e[2]]
+
+# 1) 기다리는 조회가 잡고 있는 사이 감지(seq 5) → 새로고침이 먼저 반영 → 늦게 온 옛 응답(seq 4)
+g.DURING = REFRESH_IN_LP
+responses.append(lp(TA, motion_seq=4, _during=True))              # 기다리는 조회의 옛 응답
+responses.append(lp(TB, wait_s=0, motion="active", motion_seq=5))  # 새로고침 응답(새것)
+logs.clear()
+d = poll(lpc)
+ev = events(lpc)
+check("새로고침이 새 감지를 먼저 반영 → 늦은 옛 응답(seq 4)은 버림, 기준 seq 그대로",
+      (len(detections(ev)), lpc.fields.seq_motion, any("이 응답은 버림" in m for _, m in logs)), (1, 5, True))
+check("버린 뒤 바로(1초 간격) 기다리지 않는 조회로 다시 읽음", (round(d, 2), lpc.fields.lp_tag), (1, None))
+responses.append(lp(TB, wait_s=0, motion="active", motion_seq=5))
+poll(lpc)
+check("다시 읽은 응답 → 감지 알림이 두 번 나가지 않음", detections(events(lpc)), [])
+
+# 2) seq는 같고 유지 시간이 끝남(tag만 다름): 새로고침이 inactive를 먼저 반영 → 늦은 옛 응답(active)
+g.DURING = REFRESH_IN_LP
+responses.append(lp(TB, motion="active", motion_seq=5, _during=True))
+responses.append(lp(TC, wait_s=0, motion="inactive", motion_seq=5))
+poll(lpc)
+ev = events(lpc)
+check("seq 같고 tag 다른 늦은 응답 → 버림(inactive 뒤에 active가 다시 나가지 않음)",
+      ([e for e in ev if e[0] == "motion"], lpc.fields.sent_motion), ([("motion", "inactive", False)], "inactive"))
+responses.append(lp(TC, wait_s=0, motion="inactive", motion_seq=5)); poll(lpc); events(lpc)
+
+# 3) 함께 돌았지만 기다리는 조회가 더 새것(seq 오름) → 반영
+g.DURING = REFRESH_IN_LP
+responses.append(lp(TD, motion="active", motion_seq=6, _during=True))
+responses.append(lp(TC, wait_s=0, motion="inactive", motion_seq=5))
+poll(lpc)
+check("함께 돈 응답이라도 seq가 오르면 반영 → 감지 한 번", (len(detections(events(lpc))), lpc.fields.seq_motion), (1, 6))
+
+# 4) 같은 상태(tag 같음)면 함께 돌아도 반영(새로고침은 다시 보냄)
+g.DURING = REFRESH_IN_LP
+responses.append(lp(TD, motion="active", motion_seq=6, _during=True))
+responses.append(lp(TD, wait_s=0, motion="active", motion_seq=6))
+logs.clear()
+poll(lpc)
+ev = events(lpc)
+check("tag가 같으면 둘 다 반영, 감지 알림 없음, 버림 로그 없음",
+      (detections(ev), ("motion", "active", False) in ev, any("버림" in m for _, m in logs)), ([], True, False))
+
+# 5) 반대 순서: 새로고침이 잡혀 있는 사이 기다리는 조회가 새 값(seq 7)을 먼저 반영 → 늦은 새로고침 응답(seq 6)
+g.LPC_TASK = lpc.fields.lp_task
+g.DURING = lua.eval('function() coroutine.resume(LPC_TASK.co) end')
+lpc.fields.force_at = None
+responses.append(lp(TD, wait_s=0, motion="active", motion_seq=6, _during=True))   # 새로고침의 옛 응답
+responses.append(lp(TA, motion="active", motion_seq=7))                           # 기다리는 조회(새것)
+logs.clear()
+cmd(lpc, "refresh", "refresh")
+ev = events(lpc)
+check("새로고침 응답이 늦게 옴(seq 6 < 7) → 버림, 감지는 한 번",
+      (len(detections(ev)), lpc.fields.seq_motion, any("새로고침: 함께 돈 조회의 응답이 더 새것" in m for _, m in logs)), (1, 7, True))
+check("동시 조회 시험: 실패 횟수 늘지 않음, 남은 가짜 응답 없음", (lpc.fields.fails, len(responses)), (0, 0))
+
+# RPi 재시작(함께 돈 요청 없음)은 예전처럼 seq 기준을 다시 잡음
+responses.append(lp(TB, wait_s=0, motion="inactive", motion_seq=0))
+poll(lpc)
+check("동시가 아닌 응답의 seq 감소 → RPi 재시작으로 기준 다시 잡음(버리지 않음)", lpc.fields.seq_motion, 0)
+
+# tag 형식 (LPS-05): RPi와 같은 ^[0-9a-f]{16}$
+got = []
+for t in ("A" * 16, "a" * 15, "a" * 32, "g" * 16):
+    responses.append(lp(t, wait_s=0)); poll(lpc)
+    got.append(lpc.fields.fails)
+    responses.append(lp(TA, wait_s=0)); poll(lpc)
+check("tag: 대문자·15자·32자·hex 아님 → 응답 값 오류(실패)", got, [1, 1, 1, 1])
+responses.append(lp("0123456789abcdef", wait_s=0)); poll(lpc)
+check("tag: 소문자 hex 16자 → 받음", (lpc.fields.fails, lpc.fields.lp_tag), (0, "0123456789abcdef"))
+
 print("\n실패:", failures if failures else "없음")
 sys.exit(1 if failures else 0)
