@@ -5,6 +5,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
@@ -70,6 +72,9 @@ import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
 import com.homecam.cam.core.Night
 import com.homecam.cam.core.NightSwitch
+import com.homecam.cam.core.LuxMeter
+import com.homecam.cam.core.LuxPushGate
+import com.homecam.cam.core.SceneLight
 import com.homecam.cam.core.Noise
 import android.hardware.camera2.CameraManager
 import com.homecam.cam.media.LiveHub
@@ -170,12 +175,19 @@ class CamService : Service(), CamBackend {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
     /**
-     * 야간 모드(IFC-07 `night_*`). 조도 센서(TYPE_LIGHT)는 값이 바뀔 때만 알려 주므로 마지막 값을 들고 있다가 1초마다 판단한다.
-     * 서비스가 PARTIAL_WAKE_LOCK을 쥐고 있어 화면이 꺼져도 CPU는 깨어 있다. 센서가 wake-up이 아니어도 이벤트는 온다(로그로 확인)
+     * 야간 모드(CAM-15, IFC-07 `night_*`). 촬영 중인 카메라의 노출·ISO·조리개와 화면 평균 밝기로 장면 밝기를 추정해([SceneLight])
+     * 1초마다 판단한다. 조도 센서는 화면이 꺼지면 값이 오지 않아(S21U 실기) 판단에 쓰지 않고, 화면이 켜져 새 값이 올 때만 참고로 낸다
      */
     private val nightSwitch = NightSwitch()
-    @Volatile private var lightLux: Float? = null
-    @Volatile private var hasLightSensor = false
+    private val luxMeter = LuxMeter()
+    private val luxGate = LuxPushGate()
+    /** 판단에 쓰는 카메라 추정값(최근 중앙값). 모르면 null */
+    @Volatile private var cameraLux: Double? = null
+    /** 조도 센서 참고값. 화면이 꺼지거나 켜지면 지우고, 그 뒤 새 이벤트가 올 때만 채운다 */
+    @Volatile private var sensorLux: Float? = null
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, i: Intent) { sensorLux = null }
+    }
     @Volatile private var nightActive = false
     @Volatile private var nightReason = Night.REASON_OFF
     /** 야간 전환 직후 밝기가 몇 프레임에 걸쳐 바뀌므로 이때까지 움직임 감지를 쉰다 */
@@ -184,7 +196,7 @@ class CamService : Service(), CamBackend {
     private var lastAnalysisUs = Long.MIN_VALUE
     private val lightListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
-            lightLux = e.values[0]
+            sensorLux = e.values[0]
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     }
@@ -300,41 +312,62 @@ class CamService : Service(), CamBackend {
         startLight()
     }
 
+    /** 조도 센서(참고값만). 화면이 꺼져도 되는 wake-up 조도 센서가 있는지도 로그로 남긴다(이번 판은 쓰지 않음) */
     private fun startLight() {
         val sm = getSystemService(SensorManager::class.java)
+        val wake = sm?.getDefaultSensor(Sensor.TYPE_LIGHT, true)
+        Log.i(TAG, "wake-up light sensor: ${wake?.let { "${it.name} reporting=${it.reportingMode}" } ?: "none"}")
+        registerReceiver(screenReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        })
         val light = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
         if (light == null) {
-            Log.w(TAG, "no light sensor, night auto stays off")
-            hasLightSensor = false
+            Log.w(TAG, "no light sensor (reference only)")
             return
         }
         val ok = sm.registerListener(lightListener, light, SensorManager.SENSOR_DELAY_NORMAL, workHandler)
-        hasLightSensor = ok
-        // 화면이 꺼진 뒤에도 값이 오는지 실기에서 볼 때 참고: wake-up 여부와 보고 방식(1 = on-change)
         Log.i(TAG, "light sensor ${light.name} registered=$ok wakeUp=${light.isWakeUpSensor} reporting=${light.reportingMode} max=${light.maximumRange}")
+    }
+
+    /** 분석 영상 한 장으로 장면 밝기를 추정해 [luxMeter]에 넣는다(분석 스레드). 녹화·감지에는 손대지 않는다 */
+    private fun meterLight(img: Image, nowMs: Long) {
+        val p = pipeline ?: return
+        val m = p.meterFor(img.timestamp)
+        val plane = img.planes[0]
+        val y = SceneLight.meanLuma(plane.buffer, img.width, img.height, plane.rowStride, plane.pixelStride)
+        luxMeter.add(nowMs, SceneLight.lux(m?.exposureNs, m?.iso, m?.boost, m?.aperture, y), LuxMeter.aeSettled(m?.aeState))
     }
 
     /** 야간 모드를 다시 판단하고, 바뀌었으면 촬영 요청만 바꾼다(작업 스레드) */
     private fun evaluateNight() {
         val c = cfg
-        val st = nightSwitch.update(
-            System.currentTimeMillis(), c.nightMode, lightLux, hasLightSensor,
-            c.nightOnLux, c.nightOffLux, c.nightHoldSeconds * 1_000L,
-        )
+        val now = System.currentTimeMillis()
+        val lux = if (pipeline == null) null else luxMeter.median(now)
+        cameraLux = lux
+        // 추정에 필요한 값(노출 시간·ISO)을 주지 않는 기종이면 no_sensor. 카메라가 꺼져 있으면 값 없음(지금 상태 유지)
+        val capable = pipeline?.meterCapable != false
+        val st = nightSwitch.update(now, c.nightMode, lux?.toFloat(), capable, c.nightOnLux, c.nightOffLux, c.nightHoldSeconds * 1_000L)
         val reasonChanged = st.reason != nightReason
         nightReason = st.reason
+        val shown = Night.luxRounded(lux?.toFloat())
         if (st.active == nightActive) {
-            if (reasonChanged) pushStatus()
+            // 밝기가 뚜렷이 바뀌면(25% 이상) 10초 주기를 기다리지 않고 보낸다. 많아도 2초에 한 번
+            if (reasonChanged) { pushStatus(); luxGate.sent(now, shown) }
+            else if (luxGate.shouldPush(now, shown)) pushStatus()
             return
         }
         nightActive = st.active
         val noise = noiseMode(c, lensChoice)
-        Log.i(TAG, "night ${if (st.active) "on" else "off"} (${st.reason}, lux ${lightLux}), noise $noise")
-        // 전환하면 노출이 몇 프레임에 걸쳐 바뀐다. 조명 변화 무시(화면 80% 이상)는 한 번에 바뀔 때만 잡으므로 잠시 쉰다
-        motionMuteUntilMs = System.currentTimeMillis() + NIGHT_MOTION_MUTE_MS
+        Log.i(TAG, "night ${if (st.active) "on" else "off"} (${st.reason}, camera lux $shown), noise $noise")
+        // 전환하면 노출이 몇 프레임에 걸쳐 바뀐다. 조명 변화 무시(화면 80% 이상)는 한 번에 바뀔 때만 잡으므로 잠시 쉰다.
+        // 밝기 추정도 이 동안은 재지 않는다(바뀌는 중인 노출과 화면이 어긋남)
+        motionMuteUntilMs = now + NIGHT_MOTION_MUTE_MS
         motionResetPending = true
+        luxMeter.pauseUntil(now + NIGHT_MOTION_MUTE_MS)
         pipeline?.setNight(st.active, noise)
         pushStatus()
+        luxGate.sent(now, shown)
     }
 
     private fun startOrientation() {
@@ -546,6 +579,7 @@ class CamService : Service(), CamBackend {
     private fun stopPipeline() {
         val p = pipeline ?: return
         pipeline = null
+        luxMeter.clear()
         p.stop()
         recorder.close()
         lqHub?.fragments?.closeAll()
@@ -608,12 +642,14 @@ class CamService : Service(), CamBackend {
 
     private fun onFrame(img: Image) {
         call.onFrame(img)
-        val c = cfg
-        if (!c.motionEnabled) return
         // 초당 10장 정도만 분석한다. 야간 모드에서는 fps가 바뀌므로 프레임 수가 아니라 시각(카메라 시계)으로 센다
         val tUs = img.timestamp / 1_000
         if (lastAnalysisUs != Long.MIN_VALUE && tUs - lastAnalysisUs in 0 until ANALYSIS_INTERVAL_US) return
         lastAnalysisUs = tUs
+        // 밝기 추정은 움직임 감지를 꺼도 한다(야간 모드 판단)
+        try { meterLight(img, System.currentTimeMillis()) } catch (e: Exception) { Log.w(TAG, "light meter failed", e) }
+        val c = cfg
+        if (!c.motionEnabled) return
         frameCount++
         if (motionResetPending) { motionResetPending = false; motion.reset() }
         if (System.currentTimeMillis() < motionMuteUntilMs) return
@@ -801,7 +837,10 @@ class CamService : Service(), CamBackend {
             put("enc_diag", encDiag ?: JSONObject.NULL)
             // 야간 모드: 지금 야간으로 찍는지, 마지막 조도(off여도 보임), 이유, 요청한 AE 범위
             put("night_active", nightActive)
-            put("night_lux", Night.luxRounded(lightLux) ?: JSONObject.NULL)
+            // 판단에 쓰는 카메라 추정값(조도 센서와 숫자가 다름). 조도 센서는 화면이 켜져 새 값이 왔을 때만 참고로
+            put("night_lux", Night.luxRounded(cameraLux?.toFloat()) ?: JSONObject.NULL)
+            put("night_source", "camera")
+            put("night_sensor_lux", if (pm.isInteractive) Night.luxRounded(sensorLux) ?: JSONObject.NULL else JSONObject.NULL)
             put("night_reason", nightReason)
             put("night_fps_range", pp?.fpsRange?.let { org.json.JSONArray(it.toList()) } ?: JSONObject.NULL)
             update.toStatus(this)
@@ -937,6 +976,7 @@ class CamService : Service(), CamBackend {
         Log.i(TAG, "stop: $reason")
         try { getSystemService(SensorManager::class.java)?.unregisterListener(orientationListener) } catch (_: Exception) {}
         try { getSystemService(SensorManager::class.java)?.unregisterListener(lightListener) } catch (_: Exception) {}
+        try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         netCallback?.let { cb -> try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
         netCallback = null
         UpdateManager.state.onChange = null

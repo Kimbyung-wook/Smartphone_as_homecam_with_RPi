@@ -116,8 +116,37 @@ class CameraPipeline(
             noiseResult = result.get(CaptureResult.NOISE_REDUCTION_MODE)
             exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
             iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
+            recordMeter(result)
         }
     }
+    /** 밝기 추정(CAM-15)에 쓰는 프레임 하나의 촬영 값 */
+    class Meter(val tsNs: Long, val exposureNs: Long?, val iso: Int?, val boost: Int?, val aperture: Double?, val aeState: Int?)
+    private val meters = arrayOfNulls<Meter>(METER_RING)
+    private var meterNext = 0
+    private var meterResults = 0
+    /** 장면 밝기를 추정할 수 있는 기종인지. 결과에 노출 시간·ISO가 오면 true, 30프레임 동안 안 오면 false, 그 전에는 null */
+    @Volatile var meterCapable: Boolean? = null
+        private set
+    @Volatile private var apertureFallback: Double? = null
+
+    private fun recordMeter(r: TotalCaptureResult) {
+        val ts = r.get(CaptureResult.SENSOR_TIMESTAMP) ?: return
+        val boost = r.get(CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST)
+        val m = Meter(ts, r.get(CaptureResult.SENSOR_EXPOSURE_TIME), r.get(CaptureResult.SENSOR_SENSITIVITY), boost,
+            r.get(CaptureResult.LENS_APERTURE)?.toDouble() ?: apertureFallback, r.get(CaptureResult.CONTROL_AE_STATE))
+        synchronized(meters) {
+            meters[meterNext] = m
+            meterNext = (meterNext + 1) % METER_RING
+        }
+        if (m.exposureNs != null && m.iso != null) meterCapable = true
+        else if (meterCapable == null && ++meterResults >= 30) meterCapable = false
+    }
+
+    /** 분석 영상과 같은 시각([tsNs], Image.timestamp)의 촬영 값. 없으면 가장 최근 것 */
+    fun meterFor(tsNs: Long): Meter? = synchronized(meters) {
+        meters.firstOrNull { it?.tsNs == tsNs } ?: meters[(meterNext - 1 + METER_RING) % METER_RING]
+    }
+
     private val resweep = Runnable { afterFocusChange() }
     private var chars: CameraCharacteristics? = null
     private var device: CameraDevice? = null
@@ -183,6 +212,7 @@ class CameraPipeline(
         val aeRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
             ?.map { intArrayOf(it.lower, it.upper) } ?: emptyList()
         nightRange = Night.pickRange(aeRanges, cfg.fps)
+        apertureFallback = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES)?.firstOrNull()?.toDouble()
         Log.i(TAG, "ae ranges ${aeRanges.joinToString { "[${it[0]},${it[1]}]" }}, night ${nightRange?.let { "[${it[0]},${it[1]}]" } ?: "none"}")
         sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         isFront = chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
@@ -465,6 +495,7 @@ class CameraPipeline(
             val max = c.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM)?.toDouble() ?: 1.0
             return 1.0 to maxOf(1.0, max)
         }
+        private const val METER_RING = 8
         const val ANALYSIS_W = 640
         const val ANALYSIS_H = 480
         val LQ_PROFILES = listOf(

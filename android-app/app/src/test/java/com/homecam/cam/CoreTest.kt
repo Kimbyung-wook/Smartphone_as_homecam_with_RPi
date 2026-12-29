@@ -188,6 +188,134 @@ class ConfigTest {
         assertFalse(u(102, "off").active)
     }
 
+    /**
+     * 카메라 흉내: 장면 밝기 [lux]를 18% 회색 목표로 맞추되 노출 시간은 [tMaxS], ISO는 50~[isoMax] 안에서만 바꾼다.
+     * 한계에 닿으면 화면이 그만큼 어둡다. 돌려주는 값: (노출 ns, ISO, 휘도 평균 0~255 정수)
+     */
+    private fun simCamera(lux: Double, tMaxS: Double, isoMax: Int = 3200, n: Double = 1.8): Triple<Long, Int, Double> {
+        val sl = com.homecam.cam.core.SceneLight
+        val tsNeeded = n * n * 100 * 2.5 / lux // 목표 밝기에 필요한 t × S
+        val t = minOf(tMaxS, tsNeeded / 100)
+        val s = (tsNeeded / t).coerceIn(50.0, isoMax.toDouble()).toInt()
+        val lin = 0.18 * (t * s) / tsNeeded
+        return Triple((t * 1e9).toLong(), s, Math.round(sl.gamma(lin)).toDouble())
+    }
+
+    @Test fun sceneLightFormula() {
+        val sl = com.homecam.cam.core.SceneLight
+        // f/1.8, 1/30초, ISO 3200, 화면이 18% 회색: EV100 = log2(3.24×30) − log2(32) ≈ 1.6, lux ≈ 2.5 × 2^1.6 ≈ 7.6
+        val lux = sl.lux(33_333_333L, 3200, null, 1.8, sl.gamma(0.18))!!
+        assertEquals(7.6, lux, 0.1)
+        // 화면이 절반 밝기(선형)면 추정도 절반
+        assertEquals(lux / 2, sl.lux(33_333_333L, 3200, null, 1.8, sl.gamma(0.09))!!, 0.05)
+        // POST_RAW_SENSITIVITY_BOOST 200 = 감도 2배 → 절반
+        assertEquals(lux / 2, sl.lux(33_333_333L, 3200, 200, 1.8, sl.gamma(0.18))!!, 0.05)
+        // 조리개를 모르면 f/1.8로 본다
+        assertEquals(lux, sl.lux(33_333_333L, 3200, null, null, sl.gamma(0.18))!!, 0.01)
+        // 필요한 값이 없으면 null
+        assertNull(sl.lux(null, 3200, null, 1.8, 100.0))
+        assertNull(sl.lux(33_333_333L, null, null, 1.8, 100.0))
+        assertNull(sl.lux(33_333_333L, 3200, null, 1.8, null))
+        // 감마 왕복
+        assertEquals(0.18, sl.linear(sl.gamma(0.18)), 1e-9)
+    }
+
+    @Test fun sceneLightSameWithNightExposure() {
+        val sl = com.homecam.cam.core.SceneLight
+        // 낮(1/30초까지)과 야간(1/10초까지) 노출로 같은 장면을 재면 거의 같은 값이어야 켜짐·꺼짐을 되풀이하지 않는다
+        for (lux in listOf(0.5, 2.0, 4.9, 5.0, 10.0, 15.0, 50.0, 300.0)) {
+            val (dt, ds, dy) = simCamera(lux, 1 / 30.0)
+            val (nt, ns, ny) = simCamera(lux, 1 / 10.0)
+            val day = sl.lux(dt, ds, null, 1.8, dy)!!
+            val night = sl.lux(nt, ns, null, 1.8, ny)!!
+            assertEquals("lux $lux day", lux, day, lux * 0.06)
+            assertEquals("lux $lux night", lux, night, lux * 0.06)
+        }
+    }
+
+    @Test fun nightFeedbackDoesNotOscillate() {
+        val sl = com.homecam.cam.core.SceneLight
+        // 켜는 기준(5) 바로 아래 장면: 한 번 켜지고, 야간 노출로 바뀐 뒤에도 꺼지지 않는다
+        for ((lux, expectOn) in listOf(4.6 to true, 14.0 to false, 16.5 to false)) {
+            val s = com.homecam.cam.core.NightSwitch()
+            val meter = com.homecam.cam.core.LuxMeter()
+            var flips = 0
+            var active = false
+            for (sec in 0 until 600) {
+                // 1초에 10장
+                for (k in 0 until 10) {
+                    val (t, iso, y) = simCamera(lux, if (active) 1 / 10.0 else 1 / 30.0)
+                    meter.add(sec * 1000L + k * 100, sl.lux(t, iso, null, 1.8, y), true)
+                }
+                val now = sec * 1000L + 999
+                val st = s.update(now, "auto", meter.median(now)?.toFloat(), true, 5.0, 15.0, 30_000)
+                if (st.active != active) {
+                    flips++
+                    active = st.active
+                    meter.pauseUntil(now + 3_000)
+                }
+            }
+            assertEquals("lux $lux", if (expectOn) 1 else 0, flips)
+            assertEquals("lux $lux", expectOn, active)
+        }
+    }
+
+    @Test fun luxMeterMedianAndExclusions() {
+        val m = com.homecam.cam.core.LuxMeter(windowMs = 3_000, minSamples = 5)
+        // 표본이 모자라면 모름
+        repeat(4) { m.add(it * 100L, 10.0, true) }
+        assertNull(m.median(400))
+        // 불빛이 스친 한 장은 중앙값이 거른다
+        m.add(500, 500.0, true)
+        m.add(600, 10.0, true)
+        assertEquals(10.0, m.median(600)!!, 0.0)
+        // AE가 찾는 중인 프레임은 넣지 않는다
+        repeat(10) { m.add(700L + it, 999.0, false) }
+        assertEquals(10.0, m.median(800)!!, 0.0)
+        // 3초가 지난 값은 빠진다
+        assertNull(m.median(5_000))
+        // 전환 직후는 재지 않고 그 전 값도 버린다
+        repeat(5) { m.add(6_000L + it * 100, 20.0, true) }
+        m.pauseUntil(9_000)
+        assertNull(m.median(7_000))
+        repeat(5) { m.add(8_000L + it * 100, 20.0, true) }
+        assertNull(m.median(8_500))
+        repeat(5) { m.add(9_000L + it * 100, 30.0, true) }
+        assertEquals(30.0, m.median(9_500)!!, 0.0)
+        assertTrue(com.homecam.cam.core.LuxMeter.aeSettled(2))
+        assertTrue(com.homecam.cam.core.LuxMeter.aeSettled(4)) // 플래시 필요(노출 한계): 값은 쓴다
+        assertTrue(com.homecam.cam.core.LuxMeter.aeSettled(null))
+        assertFalse(com.homecam.cam.core.LuxMeter.aeSettled(1))
+    }
+
+    @Test fun luxPushGate() {
+        val g = com.homecam.cam.core.LuxPushGate()
+        g.sent(0, 10.0)
+        // 25% 미만 변화는 보내지 않음
+        assertFalse(g.shouldPush(5_000, 12.0))
+        // 25% 이상이면 보냄, 2초 안에는 다시 보내지 않음
+        assertTrue(g.shouldPush(5_000, 13.0))
+        assertFalse(g.shouldPush(6_000, 30.0))
+        assertTrue(g.shouldPush(7_000, 30.0))
+        // 아주 어두울 때는 기준이 최소 1 lux(0.25 lux 이상 바뀌어야 함): 0.2 → 0.4는 보내지 않음
+        g.sent(10_000, 0.2)
+        assertFalse(g.shouldPush(13_000, 0.4))
+        assertTrue(g.shouldPush(13_000, 0.6))
+        // 값이 생기거나 없어지면 보냄
+        assertTrue(g.shouldPush(16_000, null))
+        assertFalse(g.shouldPush(19_000, null))
+        assertTrue(g.shouldPush(21_000, 3.0))
+    }
+
+    @Test fun meanLumaSamplesGrid() {
+        val sl = com.homecam.cam.core.SceneLight
+        val w = 640; val h = 480; val stride = 704
+        val buf = java.nio.ByteBuffer.allocate(stride * h)
+        for (y in 0 until h) for (x in 0 until w) buf.put(y * stride + x, (if (x < w / 2) 40 else 200).toByte())
+        assertEquals(120.0, sl.meanLuma(buf, w, h, stride, 1)!!, 0.0)
+        assertEquals(0, buf.position())
+    }
+
     @Test fun nightRangeAndNoise() {
         val n = com.homecam.cam.core.Night
         val ranges = listOf(intArrayOf(15, 15), intArrayOf(24, 24), intArrayOf(7, 30), intArrayOf(10, 30), intArrayOf(15, 30), intArrayOf(30, 30))
