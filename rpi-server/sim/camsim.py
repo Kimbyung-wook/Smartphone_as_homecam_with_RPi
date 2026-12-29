@@ -35,6 +35,9 @@
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
   (허용 IP 밖 403 ip_not_allowed, 실패 누적 429 too_many_failures). null 이면 풀림
+- POST /sim/breath {"state"?: "MEASURING"|"MOVING"|"NO_SIGNAL"|"WARMUP"|null, "bpm"?: 숫자, "pause"?: bool}
+  시뮬레이터 전용: 호흡수 추정 흉내. 설정 breath_enabled 가 켜져 있으면 SSE "breath" 를 1초마다 보낸다
+  (켠 뒤 BREATH_WARMUP_S 동안 WARMUP, 그 뒤 MEASURING). state 로 상태를 고정(null 이면 풀림), pause 면 보내지 않음(끊김 흉내)
 - 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
 - 모든 요청에 X-Cam-Token
 
@@ -46,6 +49,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import queue
 import random
@@ -94,7 +98,11 @@ CONFIG_FIELDS = {
     "night_mode": ("off", None, None), "night_on_lux": (5, 0, 1000), "night_off_lux": (15, 0, 2000),
     "night_hold_s": (30, 5, 600),
     "night_source": ("camera", None, None),   # 조도 소스 camera(기본)/sensor
+    # 호흡수 추정(참고용): 기본 꺼짐. 영역은 분석 영상(640x480, 회전·반전 전) 기준 [x,y,w,h] 0~1, null 이면 화면 전체
+    "breath_enabled": (False, None, None), "breath_roi": (None, None, None),
 }
+BREATH_WARMUP_S = 5.0   # 실제 앱은 최소 15초. 시험이 빨리 끝나게 짧게
+BREATH_STATES = ("WARMUP", "MEASURING", "MOVING", "NO_SIGNAL")
 NIGHT_MODES = ("off", "on", "auto")
 NIGHT_SOURCES = ("camera", "sensor")
 NIGHT_MIN_FPS = 10   # 야간이면 프레임을 이만큼까지 낮춘다(가변)
@@ -205,6 +213,11 @@ def config_error(body: dict) -> str | None:
                 return f"not_number:{k}"
             if not lo <= v <= hi:
                 return f"out_of_range:{k}"
+        elif k == "breath_roi":
+            if v is not None and not (isinstance(v, list) and len(v) == 4
+                                      and all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1 for x in v)
+                                      and v[2] >= 0.05 and v[3] >= 0.05 and v[0] + v[2] <= 1 and v[1] + v[3] <= 1):
+                return "bad_roi:breath_roi"   # 앱(IFC-07)과 같은 코드
         elif k == "focus_af":
             if v not in FOCUS_AF:
                 return "bad_focus_af"
@@ -285,6 +298,75 @@ class FakeCamera:
         self.current: dict | None = None   # 진행 중 이벤트
         self.subscribers: set[queue.Queue] = set()
         self.seq = {"motion": 0, "sound": 0}
+        # 호흡수 추정 흉내: 켠 시각, 고정 상태, 보내기 멈춤, bpm
+        self.breath_since: float | None = None
+        self.breath_force: str | None = None
+        self.breath_pause = False
+        self.breath_bpm = 30.0
+        self.media_offset = False   # 켜면 실시간 fMP4 시각을 이 흉내를 켠 뒤 시간으로(실제 앱처럼 연결마다 같은 기준)
+        threading.Thread(target=self._breath_loop, name="sim-breath", daemon=True).start()
+
+    # ---- 호흡수 추정 흉내(SSE breath) ----
+    def breath_event(self, now: float | None = None) -> dict | None:
+        """지금 보낼 breath 이벤트(꺼져 있으면 None). 점은 영역(없으면 가운데) 안 격자, 오르내림은 대부분 세로"""
+        if not self.config.get("breath_enabled"):
+            return None
+        now = time.time() if now is None else now
+        if self.breath_since is None:
+            self.breath_since = now
+        st = self.breath_force or ("WARMUP" if now - self.breath_since < BREATH_WARMUP_S else "MEASURING")
+        roi = self.config.get("breath_roi")
+        x, y, w, h = roi if roi else (0.35, 0.35, 0.3, 0.3)
+        pts = [[round(x + w * (i + 0.5) / 4, 4), round(y + h * (j + 0.5) / 3, 4)] for j in range(3) for i in range(4)]
+        ev = {"ts_ms": int(now * 1000), "state": st, "bpm": None, "confidence": 0.0, "reason": None,
+              "region": list(roi) if roi else None, "points": pts, "vectors": [], "wave": None, "frame": [640, 480]}
+        if st == "MEASURING":
+            f = self.breath_bpm / 60.0
+            end = int(now * 1000) // 100 * 100
+            v = [round(math.sin(2 * math.pi * f * (end - (29 - i) * 100) / 1000), 3) for i in range(30)]
+            wave = {"end_ts_ms": end, "dt_ms": 100, "v": v}
+            if self.media_offset:   # 실시간 fMP4 와 같은 기준(camsim 은 저화질·고화질 모두 켠 뒤 시간이라 같은 값)
+                wave["end_media_us"] = wave["end_media_us_hq"] = int((end / 1000 - self.started) * 1e6)
+            ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave,
+                      vectors=[[round(0.15 * ((i % 4) - 1.5) / 1.5, 3), round(-0.4 - 0.6 * (j / 2), 3)]
+                               for j in range(3) for i in range(4)])
+        elif st == "MOVING":
+            ev["reason"] = "moving"
+        elif st == "NO_SIGNAL":
+            ev["reason"] = "no_periodic_motion"
+        else:
+            ev["reason"] = "collecting"
+        return ev
+
+    def _breath_loop(self):
+        was_on = False
+        while True:
+            time.sleep(1.0)
+            on = bool(self.config.get("breath_enabled"))
+            if was_on and not on:
+                self.breath_since = None
+                if not self.breath_pause:
+                    self.publish("breath", {"ts_ms": now_ms(), "state": "OFF"})   # 끈 순간 한 번
+            was_on = on
+            if on and not self.breath_pause:
+                ev = self.breath_event()
+                if ev:
+                    self.publish("breath", ev)
+
+    def breath_status(self) -> dict:
+        # IFC-05: 꺼져 있어도 키는 있고 값은 null·0. 화각 값은 카메라가 켜져 있으면 늘 있음
+        # 분석 영상(4:3, 센서 전체)이 저화질(3:2)·고화질(16:9) 영상 안의 어디인지: 둘 다 센서 가운데를 세로로 자름
+        on = bool(self.config.get("breath_enabled"))
+        st = "OFF"
+        if on:
+            ev = self.breath_event()
+            st = ev["state"] if ev else "OFF"
+        return {"breath_enabled": on, "breath_state": st,
+                "breath_ms_avg": 6.5 if on else None, "breath_ms_max": 14.0 if on else None,
+                "breath_busy_pct": 4.2 if on else None, "breath_frames": 300 if on else 0,
+                "breath_skipped": 0, "breath_skipped_total": 0, "breath_stabilization_off": ["video"] if on else [],
+                "breath_view": {"lq": [0, -0.0625, 1, 1.125], "hq": [0, -0.1667, 1, 1.3333]},
+                "stream_fov": {"analysis": [0, 0, 1, 1], "lq": [0, 0.0556, 1, 0.8889], "hq": [0, 0.125, 1, 0.75]}}
 
     def in_gap(self, t: int) -> bool:
         return any(a <= t < b for a, b in self.gaps)
@@ -336,6 +418,7 @@ class FakeCamera:
                 "update_state": self.update["state"],
                 "update_version": (self.update["offer"] or {}).get("version"),
                 "update_error": self.update["error"],
+                **self.breath_status(),
                 **self.lens_status()}
 
     def lens_status(self) -> dict:
@@ -544,6 +627,76 @@ class FakeCamera:
                 "-frag_duration", str(self.frag_ms * 1000), "pipe:1"]
 
 
+class TfdtShift:
+    """실시간 fMP4 의 조각 시각(tfdt)에 offset_s 를 더한다(--media-offset). ffmpeg 의 mp4 출력은 시작을 늘 0으로 맞추므로
+    (-output_ts_offset 가 tfdt 에 반영되지 않음) 상자를 읽으며 고친다. 크기는 그대로(32비트에 안 들어가면 고치지 않음)"""
+
+    def __init__(self, offset_s: float):
+        self.offset_s = offset_s
+        self.buf = bytearray()
+        self.scale: dict[int, int] = {}   # track_ID → timescale
+
+    @staticmethod
+    def _boxes(b, o: int, end: int):
+        while o + 8 <= end:
+            sz = int.from_bytes(b[o:o + 4], "big")
+            if sz < 8 or o + sz > end:
+                return
+            yield o, sz, bytes(b[o + 4:o + 8])
+            o += sz
+
+    def _moov(self, b, o, end):
+        for a, sz, t in self._boxes(b, o, end):
+            if t == b"trak":
+                tid = scale = None
+                for a2, sz2, t2 in self._boxes(b, a + 8, a + sz):
+                    if t2 == b"tkhd":
+                        tid = int.from_bytes(b[a2 + 20:a2 + 24] if b[a2 + 8] == 0 else b[a2 + 28:a2 + 32], "big")
+                    elif t2 == b"mdia":
+                        for a3, _sz3, t3 in self._boxes(b, a2 + 8, a2 + sz2):
+                            if t3 == b"mdhd":
+                                k = a3 + (20 if b[a3 + 8] == 0 else 28)
+                                scale = int.from_bytes(b[k:k + 4], "big")
+                if tid is not None and scale:
+                    self.scale[tid] = scale
+
+    def _moof(self, b, o, end):
+        for a, sz, t in self._boxes(b, o, end):
+            if t != b"traf":
+                continue
+            tid = None
+            for a2, _sz2, t2 in self._boxes(b, a + 8, a + sz):
+                if t2 == b"tfhd":
+                    tid = int.from_bytes(b[a2 + 12:a2 + 16], "big")
+                elif t2 == b"tfdt" and tid in self.scale:
+                    add = int(self.offset_s * self.scale[tid])
+                    if b[a2 + 8] == 1:
+                        v = int.from_bytes(b[a2 + 12:a2 + 20], "big") + add
+                        b[a2 + 12:a2 + 20] = v.to_bytes(8, "big")
+                    else:
+                        v = int.from_bytes(b[a2 + 12:a2 + 16], "big") + add
+                        if v < 2**32:
+                            b[a2 + 12:a2 + 16] = v.to_bytes(4, "big")
+
+    def feed(self, chunk: bytes) -> bytes:
+        self.buf.extend(chunk)
+        out, o, b = bytearray(), 0, self.buf
+        while o + 8 <= len(b):
+            sz = int.from_bytes(b[o:o + 4], "big")
+            if sz < 8:   # 모르는 형식: 그대로 흘려보낸다
+                out.extend(b[o:]); o = len(b); break
+            if o + sz > len(b):
+                break
+            t = bytes(b[o + 4:o + 8])
+            if t == b"moov":
+                self._moov(b, o + 8, o + sz)
+            elif t == b"moof":
+                self._moof(b, o + 8, o + sz)
+            out.extend(b[o:o + sz]); o += sz
+        del b[:o]
+        return bytes(out)
+
+
 def sim_version_code(v) -> int:
     m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v or "") if isinstance(v, str) else None
     if not m or int(m.group(2)) >= 100 or int(m.group(3)) >= 100:
@@ -704,6 +857,11 @@ def make_handler(cam: FakeCamera, token: str):
                 if "record_audio" in body:
                     print(f"[sim] 소리 녹음 = {'켬' if cam.config['record_audio'] else '끔(무음)'}")
                     cam.publish("status", cam.status())
+                if "breath_enabled" in body or "breath_roi" in body:
+                    print(f"[sim] 호흡수 추정 = {'켬' if cam.config['breath_enabled'] else '끔'}, 영역 {cam.config['breath_roi']}")
+                    if "breath_roi" in body:
+                        cam.breath_since = None   # 영역을 바꾸면 처음부터(실제 앱 reset)
+                    cam.publish("status", cam.status())
                 if "call_accept" in body:
                     print(f"[sim] 통화 받기 = {'켬' if cam.config['call_accept'] else '끔'}")
                     cam.publish("status", cam.status())
@@ -791,6 +949,19 @@ def make_handler(cam: FakeCamera, token: str):
                 SIM_LENSES[:] = [l for l in SIM_LENSES if l["id"] != body.get("id")]
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"lenses": SIM_LENSES})
+            if path == "/sim/breath" and isinstance(body, dict):
+                if "state" in body:
+                    if body["state"] is not None and body["state"] not in BREATH_STATES:
+                        return self.send_json(400, {"ok": False, "error": "bad_state"})
+                    cam.breath_force = body["state"]
+                if isinstance(body.get("bpm"), (int, float)) and 5 <= body["bpm"] <= 120:
+                    cam.breath_bpm = float(body["bpm"])
+                if isinstance(body.get("pause"), bool):
+                    cam.breath_pause = body["pause"]
+                ev = cam.breath_event()
+                if ev and not cam.breath_pause:
+                    cam.publish("breath", ev)   # 바뀐 상태를 바로 보낸다
+                return self.send_json(200, {"state": ev and ev["state"], "pause": cam.breath_pause})
             if path == "/sim/detect" and isinstance(body, dict) and body.get("kind") in ("motion", "sound"):
                 cam.detect(body["kind"])
                 cam.publish("status", cam.status())
@@ -877,11 +1048,14 @@ def make_handler(cam: FakeCamera, token: str):
             if cam.start_delay_ms:
                 time.sleep(cam.start_delay_ms / 1000)
             proc = subprocess.Popen(cam.live_cmd(q), stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+            shift = TfdtShift(time.time() - cam.started) if cam.media_offset else None
             try:
                 while True:
                     chunk = proc.stdout.read1(65536)
                     if not chunk:
                         break
+                    if shift:
+                        chunk = shift.feed(chunk)
                     self.wfile.write(chunk)
                     self.wfile.flush()
             except OSError:
@@ -964,6 +1138,8 @@ def main():
     ap.add_argument("--frag-ms", type=int, default=100, help="실시간 fMP4 조각 길이(ms). 실제 공기계 앱과 같은 0.1초가 기본")
     ap.add_argument("--start-delay-ms", type=int, default=0,
                     help="실시간 연결 뒤 첫 영상까지 기다리는 시간(ms). 실제 공기계(다음 키프레임까지 약 1초) 흉내")
+    ap.add_argument("--media-offset", action="store_true",
+                    help="실시간 fMP4 시각을 흉내를 켠 뒤 시간으로(실제 앱처럼). 호흡 물결의 end_media_us 도 같이 보낸다")
     args = ap.parse_args()
 
     cam_cfg = tomllib.loads(Path(args.config).read_text(encoding="utf-8")).get("camera", {})
@@ -974,6 +1150,7 @@ def main():
     cam = FakeCamera(args.hours, Path(args.cache), ffmpeg)
     cam.frag_ms = max(20, args.frag_ms)
     cam.start_delay_ms = max(0, args.start_delay_ms)
+    cam.media_offset = args.media_offset
     srv = ThreadingHTTPServer((u.hostname, u.port or 8090), make_handler(cam, token))
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()

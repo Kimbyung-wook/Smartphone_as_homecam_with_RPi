@@ -65,6 +65,7 @@ const camSel = {
     try { if (id) localStorage.setItem("homecam.cam", id); else localStorage.removeItem("homecam.cam"); } catch (_) { /* 기억 못 해도 동작 */ }
     lastState = null;
     detBadge.clear();   // 옛 공기계의 감지 배지를 바로 숨긴다
+    breathView.clear();
     timeline.reset();
     renderEventList();
     player.live();
@@ -349,6 +350,7 @@ const liveBeat = {
       if (s !== c.state) c.paint();
     }
     detBadge.render();   // 녹화 재생으로 가거나 공기계를 바꾸면 바로 숨긴다
+    breathView.tick();   // 호흡: 5초 넘게 새 값이 없으면 연결 끊김, 녹화 재생이면 숨김
     if (player.mode !== "live" || !player.labelLive) return;
     this.watch.poll();
     const s = this.calc();
@@ -1084,6 +1086,7 @@ async function pollState() {
     grid.sync(camSel.list);
     lastState = s;
     detBadge.set(s, want);
+    breathView.set(s.breath, want);
     role.apply(s);
     recMute.update();
     webBuild.check(s.web_build);
@@ -1499,6 +1502,7 @@ function renderStatus(s, sys) {
       opt("야간 모드", nightText(c)),
       opt("인코더(저화질 / 고화질)", encText(c)),
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
+      opt("호흡수 추정 처리", breathLoadText(c)),
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
@@ -1586,6 +1590,18 @@ function hubRejectText(r) {
   return `⚠ ${why} · ${fmtAgo(r.since_s)}부터${r.count > 1 ? ` · ${r.count}번` : ""}`;
 }
 // 허브는 5초마다 조회한다. 1분 넘게 없으면 경고
+// 호흡수 추정 처리 부담(IFC-05, 앞 10초 구간): 0.1초 분석 한 번의 평균·최대 처리 시간, 일한 비율, 넣은·건너뛴 프레임.
+// 꺼져 있으면(breath_enabled 거짓) 칸을 보이지 않는다. 값을 모르는 옛 앱도 마찬가지
+function breathLoadText(c) {
+  if (c.breath_enabled !== true) return null;
+  const n = (v, u) => (typeof v === "number" ? `${Math.round(v * 10) / 10}${u}` : null);
+  const t = [n(c.breath_ms_avg, "ms 평균"), n(c.breath_ms_max, "ms 최대"), n(c.breath_busy_pct, "% 사용"),
+             typeof c.breath_frames === "number" ? `${Math.round(c.breath_frames / 10)}fps` : null,
+             typeof c.breath_skipped === "number" ? `건너뜀 ${c.breath_skipped}${typeof c.breath_skipped_total === "number" ? ` (누적 ${c.breath_skipped_total})` : ""}` : null,
+             Array.isArray(c.breath_stabilization_off) && c.breath_stabilization_off.length
+               ? `손떨림 보정 끔: ${c.breath_stabilization_off.map((k) => ({ video: "영상", optical: "광학" }[k] || k)).join("·")}` : null];
+  return t.filter(Boolean).join(" · ") || "재는 중";
+}
 function hubPollText(s) {
   if (s == null) return "아직 없음";
   return s > 60 ? `⚠ ${fmtAgo(s)} (허브가 조회하지 않음)` : fmtAgo(s);
@@ -1791,6 +1807,10 @@ const SETTINGS = [
     ["끄는 밝기 (이상이 이어지면)", one("night_off_lux", 15, [2, 3, 5, 10, 15, 30, 50, 100], (v) => `${v} lux`,
       (v, c) => typeof c.nightOn !== "number" || v > c.nightOn)],
     ["유지 시간", one("night_hold_s", 30, [10, 30, 60, 300], secText)],
+  ]],
+  // 호흡수 추정(참고용, 공기계별 breath_enabled). 모르는 앱(옛 앱)이면 묶음이 나오지 않는다. 영역은 영상 위에서 그린다
+  ["호흡수 추정 (참고용)", [
+    ["breath_enabled", "호흡수 추정 켜기 (참고용, 의료기기 아님)"],
   ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],
@@ -2246,6 +2266,15 @@ async function loadSettings() {
                             "두 방식은 같은 곳에서도 숫자가 다릅니다. 조도 소스를 바꾸면 켜는·끄는 밝기도 위 값을 보고 다시 맞추세요"]) {
           const p = document.createElement("p"); p.className = "note"; p.textContent = text; fs.append(p);
         }
+      }
+    }
+    if (title === "호흡수 추정 (참고용)") {
+      // 켤 때 안내(늘 보임)
+      for (const [text, warn] of [["참고용 추정값이며 의료기기가 아닙니다. 무호흡을 알려 주지 않고, 알림도 보내지 않습니다", true],
+                                  ["공기계와 충전선은 아기 침대에서 떼어 벽이나 튼튼한 거치대에 두세요(침대에서 1m 이상). 아기에게 스티커나 물건을 붙이지 마세요", true],
+                                  ["켜면 실시간 화면에 고른 점과 영역이 보입니다. 점이 가슴·배에 있는지 확인하고, 아니면 영상 위에서 영역을 그리세요", false]]) {
+        const p = document.createElement("p"); p.className = warn ? "note warn breath-warn" : "note"; p.textContent = text;
+        fs.append(p);
       }
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
@@ -2718,6 +2747,259 @@ document.addEventListener("keydown", (e) => {
   else if (k === "f") { e.preventDefault(); bigView.toggleFull(); }
   else if (k === "escape" && bigView.pseudo) bigView.exitPseudo(false);
 });
+// ---------------- 호흡수 추정(참고용, 관리자 상태 breath) ----------------
+// 의료기기가 아니다. "정상·안전·확인됨" 같은 말과 초록색 안심 표시를 쓰지 않는다. MEASURING 이 아니면 숫자·화살표·물결을 바로 지운다.
+// 좌표는 분석 영상(0~1, 회전·반전 전) 기준. 분석 영상 → 보는 영상(저화질·고화질) 은 공기계 상태 breath_view(없으면 같은 범위로 봄),
+// 보는 영상 → 화면 은 초점 지점과 같은 계산(frameToView). 90°·270° 전체 보기 canvas 면 canvas 상자를 기준으로 한다.
+// 물결 시각 맞추기: wave.end_media_us(실시간 fMP4 와 같은 시간 기준)가 있으면 지금 보이는 프레임 시각에 정확히 맞추고,
+// 없으면 "받은 뒤 지난 시간 + 버퍼 길이 + BREATH_PIPE_S" 로 어림한다(어긋남은 그만큼 생길 수 있음)
+// 보이는 프레임 시각의 표본이 없으면(물결 끝보다 새 프레임 등) 물결을 이어 그리지 않는다. 주기 반복이나 bpm 으로 움직임을 만들지 않고,
+// 점·영역만 제자리에 두고 화살표와 움직이는 점을 숨긴다. 화면에서 움직이는 것은 모두 실제로 잰 표본이다(PM 결정)
+// 맞춘 비율(값은 빼고 비율만)은 웹 진단(/api/diag, stage "breath")으로 10분마다·화면을 떠날 때 남긴다
+const BREATH_STALE_MS = 5000, BREATH_PIPE_S = 0.4, BREATH_ARROW_PX = 22;
+const BREATH_TEXT = { WARMUP: "측정 준비 중", MOVING: "움직임 감지, 측정 멈춤", NO_SIGNAL: "측정 불가, 직접 확인",
+                      OFFLINE: "연결 끊김, 직접 확인" };
+const breathView = {
+  b: null, sel: null, at: 0, raf: 0, drawing: null, sync: "none",
+  stat: { ok: 0, miss: 0, t0: performance.now() },   // 물결을 그리려던 프레임 중 보이는 시각의 표본이 있던(ok)·없던(miss) 수
+  show: (() => { try { return localStorage.getItem("homecam.breathShow") !== "0"; } catch (_) { return true; } })(),
+  set(b, sel) {
+    if (b === undefined) { this.clear(); return; }   // 손님(값 없음)
+    this.b = b; this.sel = sel; this.at = performance.now();
+    this.tick();
+  },
+  clear() { this.b = null; this.tick(); },
+  // 지금 보일 상태: 값이 없거나 OFF 면 null. 받은 뒤 5초 넘게 새 값이 없으면 OFFLINE(서버와 같은 규칙)
+  cur() {
+    const b = this.b;
+    if (!b || b.state === "OFF" || this.sel !== camSel.id || player.mode !== "live") return null;
+    if (b.state === "OFFLINE" || (b.age_ms || 0) + (performance.now() - this.at) > BREATH_STALE_MS) return { state: "OFFLINE" };
+    return b;
+  },
+  tick() {
+    const c = this.cur(), panel = $("breath-panel");
+    panel.hidden = !c;
+    $("breath-roi").hidden = !c || !!this.drawing;
+    $("breath-roi-clear").hidden = !c || !!this.drawing;
+    $("breath-show").setAttribute("aria-pressed", String(this.show));
+    if (!c && this.drawing) this.stopDraw();
+    if (c) {
+      const t = c.state === "MEASURING" && typeof c.bpm === "number" ? `추정 분당 ${Math.round(c.bpm)}회` : BREATH_TEXT[c.state] || "";
+      setText($("breath-text"), `호흡 · ${t}`);
+    }
+    const anim = !!c && (this.drawing || (this.show && Array.isArray(c.points) && c.points.length));
+    if (anim && !this.raf) this.raf = requestAnimationFrame(() => this.frame());
+    if (!anim) this.wipe();
+    $("breath-wave-row").hidden = !(c && c.state === "MEASURING" && c.wave && c.wave.v?.length);
+  },
+  wipe() {
+    if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+    const l = $("breath-layer"); l.getContext("2d").clearRect(0, 0, l.width, l.height);
+  },
+  // 보는 영상 상자: 가운데(화면 px)와 frameToView 에 줄 크기. 모르면 null
+  geo() {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return null;
+    const base = { vw, vh, rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy };
+    if (canvasView.on && canvasView.draws > 0 && canvasView.el) {   // 90°·270° 전체 보기: 돌린 그림을 담은 canvas
+      const r = canvasView.el.getBoundingClientRect();
+      return { ...base, cx: r.left + r.width / 2, cy: r.top + r.height / 2, W: r.height, H: r.width };
+    }
+    const W = video.offsetWidth, H = video.offsetHeight, r = video.getBoundingClientRect();
+    if (!W || !H) return null;
+    return { ...base, cx: r.left + r.width / 2, cy: r.top + r.height / 2, W, H };
+  },
+  viewRect() {   // 분석 영상이 보는 영상 안의 어디인지 [x,y,w,h](0~1 기준, 밖으로 나갈 수 있음)
+    const r = lastState?.camera?.breath_view?.[player.liveQ];
+    return Array.isArray(r) && r.length === 4 && r.every((v) => typeof v === "number") && r[2] > 0 && r[3] > 0 ? r : [0, 0, 1, 1];
+  },
+  // 분석 좌표 → 틀(player) 안 px. 보는 영상에서 잘린 곳이면 null
+  toPx(x, y, g, pr) {
+    const v = this.viewRect(), sx = v[0] + x * v[2], sy = v[1] + y * v[3];
+    if (sx < 0 || sx > 1 || sy < 0 || sy > 1) return null;
+    const d = frameToView(sx, sy, g);
+    return { x: g.cx + d.dx - pr.left, y: g.cy + d.dy - pr.top };
+  },
+  // 화면 점 → 분석 좌표(0~1로 자름). 영역 그리기용
+  fromScreen(cx, cy, g) {
+    const a = (-g.rot * Math.PI) / 180, x0 = (cx - g.cx) * g.fx, y0 = (cy - g.cy) * g.fy;
+    const lx = x0 * Math.cos(a) - y0 * Math.sin(a), ly = x0 * Math.sin(a) + y0 * Math.cos(a);
+    const s = Math.min(g.W / g.vw, g.H / g.vh), v = this.viewRect();
+    const sx = lx / (g.vw * s) + 0.5, sy = ly / (g.vh * s) + 0.5;
+    const clip = (t) => Math.min(1, Math.max(0, t));
+    return { x: clip((sx - v[0]) / v[2]), y: clip((sy - v[1]) / v[3]) };
+  },
+  // 지금 보이는 프레임 시각의 물결 값(-1~1). 시각을 맞출 수 없으면 null
+  waveAt() {
+    const c = this.cur(), w = c && c.wave;
+    if (!w || !Array.isArray(w.v) || !w.v.length) return null;
+    const n = w.v.length, dt = (w.dt_ms || 100) / 1000;
+    let lagS;   // wave 끝에서 지금 보이는 프레임까지(초, +면 끝보다 뒤)
+    const t0 = typeof diag.info.tsStart === "number" ? diag.info.tsStart : 0;
+    // 저화질·고화질 실시간은 시각 기준점이 달라(스트림마다 첫 키프레임이 0) 보는 화질의 값을 쓴다
+    const media = player.liveQ === "hq" ? w.end_media_us_hq : w.end_media_us;
+    if (typeof media === "number" && video.readyState >= 2) {
+      this.sync = "media";
+      lagS = video.currentTime + t0 - media / 1e6;
+    } else {
+      this.sync = "estimate";
+      const b = video.buffered, ahead = b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0;
+      const camNow = c.ts_ms + (c.age_ms || 0) + (performance.now() - this.at);
+      lagS = (camNow - w.end_ts_ms) / 1000 - ahead - BREATH_PIPE_S;
+    }
+    const i = n - 1 + lagS / dt;
+    this.offS = i < 0 ? i * dt : i > n - 1 ? (i - n + 1) * dt : 0;   // 물결 범위 밖으로 어긋난 정도(초)
+    if (i < -0.5 || i > n - 0.5) return null;   // 표본 반 칸(0.05초) 넘게 범위 밖: 그 시각의 표본이 없음
+    const k = Math.min(n - 1, Math.max(0, i)), a = Math.floor(k), f = k - a;
+    this.idx = k;
+    return w.v[a] + (w.v[Math.min(n - 1, a + 1)] - w.v[a]) * f;
+  },
+  frame() {
+    this.raf = 0;
+    const c = this.cur(), l = $("breath-layer"), pr = playerEl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    const W = Math.round(pr.width * dpr), H = Math.round(pr.height * dpr);
+    if (l.width !== W) l.width = W;
+    if (l.height !== H) l.height = H;
+    const x = l.getContext("2d");
+    x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); x.scale(dpr, dpr);
+    const g = this.geo();
+    // 영상이 멈췄거나 아직 첫 프레임 전이면 그리지 않는다(멈춘 화면 위에 움직이는 표시를 두지 않음)
+    const live = c && g && liveBeat.watch && liveBeat.watch.state() === "ok";
+    if (live && this.drawing && this.drawing.b) {   // 그리는 중인 영역
+      const d = this.drawing;
+      x.strokeStyle = "#ffd25a"; x.lineWidth = 2; x.setLineDash([6, 4]);
+      x.strokeRect(Math.min(d.a.x, d.b.x) - pr.left, Math.min(d.a.y, d.b.y) - pr.top, Math.abs(d.b.x - d.a.x), Math.abs(d.b.y - d.a.y));
+    }
+    if (live && this.show && !this.drawing) {
+      if (Array.isArray(c.region)) {   // 영역: 네 모서리를 이어 그린다(돌리면 사각형도 돈다)
+        const [rx, ry, rw, rh] = c.region;
+        const q = [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(([a, b]) => this.toPx(a, b, g, pr));
+        if (q.every(Boolean)) {
+          x.strokeStyle = "rgba(255,255,255,.8)"; x.lineWidth = 1.5; x.setLineDash([5, 4]);
+          x.beginPath(); q.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.closePath(); x.stroke();
+        }
+      }
+      x.setLineDash([]);
+      const m = c.state === "MEASURING" ? this.waveAt() : null;
+      // 보이는 시각의 표본이 없으면 화살표·움직이는 점을 그리지 않는다(점만 제자리에)
+      const want = c.state === "MEASURING" && Array.isArray(c.vectors) && c.vectors.length > 0 && !!c.wave;
+      if (want) this.stat[m !== null ? "ok" : "miss"]++;
+      const vec = want && m !== null ? c.vectors : [];
+      c.points.forEach((pt, i) => {
+        const p = this.toPx(pt[0], pt[1], g, pr);
+        if (!p) return;
+        const v = vec[i];
+        if (v) {   // 오르내림(확대 표시): 화살표는 움직이는 방향과 크기, 점은 물결에 맞춰 그 위를 오간다
+          const e = this.toPx(Math.min(1, Math.max(0, pt[0] + v[0] * 0.05)), Math.min(1, Math.max(0, pt[1] + v[1] * 0.05)), g, pr);
+          if (e) {
+            const dx = e.x - p.x, dy = e.y - p.y, len = Math.hypot(dx, dy) || 1;
+            const k = (BREATH_ARROW_PX * Math.hypot(v[0], v[1])) / len, ux = dx * k, uy = dy * k;
+            x.strokeStyle = "rgba(255,210,90,.55)"; x.lineWidth = 2;
+            x.beginPath(); x.moveTo(p.x - ux, p.y - uy); x.lineTo(p.x + ux, p.y + uy); x.stroke();
+            const hx = p.x + ux, hy = p.y + uy, an = Math.atan2(uy, ux);
+            x.beginPath(); x.moveTo(hx, hy);
+            x.lineTo(hx - 6 * Math.cos(an - 0.5), hy - 6 * Math.sin(an - 0.5));
+            x.lineTo(hx - 6 * Math.cos(an + 0.5), hy - 6 * Math.sin(an + 0.5)); x.closePath();
+            x.fillStyle = "rgba(255,210,90,.75)"; x.fill();
+            x.fillStyle = "#ffd25a"; x.beginPath(); x.arc(p.x + ux * m, p.y + uy * m, 3.5, 0, Math.PI * 2); x.fill();
+            return;
+          }
+        }
+        x.fillStyle = "#fff"; x.strokeStyle = "rgba(0,0,0,.6)"; x.lineWidth = 1;
+        x.beginPath(); x.arc(p.x, p.y, 2.5, 0, Math.PI * 2); x.fill(); x.stroke();
+      });
+    }
+    this.drawWave(c);
+    if (c && (this.drawing || (this.show && c.points?.length))) this.raf = requestAnimationFrame(() => this.frame());
+  },
+  drawWave(c) {   // 작은 물결 그래프(최근 3초)와 지금 보이는 프레임 자리
+    const cv = $("breath-wave"), w = c && c.state === "MEASURING" ? c.wave : null;
+    const x = cv.getContext("2d"); x.clearRect(0, 0, cv.width, cv.height);
+    if (!w || !w.v?.length) return;
+    const n = w.v.length, H = cv.height, Wd = cv.width;
+    x.strokeStyle = "#ffd25a"; x.lineWidth = 1.5; x.beginPath();
+    w.v.forEach((v, i) => { const px = (i / Math.max(1, n - 1)) * (Wd - 2) + 1, py = H / 2 - v * (H / 2 - 2); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.stroke();
+    if (this.waveAt() === null) return;
+    const px = (this.idx / Math.max(1, n - 1)) * (Wd - 2) + 1;   // 지금 보이는 프레임의 자리
+    x.strokeStyle = "rgba(255,255,255,.8)"; x.lineWidth = 1;
+    x.beginPath(); x.moveTo(px, 1); x.lineTo(px, H - 1); x.stroke();
+  },
+  // 웹 진단: 물결을 맞춘 비율만(호흡수·점·물결 값은 넣지 않음). 센 것이 없으면 보내지 않는다
+  report(why) {
+    const { ok, miss, t0 } = this.stat, n = ok + miss;
+    this.stat = { ok: 0, miss: 0, t0: performance.now() };
+    if (!n) return;
+    const data = JSON.stringify({ stage: "breath", why, ua: navigator.userAgent.slice(0, 200),
+      breath_sync: { ok_pct: Math.round((ok / n) * 1000) / 10, frames: n, secs: Math.round((performance.now() - t0) / 1000),
+                     q: player.liveQ, src: this.sync } });
+    const blob = new Blob([data], { type: "application/json" });
+    if (!(navigator.sendBeacon && navigator.sendBeacon("/api/diag", blob))) {
+      fetch("/api/diag", { method: "POST", credentials: "same-origin", keepalive: true,
+        headers: { "Content-Type": "application/json" }, body: data }).catch(() => {});
+    }
+  },
+  toggleShow() {
+    this.show = !this.show;
+    try { localStorage.setItem("homecam.breathShow", this.show ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ }
+    this.tick();
+  },
+  // 영역 그리기: 버튼을 누른 뒤 영상 위를 끌어 사각형을 정한다. 놓으면 공기계 설정 breath_roi 로 보낸다
+  startDraw() {
+    if (!this.cur()) return;
+    this.drawing = { a: null, b: null };
+    playerEl.classList.add("breath-draw");
+    focusPick.hint("측정할 곳(가슴·배)을 영상에서 끌어 사각형으로 그리세요 (Esc 취소)");
+    this.tick();
+  },
+  stopDraw() {
+    this.drawing = null; playerEl.classList.remove("breath-draw");
+    this.tick();
+  },
+  async sendRoi(roi) {
+    const send = async () => {
+      const cfg = await apiJson("/api/config");
+      return apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: cfg.version, breath_roi: roi }) });
+    };
+    try {
+      try { await send(); } catch (err) { if (err.status !== 409) throw err; await send(); }
+      focusPick.hint(roi ? "측정 영역을 정했습니다. 다시 재기 시작합니다" : "측정 영역을 지웠습니다(화면 전체에서 고름)", 3000);
+      pollState();
+    } catch (err) {
+      if (err.message !== "login") focusPick.hint(`바꾸지 못했습니다: ${err.code || err.message}`, 5000);
+    }
+  },
+};
+playerEl.addEventListener("pointerdown", (e) => {
+  const d = breathView.drawing;
+  if (!d || e.target.closest("button")) return;
+  e.preventDefault(); e.stopPropagation();
+  d.a = { x: e.clientX, y: e.clientY }; d.b = { ...d.a };
+  playerEl.setPointerCapture?.(e.pointerId);
+}, true);
+playerEl.addEventListener("pointermove", (e) => { const d = breathView.drawing; if (d && d.a) d.b = { x: e.clientX, y: e.clientY }; }, true);
+playerEl.addEventListener("pointerup", (e) => {
+  const d = breathView.drawing;
+  if (!d || !d.a) return;
+  e.preventDefault(); e.stopPropagation();
+  const g = breathView.geo();
+  breathView.stopDraw(); focusPick.hint("");
+  if (!g) return;
+  const p = breathView.fromScreen(d.a.x, d.a.y, g), q = breathView.fromScreen(e.clientX, e.clientY, g);
+  const r4 = (t) => Math.round(t * 10000) / 10000;
+  const x0 = Math.min(p.x, q.x), y0 = Math.min(p.y, q.y), w = Math.abs(q.x - p.x), h = Math.abs(q.y - p.y);
+  if (w < 0.05 || h < 0.05) { focusPick.hint("영역이 너무 작습니다. 다시 그리세요", 3000); return; }
+  breathView.sendRoi([r4(x0), r4(y0), r4(Math.min(w, 1 - x0)), r4(Math.min(h, 1 - y0))]);
+}, true);
+playerEl.addEventListener("click", (e) => { if (breathView.drawing && !e.target.closest("button")) { e.preventDefault(); e.stopPropagation(); } }, true);
+playerEl.addEventListener("dblclick", (e) => { if (breathView.drawing) { e.preventDefault(); e.stopPropagation(); } }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && breathView.drawing) { breathView.stopDraw(); focusPick.hint(""); } });
+$("breath-show").addEventListener("click", () => breathView.toggleShow());
+setInterval(() => breathView.report("interval"), 10 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (document.hidden) breathView.report("leave"); });
+$("breath-roi").addEventListener("click", () => (breathView.drawing ? breathView.stopDraw() : breathView.startDraw()));
+$("breath-roi-clear").addEventListener("click", () => breathView.sendRoi(null));
 // 시네마 뷰 높이 계산에 쓰는 위 막대·아래 탭 높이(영상이 그 사이에 다 보이게)
 function measureTop() {
   const st = document.documentElement.style;

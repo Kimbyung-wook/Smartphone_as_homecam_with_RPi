@@ -397,3 +397,6 @@ class CameraEvents:
             self._status_changed()
         elif event == "access":
             self._access(obj)
+        elif event == "breath":
+            # 호흡수 추정(참고용): 형식·범위를 검사해 최신 값만 메모리에 둔다. 값은 로그에 남기지 않는다
+            self.state.camera.breath.update(obj)

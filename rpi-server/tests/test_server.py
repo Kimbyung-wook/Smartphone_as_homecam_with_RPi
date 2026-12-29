@@ -13,6 +13,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from homecam import breath as breath_mod
 from homecam.auth import hash_password
 from homecam.config import CameraConfig, Config
 from homecam.server import App, make_server
@@ -1240,6 +1241,114 @@ class PasswordChangeAuditTest(unittest.TestCase):
                 self.start_app(d, "w1", "")
             self.assertTrue(any("passwords.sha256" in m and "쓰지 못했습니다" in m for m in cm.output))
             self.assertFalse(any("w1" in m for m in cm.output))
+
+
+class BreathTest(unittest.TestCase):
+    """호흡수 추정(참고용): 관리자 상태에만, 손님·허브·긴 조회 tag 에는 없음. camsim breath 이벤트로 끝까지"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.fake = camsim.FakeCamera(1, Path(cls.tmp.name), FFMPEG)
+        cam_srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(cls.fake, CAM_TOKEN))
+        cam_srv.daemon_threads = True
+        cam_port = start(cam_srv)
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=f"http://127.0.0.1:{cam_port}")
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+        cls.app.start()
+        assert wait_for(lambda: cls.app.events.connected), "이벤트 스트림 연결 안 됨"
+
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+
+    def setUp(self):
+        self.old_warm, self.old_stale = camsim.BREATH_WARMUP_S, breath_mod.STALE_S
+        camsim.BREATH_WARMUP_S = 1.0
+        self.fake.breath_force, self.fake.breath_pause = None, False
+
+    def tearDown(self):
+        camsim.BREATH_WARMUP_S, breath_mod.STALE_S = self.old_warm, self.old_stale
+        self.fake.breath_force, self.fake.breath_pause = None, False
+        ck = self.login()
+        self.req("PUT", "/api/config", {"breath_enabled": False, "breath_roi": None}, headers=ck)
+        self.app.state.camera.breath.clear()
+
+    def test_old_app_has_no_breath(self):
+        self.app.state.camera.breath.clear()
+        j = self.req("GET", "/api/state", headers=self.login())[1]
+        self.assertIn("breath", j)
+        self.assertIsNone(j["breath"])                    # 이벤트를 보낸 적 없음: 화면은 지금과 같다
+        self.assertIs(j["camera"].get("breath_enabled"), False)   # 새 앱은 꺼져 있어도 키를 보냄(값은 거짓·null)
+        self.assertIsNone(j["camera"].get("breath_ms_avg"))
+
+    def test_admin_only_not_guest_or_hub(self):
+        hub0 = self.req("GET", "/hub/status")[1]
+        self.app.events.handle("breath", json.dumps({
+            "ts_ms": int(time.time() * 1000), "state": "MEASURING", "bpm": 33.0, "confidence": 0.7, "reason": None,
+            "region": [0.4, 0.3, 0.2, 0.2], "points": [[0.45, 0.35]], "vectors": [[0, -1]],
+            "wave": {"end_ts_ms": int(time.time() * 1000), "dt_ms": 100, "v": [0.1, 0.2]}, "frame": [640, 480]}))
+        j = self.req("GET", "/api/state", headers=self.login())[1]
+        self.assertEqual((j["breath"]["state"], j["breath"]["bpm"]), ("MEASURING", 33.0))
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertNotIn("breath", g)
+        self.assertFalse([k for k in g["camera"] if k.startswith("breath") or k == "stream_fov"])
+        for c in g["cams"]:
+            self.assertFalse([k for k in c if "breath" in k])
+        hub = self.req("GET", "/hub/status")[1]
+        self.assertFalse([k for k in hub if "breath" in k])
+        self.assertEqual(hub["tag"], hub0["tag"])        # 호흡 값은 긴 조회 tag 를 바꾸지 않는다
+        # 틀린 값은 버린다(옛 값 그대로)
+        self.app.events.handle("breath", json.dumps({"ts_ms": 1, "state": "MEASURING", "bpm": 999}))
+        self.assertEqual(self.req("GET", "/api/state", headers=self.login())[1]["breath"]["bpm"], 33.0)
+
+    def test_camsim_flow(self):
+        """켜기 → WARMUP → MEASURING(bpm·물결·화살표) → 상태 바뀜 → 끊김 OFFLINE → 끄기 OFF. 처리 시간 값도 관리자 상태에"""
+        ck = self.login()
+        st = lambda: self.req("GET", "/api/state", headers=ck)[1]
+        b = lambda: st()["breath"] or {}
+        s, cfg, _ = self.req("PUT", "/api/config", {"breath_enabled": True}, headers=ck)
+        self.assertEqual((s, cfg["breath_enabled"]), (200, True))
+        self.assertTrue(wait_for(lambda: b().get("state") == "WARMUP", 4))
+        self.assertNotIn("bpm", b())
+        self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
+        m = b()
+        self.assertEqual((m["bpm"], len(m["wave"]["v"]), len(m["vectors"]), len(m["points"]), m["frame"]),
+                         (30.0, 30, 12, 12, [640, 480]))
+        self.assertTrue(wait_for(lambda: isinstance(st()["camera"].get("breath_ms_avg"), (int, float)), 3))
+        cam = st()["camera"]
+        self.assertIn("lq", cam["breath_view"])
+        self.assertIs(cam["breath_enabled"], True)
+        self.assertIn(cam["breath_state"], ("WARMUP", "MEASURING"))   # 상태(status)는 켤 때와 10초마다 오므로 켤 때 값일 수 있음
+        self.assertIn("analysis", cam["stream_fov"])
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertNotIn("breath", g)
+        self.assertFalse([k for k in g["camera"] if k.startswith("breath") or k == "stream_fov"])
+        # 영역을 정하면 그 안에서 고른다
+        s, _, _ = self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, headers=ck)
+        self.assertEqual(s, 200)
+        self.assertTrue(wait_for(lambda: b().get("region") == [0.1, 0.1, 0.3, 0.3], 3))
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.9, 0.1, 0.3, 0.3]}, headers=ck)[0], 400)
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.04, 0.3]}, headers=ck)[0], 400)
+        # 상태를 바꾸면 숫자가 바로 빠진다
+        self.fake.breath_force = "MOVING"
+        self.assertTrue(wait_for(lambda: b().get("state") == "MOVING", 3))
+        self.assertFalse({"bpm", "wave", "vectors"} & set(b()))
+        # 끊김: 새 값이 STALE_S 넘게 없으면 OFFLINE(숫자·점 없음)
+        breath_mod.STALE_S = 1.0
+        self.fake.breath_pause = True
+        self.assertTrue(wait_for(lambda: b().get("state") == "OFFLINE", 4))
+        self.assertLessEqual(set(b()), {"state", "ts_ms", "age_ms"})
+        self.fake.breath_pause, self.fake.breath_force = False, None
+        self.assertTrue(wait_for(lambda: b().get("state") in ("WARMUP", "MEASURING"), 4))
+        # 끄면 OFF 한 번, 그 뒤 처리 시간 값도 빠진다
+        self.req("PUT", "/api/config", {"breath_enabled": False}, headers=ck)
+        self.assertTrue(wait_for(lambda: b().get("state") == "OFF", 4))
+        self.assertTrue(wait_for(lambda: st()["camera"].get("breath_enabled") is False
+                                 and st()["camera"].get("breath_ms_avg") is None, 3))
 
 
 class HubWaitTest(unittest.TestCase):

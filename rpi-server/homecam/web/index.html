@@ -36,6 +36,18 @@
         <button type="button" class="vbtn" id="btn-cinema" aria-pressed="false" aria-label="시네마 뷰 (t)" title="시네마 뷰 (t)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/></svg></button>
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
+      <!-- 호흡수 추정(참고용, 관리자): 고른 점·영역·오르내림 화살표를 영상 위에 그린다. 영상과 함께 돌리지 않고 좌표를 맞춰 그린다 -->
+      <canvas class="breath-layer" id="breath-layer" aria-hidden="true"></canvas>
+      <div class="breath-panel" id="breath-panel" hidden>
+        <div class="breath-text" id="breath-text" role="status" aria-live="polite"></div>
+        <div class="breath-wave-row" id="breath-wave-row" hidden><canvas id="breath-wave" width="120" height="26" aria-hidden="true"></canvas><span>오르내림(확대 표시)</span></div>
+        <p class="breath-note">참고용, 의료기기 아님 · 표시된 점이 가슴·배에 있는지 확인하세요</p>
+        <div class="breath-btns">
+          <button type="button" id="breath-show" aria-pressed="true">점 표시</button>
+          <button type="button" id="breath-roi">영역 그리기</button>
+          <button type="button" id="breath-roi-clear" hidden>영역 지우기</button>
+        </div>
+      </div>
       <div class="label live wait" id="label" role="status"><span class="beat" aria-hidden="true"></span><span id="label-text">실시간</span><span id="label-clock" aria-hidden="true"></span></div>
       <!-- 감지 배지: 보고 있는 공기계가 감지 중일 때만(실시간, 관리자). 왼쪽 위 표시 밑 -->
       <div class="det-badges" id="det-badges" aria-live="polite" hidden><span class="det-badge motion" id="det-motion" hidden>움직임</span><span class="det-badge sound" id="det-sound" hidden>소리</span></div>

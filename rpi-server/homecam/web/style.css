@@ -147,6 +147,22 @@ body.pseudo-full-on { overflow: hidden; }
   .det-badge:not([hidden]) { animation: det-in .25s ease-out; }
   @keyframes det-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 }
+/* 호흡수 추정(참고용): 점·영역·화살표 층은 틀 전체를 덮고 누르기를 막지 않는다. 안심을 주는 초록색은 쓰지 않는다 */
+.player .breath-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+.player.breath-draw { cursor: crosshair; outline: 2px dashed #ffd25a; outline-offset: -2px; }
+.player.breath-draw .breath-layer { pointer-events: none; }
+.breath-panel {
+  position: absolute; left: 10px; bottom: 54px; z-index: 2; max-width: min(320px, calc(100% - 20px));
+  background: rgba(0,0,0,.62); color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 12px;
+}
+.breath-panel[hidden], .breath-wave-row[hidden], .breath-btns button[hidden] { display: none; }
+.breath-text { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.breath-note { margin: 3px 0 0; color: #ffd25a; font-size: 11.5px; line-height: 1.35; }
+.breath-wave-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: #ddd; font-size: 11px; }
+.breath-wave-row canvas { width: 120px; height: 26px; background: rgba(255,255,255,.08); border-radius: 3px; }
+.breath-btns { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+.breath-btns button { min-height: 28px; padding: 2px 8px; font-size: 12px; background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
+.breath-btns button[aria-pressed="true"] { background: rgba(255,255,255,.85); color: #000; }
 .grid .cell-det { position: absolute; left: 6px; top: 30px; display: flex; gap: 4px; pointer-events: none; }
 .grid .cell-det .det-badge { font-size: 11px; padding: 1px 6px 1px 5px; border-left-width: 3px; gap: 4px; }
 .grid .cell-det .det-badge::before { width: 6px; height: 6px; }

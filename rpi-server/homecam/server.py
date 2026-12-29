@@ -842,7 +842,9 @@ class Handler(BaseHTTPRequestHandler):
                     **role, "cam": u.id, "view": view, "web_build": app.web_build, "camera_ok": st["camera_ok"],
                     "cams": [{k: c[k] for k in GUEST_CAMS_KEYS} for c in self.cams()],
                     "camera": {k: st["camera"][k] for k in GUEST_CAMERA_KEYS if k in st["camera"]}})
+            # breath: 호흡수 추정(참고용, 관리자만). 앱이 보낸 적 없으면 null. 5초 넘게 새 값이 없으면 OFFLINE
             return self.send_json(200, {**st, **role, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
+                                        "breath": u.state.camera.breath.view(),
                                         "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,
                                         "cam_reject": u.cam.reject_info(),
                                         "hub_reject": app.hub_rejects.info()})

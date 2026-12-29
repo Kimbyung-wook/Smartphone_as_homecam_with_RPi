@@ -13,6 +13,8 @@ import threading
 import time
 from collections import deque
 
+from .breath import BreathLink
+
 log = logging.getLogger(__name__)
 
 KINDS = ("motion", "sound")
@@ -64,8 +66,10 @@ class CameraLink:
         self.last_seen: float | None = None
         self.info: dict = {}
         self.on_up = None   # 끊김·모름 → 연결로 바뀔 때 부른다(허브 기다리기를 깨움). State 가 넣는다
+        self.breath = BreathLink(clock)   # 호흡수 추정 최신 값(메모리만, 관리자 웹에만)
 
     def seen(self):
+        """공기계 소식을 받음. State.lock 밖에서만 부른다(on_up 이 State.lock 을 잡으므로, 안에서 부르면 멈춘다. LPS-03)"""
         now = self.clock()
         was = self.last_seen is not None and now - self.last_seen <= self.offline_after_s
         self.last_seen = now
@@ -117,6 +121,10 @@ CAMERA_INFO_KEYS = (
     "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
     # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
     "focus_af", "focus_diag", "record_audio",
+    # 호흡수 추정 처리 부담(앱 담당과 맞춤, 켜져 있을 때만): 프레임 하나 평균·최대 ms, 넣은 프레임/초, 넘긴 프레임 수,
+    # 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq":[x,y,w,h], "hq":[...]}
+    "breath_enabled", "breath_state", "breath_ms_avg", "breath_ms_max", "breath_busy_pct",
+    "breath_frames", "breath_skipped", "breath_skipped_total", "breath_stabilization_off", "breath_view", "stream_fov",
     # 노이즈 제거(IFC-07 noise_mode): 실제로 쓰는 값 auto/off/high, 지금 렌즈가 지원하는 값 목록. 없으면(옛 앱) 웹에 칸을 숨긴다
     "noise_mode", "noise_modes",
     # 촬영 진단(마지막 프레임): noise_reduction(카메라가 실제로 쓴 방식)·exposure_ms·iso. 카메라가 꺼져 있으면 null.
