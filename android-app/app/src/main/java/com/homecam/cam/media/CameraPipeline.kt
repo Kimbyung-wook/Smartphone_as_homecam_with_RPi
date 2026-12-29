@@ -446,12 +446,6 @@ class CameraPipeline(
     }
 
     /**
-     * 3A 영역 좌표계에서 지금 화각이 차지하는 사각형.
-     * - CONTROL_ZOOM_RATIO를 쓰면(Android 11+) 배열 전체가 줌 뒤 화각이다
-     * - 아니면 SCALER_CROP_REGION(가운데 자르기)이 화각이다
-     * 배열은 왜곡 보정을 쓰면 activeArraySize, 아니면 preCorrectionActiveArraySize(원점 0,0 기준)
-     */
-    /**
      * 스트림마다 화각 중 쓰는 영역 [x, y, w, h](화각 기준 0~1, IFC-05 `stream_fov`). 순서는 분석, 저화질, 고화질(없으면 뺌).
      * 웹이 분석 영상 좌표(호흡 점)를 실시간 영상 위에 그릴 때 쓴다. Camera2 규칙으로 계산한 값이다([StreamCrop])
      */
@@ -465,6 +459,12 @@ class CameraPipeline(
         return out
     }
 
+    /**
+     * 3A 영역 좌표계에서 지금 화각이 차지하는 사각형.
+     * - CONTROL_ZOOM_RATIO를 쓰면(Android 11+) 배열 전체가 줌 뒤 화각이다
+     * - 아니면 SCALER_CROP_REGION(가운데 자르기)이 화각이다
+     * 배열은 왜곡 보정을 쓰면 activeArraySize, 아니면 preCorrectionActiveArraySize(원점 0,0 기준)
+     */
     private fun fovRect(c: CameraCharacteristics): Rect {
         val distortion = c.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
             ?.any { it != CameraMetadata.DISTORTION_CORRECTION_MODE_OFF } == true
