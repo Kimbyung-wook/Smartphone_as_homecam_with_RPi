@@ -33,6 +33,7 @@ import com.homecam.cam.core.FocusSupport
 import com.homecam.cam.core.Night
 import com.homecam.cam.core.Noise
 import com.homecam.cam.core.PacketSink
+import com.homecam.cam.core.StreamCrop
 import java.util.concurrent.Executor
 
 /**
@@ -64,8 +65,14 @@ class CameraPipeline(
     noiseMode: String = Noise.AUTO,
     /** 야간 모드(가변 AE 범위)로 시작할지 */
     night: Boolean = false,
+    /** 손떨림 보정을 끌지(호흡 측정을 켰을 때만 true). false면 요청에 넣지 않아 템플릿 기본값 그대로 */
+    stabilizationOff: Boolean = false,
 ) {
     @Volatile private var night = night
+    @Volatile private var stabilizationOff = stabilizationOff
+    /** 지금 요청에서 끈 손떨림 보정(IFC-05 `breath_stabilization`). 끄지 않았거나 렌즈가 지원하지 않으면 빈 목록 */
+    @Volatile var stabilizationDisabled: List<String> = emptyList()
+        private set
     /** 야간에 쓸 가변 AE 범위([Night.pickRange]). 렌즈가 맞는 범위를 지원하지 않으면 null(고정 범위 그대로) */
     @Volatile var nightRange: IntArray? = null
         private set
@@ -280,6 +287,7 @@ class CameraPipeline(
                 applyZoom(this)
                 applyFocus(this)
                 applyNoise(this)
+                applyStabilization(this)
             }
             s.setRepeatingRequest(req.build(), resultCallback, handler)
             true
@@ -333,6 +341,7 @@ class CameraPipeline(
             applyZoom(this)
             applyFocus(this)
             applyNoise(this)
+            applyStabilization(this)
             set(CaptureRequest.CONTROL_AF_TRIGGER, t)
         }
         s.capture(req.build(), resultCallback, handler)
@@ -356,6 +365,33 @@ class CameraPipeline(
         night = active
         noiseMode = noise
         handler.post { if (running) repeat() }
+    }
+
+    /** 손떨림 보정 끄기만 바꾼다(파이프라인은 그대로, 반복 요청만 다시 건다). */
+    fun setStabilizationOff(off: Boolean) {
+        stabilizationOff = off
+        handler.post { if (running) repeat() }
+    }
+
+    /**
+     * 호흡 측정용으로 손떨림 보정을 끈다. 보정이 화면을 움직이면 호흡과 섞이기 때문이다.
+     * 렌즈가 그 보정을 지원할 때(OFF 말고 다른 값이 있을 때)만 넣는다. 끄지 않을 때는 손대지 않는다(템플릿 기본값)
+     */
+    private fun applyStabilization(b: CaptureRequest.Builder) {
+        if (!stabilizationOff) { stabilizationDisabled = emptyList(); return }
+        val c = chars ?: return
+        val off = ArrayList<String>(2)
+        val video = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (video != null && video.any { it != CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF }) {
+            b.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            off += "video"
+        }
+        val ois = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        if (ois != null && ois.any { it != CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF }) {
+            b.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+            off += "optical"
+        }
+        stabilizationDisabled = off
     }
 
     /** AE 범위를 요청에 넣는다. 낮에는 [fps, fps], 야간에는 [nightRange](없으면 고정 범위) */
@@ -415,6 +451,20 @@ class CameraPipeline(
      * - 아니면 SCALER_CROP_REGION(가운데 자르기)이 화각이다
      * 배열은 왜곡 보정을 쓰면 activeArraySize, 아니면 preCorrectionActiveArraySize(원점 0,0 기준)
      */
+    /**
+     * 스트림마다 화각 중 쓰는 영역 [x, y, w, h](화각 기준 0~1, IFC-05 `stream_fov`). 순서는 분석, 저화질, 고화질(없으면 뺌).
+     * 웹이 분석 영상 좌표(호흡 점)를 실시간 영상 위에 그릴 때 쓴다. Camera2 규칙으로 계산한 값이다([StreamCrop])
+     */
+    fun streamFov(): Map<String, FloatArray>? {
+        val c = chars ?: return null
+        val f = fovRect(c)
+        val out = LinkedHashMap<String, FloatArray>()
+        out["analysis"] = StreamCrop.rect(f.width(), f.height(), ANALYSIS_W, ANALYSIS_H)
+        lqSize?.let { out["lq"] = StreamCrop.rect(f.width(), f.height(), it.width, it.height) }
+        if (hq != null) hqSize?.let { out["hq"] = StreamCrop.rect(f.width(), f.height(), it.width, it.height) }
+        return out
+    }
+
     private fun fovRect(c: CameraCharacteristics): Rect {
         val distortion = c.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
             ?.any { it != CameraMetadata.DISTORTION_CORRECTION_MODE_OFF } == true

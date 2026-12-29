@@ -73,6 +73,7 @@ import com.homecam.cam.core.FocusSupport
 import com.homecam.cam.core.Night
 import com.homecam.cam.core.NightSwitch
 import com.homecam.cam.core.SensorLux
+import com.homecam.cam.core.StreamCrop
 import com.homecam.cam.core.LuxMeter
 import com.homecam.cam.core.LuxPushGate
 import com.homecam.cam.core.SceneLight
@@ -128,6 +129,11 @@ class CamService : Service(), CamBackend {
     private val thermal = ThermalGuard()
     // 접속 기록(SSE access)이 썸네일 여러 장처럼 한꺼번에 몰려도 넘치지 않게 넉넉히 둔다
     override val events = Broadcast(queueSize = 256)
+    /** 호흡수 추정(시험판, 참고용·의료기기 아님). 꺼져 있으면 아무것도 하지 않는다 */
+    private val breath = BreathWorker(
+        publish = { j -> events.publish(Broadcast.sse("breath", j.toString())) },
+        mediaOrigin = { lqHub?.originPtsUs to hqHub?.originPtsUs },
+    )
 
     private lateinit var worker: HandlerThread
     private lateinit var workHandler: Handler
@@ -330,6 +336,7 @@ class CamService : Service(), CamBackend {
                 Log.e(TAG, "lens probe failed", e)
                 null
             }
+            breath.configure(cfg.breathEnabled, cfg.breathRoi)
             startPipeline()
             workHandler.postDelayed(::tick, TICK_MS)
         }
@@ -410,6 +417,7 @@ class CamService : Service(), CamBackend {
         motionResetPending = true
         luxMeter.pauseUntil(now + NIGHT_MOTION_MUTE_MS)
         pipeline?.setNight(st.active, noise)
+        breath.requestReset("night")
         pushStatus()
         luxGate.sent(now, shown)
     }
@@ -441,6 +449,7 @@ class CamService : Service(), CamBackend {
         val r = rotation()
         if (r != lastRotation) {
             lastRotation = r
+            breath.requestReset("rotation")
             pushStatus()
         }
     }
@@ -596,7 +605,9 @@ class CamService : Service(), CamBackend {
             focus = focusSetting(c, choice),
             noiseMode = noiseMode(c, choice),
             night = nightActive,
+            stabilizationOff = breath.enabled,
         )
+        breath.requestReset("pipeline")
         try {
             val changed = lensChoice != choice
             lensChoice = choice
@@ -686,6 +697,8 @@ class CamService : Service(), CamBackend {
 
     private fun onFrame(img: Image) {
         call.onFrame(img)
+        // 호흡은 솎아내기 전 모든 프레임을 본다(빠른 진동이 호흡처럼 보이는 것을 막음). 꺼져 있으면 바로 돌아온다
+        breath.offer(img)
         // 초당 10장 정도만 분석한다. 야간 모드에서는 fps가 바뀌므로 프레임 수가 아니라 시각(카메라 시계)으로 센다
         val tUs = img.timestamp / 1_000
         if (lastAnalysisUs != Long.MIN_VALUE && tUs - lastAnalysisUs in 0 until ANALYSIS_INTERVAL_US) return
@@ -890,6 +903,16 @@ class CamService : Service(), CamBackend {
             put("night_sensor_lux", sensorV ?: JSONObject.NULL)
             put("night_reason", nightReason)
             put("night_fps_range", pp?.fpsRange?.let { org.json.JSONArray(it.toList()) } ?: JSONObject.NULL)
+            // 호흡수 추정(관리자용): 상태, 처리 시간(0.1초 분석 한 번), 바쁜 비율, 건너뛴 프레임, 끈 손떨림 보정
+            breath.status(this, pp?.stabilizationDisabled ?: emptyList())
+            // 스트림마다 화각 중 쓰는 영역(계산값). 호흡 점을 실시간 영상 위에 그릴 때 쓴다
+            val fov = pp?.streamFov()
+            fun arr4(r: FloatArray) = org.json.JSONArray(r.map { Math.round(it * 10_000) / 10_000.0 })
+            put("stream_fov", fov?.let { m -> JSONObject().also { o -> m.forEach { (k, r) -> o.put(k, arr4(r)) } } } ?: JSONObject.NULL)
+            // 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지(그 영상 기준 0~1). stream_fov에서 계산
+            put("breath_view", fov?.get("analysis")?.let { a ->
+                JSONObject().also { o -> fov.forEach { (k, r) -> if (k != "analysis") o.put(k, arr4(StreamCrop.viewIn(a, r))) } }
+            } ?: JSONObject.NULL)
             update.toStatus(this)
         }
     }
@@ -909,6 +932,7 @@ class CamService : Service(), CamBackend {
                 val lc = lensChoice ?: return@post
                 val z = if (lc.missing) lc.zoom else lc.lens.clampZoom(c.zoom)
                 pipeline?.setZoom(z)
+                breath.requestReset("zoom")
                 lensChoice = lc.copy(zoom = z)
                 pushStatus()
             }
@@ -917,6 +941,7 @@ class CamService : Service(), CamBackend {
             // 초점만 바뀌면 파이프라인을 다시 만들지 않는다(CAM-12)
             workHandler.post {
                 pipeline?.setFocus(focusSetting(c, lensChoice))
+                breath.requestReset("focus")
                 pushStatus()
             }
         }
@@ -939,6 +964,18 @@ class CamService : Service(), CamBackend {
             Log.i(TAG, "record audio ${c.recordAudio}")
             // RPi가 10초 주기를 기다리지 않고 바로 알게 한다(IFC-05 `record_audio`)
             workHandler.post { pushStatus() }
+        }
+        if (old.breathEnabled != c.breathEnabled || old.breathRoi != c.breathRoi) {
+            // 촬영을 다시 시작하지 않는다. 손떨림 보정은 호흡을 켤 때만 끄고, 끌 때 템플릿 기본값으로 돌린다
+            workHandler.post {
+                breath.configure(c.breathEnabled, c.breathRoi)
+                if (old.breathEnabled != c.breathEnabled) {
+                    pipeline?.setStabilizationOff(c.breathEnabled)
+                    breath.requestReset("stabilization")
+                }
+                Log.i(TAG, "breath ${c.breathEnabled} roi ${c.breathRoi}")
+                pushStatus()
+            }
         }
         if (old.callAccept != c.callAccept) {
             // 진행 중인 통화는 끊지 않는다. 다음 offer부터 거절한다([callOffer])
@@ -1024,6 +1061,7 @@ class CamService : Service(), CamBackend {
         try { getSystemService(SensorManager::class.java)?.unregisterListener(orientationListener) } catch (_: Exception) {}
         try { getSystemService(SensorManager::class.java)?.unregisterListener(lightListener) } catch (_: Exception) {}
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
+        breath.shutdown()
         netCallback?.let { cb -> try { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } catch (_: Exception) {} }
         netCallback = null
         UpdateManager.state.onChange = null

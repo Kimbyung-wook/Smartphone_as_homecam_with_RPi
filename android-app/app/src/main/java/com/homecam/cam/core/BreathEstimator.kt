@@ -41,7 +41,10 @@ class BreathEstimator(private val cfg: Config = Config()) {
      * @property confidence 0~1. 신호의 주기가 얼마나 뚜렷한지이며, 호흡이 맞을 확률이 아니다
      * @property reason 숫자를 내지 않는 까닭
      * @property region 자동으로 고른 영역 [왼쪽, 위, 너비, 높이](0~1). 화면에 보여 사람이 가슴·배가 맞는지 확인하게 한다
-     * @property points 자동으로 고른 특징점 [x, y](0~1)
+     * @property points 자동으로 고른 특징점 [x, y](0~1). 점수가 높은 순으로 최대 [MAX_SHOWN]개
+     * @property vectors [points]와 같은 순서의 [dx, dy](0~1 좌표계). 고른 점이 함께 오르내리는 방향과 상대 크기(가장 큰 점이 길이 1).
+     *   점의 순간 위치 변화 ≈ vectors × [Wave.v]. [State.MEASURING]일 때만 있다
+     * @property wave 최근 [WAVE_S]초 신호. [State.MEASURING]일 때만 있다
      */
     class Result(
         val tsNs: Long,
@@ -51,7 +54,19 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val reason: String? = null,
         val region: FloatArray? = null,
         val points: List<FloatArray> = emptyList(),
-    )
+        val vectors: List<FloatArray> = emptyList(),
+        val wave: Wave? = null,
+    ) {
+        /** 같은 내용에 시각만 바꾼다(평가 사이 0.1초마다 앞 결과를 이어 낼 때) */
+        fun at(ts: Long) = Result(ts, state, bpm, confidence, reason, region, points, vectors, wave)
+    }
+
+    /**
+     * 고른 점들의 첫 주성분 신호. 0.1초 간격 표본이고, 분석 구간(최대 20초) 전체 신호의 최대 진폭으로 나눠 -1~1이다.
+     * 부호는 앞 평가와 이어지게 맞춘다(들숨·날숨 방향은 영상만으로 정할 수 없다).
+     * @property endTsNs 마지막 표본의 시각(입력 프레임과 같은 시계)
+     */
+    class Wave(val endTsNs: Long, val dtMs: Int, val v: FloatArray)
 
     /** 한 시점의 추적 결과. x, y는 공통 움직임을 뺀 값이고 놓친 점은 NaN */
     private class Sample(val t: Double, val x: FloatArray, val y: FloatArray, val gx: Float, val gy: Float)
@@ -76,12 +91,24 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private var streak = 0
     private var streakHz = 0.0
 
+    // 부호 잇기: 앞 평가의 신호(0.1초 격자, 시작 시각)와 점·방향
+    private var prevSig: FloatArray? = null
+    private var prevT0 = 0.0
+    private var prevPts: List<FloatArray> = emptyList()
+    private var prevVec: List<FloatArray> = emptyList()
+
     fun reset() {
         bucketN = 0
         tracker = null
         samples.clear()
         moving = false
         streak = 0
+        nextEvalT = 0.0
+        // 옛 측정값을 남기지 않는다
+        last = Result(last.tsNs, State.WARMUP, reason = "collecting")
+        prevSig = null
+        prevPts = emptyList()
+        prevVec = emptyList()
     }
 
     /**
@@ -168,7 +195,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             return waiting(ts)
         }
         if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts)
-        if (t < nextEvalT) return Result(ts, last.state, last.bpm, last.confidence, last.reason, last.region, last.points)
+        if (t < nextEvalT) return last.at(ts)
         nextEvalT = t + 1.0 - 0.01
         return evaluate(tr, ts)
     }
@@ -287,7 +314,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val group = largestGroup(tr, hz, score)
         if (group.size < MIN_GROUP) return fail(ts, "no_periodic_motion")
 
-        val signal = principal(group.flatMap { listOf(sx[it]!!, sy[it]!!) }) ?: return fail(ts, "incoherent")
+        val pc = principal(group.flatMap { listOf(sx[it]!!, sy[it]!!) }) ?: return fail(ts, "incoherent")
+        val signal = pc.first
         val pk = peak(spec.power(signal)) ?: return fail(ts, "no_periodic_motion")
         val ac = autocorrelation(signal, pk.hz)
         if (pk.ratio < MIN_RATIO || ac < MIN_AUTOCORR) return fail(ts, "irregular")
@@ -303,12 +331,62 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
         streak = if (streak > 0 && abs(pk.hz - streakHz) < 0.12) streak + 1 else 1
         streakHz = pk.hz
-        val pts = group.map { floatArrayOf(tr.points[it].x / w, tr.points[it].y / h) }
-        val l = pts.minOf { it[0] }
-        val u = pts.minOf { it[1] }
-        val region = floatArrayOf(l, u, pts.maxOf { it[0] } - l, pts.maxOf { it[1] } - u)
+        val all = group.map { floatArrayOf(tr.points[it].x / w, tr.points[it].y / h) }
+        val l = all.minOf { it[0] }
+        val u = all.minOf { it[1] }
+        val region = floatArrayOf(l, u, all.maxOf { it[0] } - l, all.maxOf { it[1] } - u)
+        // 보여 줄 점: 점수가 높은 순으로 최대 MAX_SHOWN개. 방향은 주성분 계수(점마다 x, y)를 0~1 좌표계로 바꾼 것
+        val shown = group.indices.sortedByDescending { score[group[it]] }.take(MAX_SHOWN)
+        val pts = shown.map { all[it] }
+        val coef = pc.second
+        var vec = shown.map { floatArrayOf((coef[2 * it] / w).toFloat(), (coef[2 * it + 1] / h).toFloat()) }
+        val len = vec.maxOf { hypot(it[0], it[1]) }
+        if (len > 0) vec = vec.map { floatArrayOf(it[0] / len, it[1] / len) }
+        var sig = signal
+        if (sameSignAsBefore(sig, t0, pts, vec) < 0) {
+            sig = FloatArray(sig.size) { -sig[it] }
+            vec = vec.map { floatArrayOf(-it[0], -it[1]) }
+        }
+        prevSig = sig
+        prevT0 = t0
+        prevPts = pts
+        prevVec = vec
         if (streak < CONFIRM) return Result(ts, State.WARMUP, reason = "confirming", region = region, points = pts)
-        return Result(ts, State.MEASURING, pk.hz * 60, min(pk.ratio, ac).coerceIn(0.0, 1.0), region = region, points = pts)
+        val peakAbs = sig.maxOf { abs(it) }
+        val k = (WAVE_S * RATE).toInt().coerceAtMost(n)
+        val endTs = ((t0 + (n - 1) / RATE) * 1e9).toLong()
+        val wave = Wave(endTs, (1000 / RATE).toInt(), FloatArray(k) { if (peakAbs > 0) sig[n - k + it] / peakAbs else 0f })
+        return Result(ts, State.MEASURING, pk.hz * 60, min(pk.ratio, ac).coerceIn(0.0, 1.0), region = region, points = pts,
+            vectors = vec, wave = wave)
+    }
+
+    /**
+     * 주성분의 부호(임의)를 앞 평가와 맞춘다. 1 = 그대로, -1 = 뒤집기, 0 = 비교할 것이 없음.
+     * - 앞 신호와 2초 넘게 겹치면 겹친 구간의 내적 부호
+     * - 겹치지 않으면(점을 다시 고른 뒤) 가까운 옛 점과 방향의 내적 합 부호
+     */
+    private fun sameSignAsBefore(sig: FloatArray, t0: Double, pts: List<FloatArray>, vec: List<FloatArray>): Int {
+        val ps = prevSig
+        if (ps != null) {
+            var dot = 0.0
+            var cnt = 0
+            for (i in sig.indices) {
+                val j = ((t0 + i / RATE - prevT0) * RATE).roundToInt()
+                if (j in ps.indices) { dot += sig[i] * ps[j]; cnt++ }
+            }
+            if (cnt >= 2 * RATE && dot != 0.0) return if (dot > 0) 1 else -1
+        }
+        var dot = 0.0
+        for (i in pts.indices) {
+            var best = -1
+            var bestD = NEAR
+            for (j in prevPts.indices) {
+                val d = hypot(pts[i][0] - prevPts[j][0], pts[i][1] - prevPts[j][1])
+                if (d < bestD) { bestD = d; best = j }
+            }
+            if (best >= 0) dot += vec[i][0] * prevVec[best][0] + vec[i][1] * prevVec[best][1]
+        }
+        return if (dot > 0) 1 else if (dot < 0) -1 else 0
     }
 
     private fun fail(ts: Long, reason: String): Result {
@@ -359,8 +437,11 @@ class BreathEstimator(private val cfg: Config = Config()) {
         return detrended(out)
     }
 
-    /** 여러 신호의 첫 번째 주성분. 서로 반대로 움직이는 점도 상쇄되지 않고 합쳐진다. */
-    private fun principal(ch: List<FloatArray>): FloatArray? {
+    /**
+     * 여러 신호의 첫 번째 주성분. 서로 반대로 움직이는 점도 상쇄되지 않고 합쳐진다.
+     * @return 주성분 신호 s와 신호마다의 계수 c(길이 1). 신호 k ≈ c[k] × s
+     */
+    private fun principal(ch: List<FloatArray>): Pair<FloatArray, DoubleArray>? {
         val m = ch.size
         val n = ch[0].size
         val total = ch.sumOf { c -> c.sumOf { (it * it).toDouble() } }
@@ -368,6 +449,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val start = ch.maxBy { c -> c.sumOf { (it * it).toDouble() } }
         var s = start.copyOf()
         val v = DoubleArray(m)
+        val coef = DoubleArray(m)
         repeat(30) {
             var norm = 0.0
             for (k in 0 until m) {
@@ -380,13 +462,14 @@ class BreathEstimator(private val cfg: Config = Config()) {
             if (norm <= 0) return null
             val o = FloatArray(n)
             for (k in 0 until m) {
-                val c = (v[k] / norm).toFloat()
+                coef[k] = v[k] / norm
+                val c = coef[k].toFloat()
                 for (i in 0 until n) o[i] += c * ch[k][i]
             }
             s = o
         }
         val explained = s.sumOf { (it * it).toDouble() } / total
-        return if (explained >= MIN_EXPLAINED) s else null
+        return if (explained >= MIN_EXPLAINED) s to coef else null
     }
 
     private class Peak(val index: Int, val hz: Double, val ratio: Double)
@@ -484,6 +567,12 @@ class BreathEstimator(private val cfg: Config = Config()) {
         private const val MIN_EXPLAINED = 0.5
         private const val PEAK_HALF_HZ = 0.11
         private const val CONFIRM = 3
+        /** 결과에 싣는 점 수 */
+        const val MAX_SHOWN = 40
+        /** [Wave]에 싣는 최근 신호 길이(초) */
+        const val WAVE_S = 3.0
+        /** 부호 잇기에서 같은 점으로 볼 거리(0~1 좌표) */
+        private const val NEAR = 0.05f
 
         private fun median(v: List<Float>): Float = v.sorted()[v.size / 2]
 

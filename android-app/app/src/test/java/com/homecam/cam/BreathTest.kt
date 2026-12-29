@@ -1,6 +1,9 @@
 package com.homecam.cam
 
 import com.homecam.cam.core.BreathEstimator
+import com.homecam.cam.core.BreathLoad
+import com.homecam.cam.core.BreathReport
+import com.homecam.cam.core.StreamCrop
 import com.homecam.cam.core.BreathEstimator.State
 import com.homecam.cam.core.Corners
 import com.homecam.cam.core.FlowTracker
@@ -55,6 +58,8 @@ private class Scene(
     val noise: Double = 2.0,
     contrast: Float = 25f,
     seed: Long = 1,
+    /** 화면 위치(x, y px)마다 카메라 흔들림이 보이는 배율. 가까운 곳이 더 크게 움직인다(원근). null이면 어디나 1 */
+    val depth: ((Float, Float) -> Float)? = null,
 ) {
     private val bed = Texture(seed, contrast)
     private val cloth = Texture(seed + 100, contrast * 0.6f)
@@ -69,8 +74,9 @@ private class Scene(
         val g = light(t)
         val n0 = rnd.nextInt(MASK)
         for (y in 0 until H) for (x in 0 until W) {
-            val sx = x - cx
-            val sy = y - cy
+            val k = depth?.invoke(x.toFloat(), y.toFloat()) ?: 1f
+            val sx = x - cx * k
+            val sy = y - cy * k
             val ex = (sx - b - 160) / 60
             val ey = (sy - 120) / 45
             val r = ex * ex + ey * ey
@@ -307,5 +313,231 @@ class BreathSafetyTest {
         for (i in 0..5) est.addFrame(scene.frame(t + i / 30.0), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + ((t + i / 30.0) * 1e9).toLong())
         assertFalse(est.last.state == State.MEASURING)
         assertNull(est.last.bpm)
+    }
+}
+
+/**
+ * 원근 흔들림: 거치대가 침대와 붙어 있어 침대가 흔들리면 공기계도 흔들린다.
+ * 가까운 곳은 크게, 먼 곳은 작게 움직이므로 화면 전체의 공통 움직임(이동·회전·확대)으로 다 빠지지 않는다. 빈 침대만 본다.
+ */
+class BreathParallaxTest {
+    private fun assertNeverMeasures(rs: List<BreathEstimator.Result>) {
+        assertTrue(describe(rs), rs.none { it.state == State.MEASURING })
+        assertTrue(rs.all { it.bpm == null })
+    }
+
+    /** 아래(가까운 곳)로 갈수록 크게 움직인다 */
+    private val gradient = { _: Float, y: Float -> 0.3f + 1.2f * y / Scene.H }
+    /** 침대(화면 대부분)는 가깝고 가장자리 바닥은 멀다 */
+    private val bedNear = { x: Float, y: Float -> if (x in 40f..280f && y in 30f..210f) 1f else 0.25f }
+    /** 화면 아래 절반이 가깝다 */
+    private val half = { _: Float, y: Float -> if (y > 120f) 1f else 0.2f }
+
+    /** [until]초까지 [hz]로 흔들고, 그 뒤 [ringHz]로 잦아드는 잔진동(시간 상수 [tau]초) */
+    private fun ring(until: Double, hz: Double, amp: Double, tau: Double, ringHz: Double): (Double) -> Double = { t ->
+        if (t < until) amp * sin(2 * PI * hz * t) else amp * exp(-(t - until) / tau) * sin(2 * PI * ringHz * t)
+    }
+
+    @Test fun rockedAt1HzWithParallax() {
+        for (d in listOf(gradient, bedNear, half)) {
+            assertNeverMeasures(Scene(cameraX = wave(1.0, 1.5), cameraY = wave(1.0, 0.5), depth = d).run(40.0))
+            assertNeverMeasures(Scene(cameraX = wave(1.0, 0.6), cameraY = wave(1.0, 0.3), depth = d).run(40.0))
+        }
+    }
+
+    @Test fun ringDownAfterRocking() {
+        assertNeverMeasures(Scene(cameraX = ring(8.0, 1.0, 1.5, 4.0, 1.0), cameraY = ring(8.0, 1.0, 0.5, 4.0, 1.0), depth = gradient).run(45.0))
+        for (d in listOf(gradient, bedNear)) {
+            assertNeverMeasures(Scene(cameraX = ring(8.0, 1.0, 1.5, 8.0, 1.2), cameraY = ring(8.0, 1.0, 0.5, 8.0, 1.2), depth = d).run(45.0))
+        }
+        // 작게 오래 남는 잔진동
+        assertNeverMeasures(Scene(cameraX = ring(8.0, 1.0, 0.8, 15.0, 0.8), cameraY = ring(8.0, 1.0, 0.3, 15.0, 0.8), depth = bedNear).run(45.0))
+        assertNeverMeasures(Scene(cameraX = ring(8.0, 1.0, 0.8, 15.0, 1.0), cameraY = ring(8.0, 1.0, 0.3, 15.0, 1.0), depth = half).run(45.0))
+    }
+
+    /**
+     * 알려진 한계. 가까운 물체(침대 난간 등)가 화면 아래 20%만 차지하고 나머지는 거의 움직이지 않으면,
+     * 그 부분의 1Hz 흔들림을 호흡(분당 60회)으로 잰다. 한곳만 규칙적으로 움직이는 경우([BreathSafetyTest.knownLimitLocalRhythmLooksLikeBreathing])와 같다.
+     * 구별하는 방법을 넣으면 기대값을 뒤집는다.
+     */
+    @Test fun knownLimitNearRailRockingLooksLikeBreathing() {
+        val rail = { _: Float, y: Float -> if (y > 190f) 1f else 0.1f }
+        val rs = Scene(cameraX = wave(1.0, 1.5), cameraY = wave(1.0, 0.5), depth = rail).run(40.0)
+        assertEquals(State.MEASURING, rs.last().state)
+        assertEquals(60.0, rs.last().bpm!!, 2.0)
+    }
+
+    @Test fun ringDownOnNearRailIsNotMeasured() {
+        val rail = { _: Float, y: Float -> if (y > 190f) 1f else 0.1f }
+        assertNeverMeasures(Scene(cameraX = ring(8.0, 1.0, 1.5, 8.0, 1.2), cameraY = ring(8.0, 1.0, 0.5, 8.0, 1.2), depth = rail).run(45.0))
+    }
+}
+
+/** 화면에 보여 줄 점·방향·신호(vectors, wave)와 reset */
+class BreathDisplayTest {
+    /** 가슴 가운데의 실제 세로 이동(px). Scene은 가슴 무늬를 c × exp(-r)만큼 아래로 민다 */
+    private fun chestAt(t: Double) = 0.8 * sin(2 * PI * 0.7 * t)
+
+    private fun corr(a: DoubleArray, b: DoubleArray): Double {
+        val ma = a.average(); val mb = b.average()
+        var ab = 0.0; var aa = 0.0; var bb = 0.0
+        for (i in a.indices) { ab += (a[i] - ma) * (b[i] - mb); aa += (a[i] - ma) * (a[i] - ma); bb += (b[i] - mb) * (b[i] - mb) }
+        return ab / sqrt(aa * bb)
+    }
+
+    /** wave의 표본 시각(Scene 초) */
+    private fun waveTimes(w: BreathEstimator.Wave) = DoubleArray(w.v.size) { (w.endTsNs - 1_000_000_000L) / 1e9 - (w.v.size - 1 - it) * w.dtMs / 1000.0 }
+
+    @Test fun vectorsAndWaveOnlyWhenMeasuring() {
+        val rs = Scene(wave(0.7, 0.8)).run(28.0)
+        val m = rs.filter { it.state == State.MEASURING }
+        assertTrue(describe(rs), m.size > 50)
+        for (r in m) {
+            assertTrue(r.points.size in 4..BreathEstimator.MAX_SHOWN)
+            assertEquals(r.points.size, r.vectors.size)
+            assertEquals(1.0, r.vectors.maxOf { Math.hypot(it[0].toDouble(), it[1].toDouble()) }, 1e-4)
+            val w = r.wave!!
+            assertEquals(100, w.dtMs)
+            assertEquals(30, w.v.size)
+            assertTrue(w.v.all { it in -1f..1f })
+            assertTrue(w.endTsNs <= r.tsNs)
+        }
+        for (r in rs.filter { it.state != State.MEASURING }) {
+            assertNull(r.bpm)
+            assertTrue(r.vectors.isEmpty())
+            assertNull(r.wave)
+        }
+    }
+
+    @Test fun vectorsTimesWaveFollowsChest() {
+        // 가슴은 위아래로 움직인다. 방향은 대부분 세로이고, 가장 큰 점의 vectors × wave가 실제 이동과 같은 쪽으로 움직여야 한다
+        val m = Scene(wave(0.7, 0.8)).run(28.0).filter { it.state == State.MEASURING }
+        for (r in m) {
+            val vertical = r.vectors.count { abs(it[1]) > abs(it[0]) }
+            assertTrue("$vertical/${r.vectors.size}", vertical >= r.vectors.size * 0.8)
+            val big = r.vectors.maxBy { Math.hypot(it[0].toDouble(), it[1].toDouble()) }
+            val w = r.wave!!
+            val shown = DoubleArray(w.v.size) { (big[1] * w.v[it]).toDouble() }
+            val truth = waveTimes(w).map { chestAt(it) }.toDoubleArray()
+            assertTrue(corr(shown, truth) > 0.8)
+        }
+    }
+
+    @Test fun waveSignStaysContinuous() {
+        // 주성분의 부호는 임의다. 평가마다 뒤집히지 않아야 화면의 점이 튀지 않는다
+        val m = Scene(wave(0.7, 0.8)).run(40.0).filter { it.state == State.MEASURING }
+        assertTrue(m.size > 100)
+        val signs = m.map { r -> Math.signum(corr(r.wave!!.v.map { it.toDouble() }.toDoubleArray(), waveTimes(r.wave!!).map { chestAt(it) }.toDoubleArray())) }
+        assertEquals(signs.toString(), 1, signs.distinct().size)
+    }
+
+    @Test fun resetClearsOldMeasurement() {
+        val est = BreathEstimator()
+        assertEquals(State.MEASURING, Scene(wave(0.7, 0.8)).run(25.0, est).last().state)
+        assertNotNull(est.last.bpm)
+        est.reset()
+        assertEquals(State.WARMUP, est.last.state)
+        assertNull(est.last.bpm)
+        assertTrue(est.last.points.isEmpty())
+        assertNull(est.last.wave)
+    }
+}
+
+/** IFC-02 breath 이벤트와 부하 집계 */
+class BreathReportTest {
+    private fun res(state: State) = BreathEstimator.Result(
+        2_000_000_000L, state, bpm = if (state == State.MEASURING) 42.04 else null, confidence = 0.8123,
+        reason = if (state == State.MEASURING) null else "irregular",
+        region = floatArrayOf(0.4f, 0.3f, 0.2f, 0.2f), points = listOf(floatArrayOf(0.45f, 0.35f)),
+        vectors = listOf(floatArrayOf(0f, 1f)), wave = BreathEstimator.Wave(1_900_000_000L, 100, floatArrayOf(-1f, 0.5f)),
+    )
+
+    @Test fun measuringEvent() {
+        val j = BreathReport.json(res(State.MEASURING), 5000, { it / 1_000_000 + 1000 }, 640, 480)
+        assertEquals(5000, j.getLong("ts_ms"))
+        assertEquals("MEASURING", j.getString("state"))
+        assertEquals(42.0, j.getDouble("bpm"), 1e-9)
+        assertEquals(0.81, j.getDouble("confidence"), 1e-9)
+        assertTrue(j.isNull("reason"))
+        assertEquals(4, j.getJSONArray("region").length())
+        assertEquals(0.45, j.getJSONArray("points").getJSONArray(0).getDouble(0), 1e-9)
+        assertEquals(1.0, j.getJSONArray("vectors").getJSONArray(0).getDouble(1), 1e-9)
+        val w = j.getJSONObject("wave")
+        assertEquals(2900, w.getLong("end_ts_ms"))
+        assertEquals(100, w.getInt("dt_ms"))
+        assertEquals(2, w.getJSONArray("v").length())
+        assertEquals("[640,480]", j.getJSONArray("frame").toString())
+    }
+
+    @Test fun otherStatesHaveNoNumberVectorsOrWave() {
+        for (s in listOf(State.WARMUP, State.MOVING, State.NO_SIGNAL)) {
+            val j = BreathReport.json(res(s), 5000, { it / 1_000_000 }, 640, 480)
+            assertTrue(j.isNull("bpm"))
+            assertEquals(0, j.getJSONArray("vectors").length())
+            assertTrue(j.isNull("wave"))
+            assertEquals("irregular", j.getString("reason"))
+        }
+        val off = BreathReport.off(7000)
+        assertEquals("OFF", off.getString("state"))
+        assertEquals(7000, off.getLong("ts_ms"))
+    }
+
+    @Test fun gateSendsEverySecondOrOnStateChange() {
+        val g = BreathReport.Gate()
+        assertTrue(g.shouldSend(0, "WARMUP"))
+        assertFalse(g.shouldSend(100, "WARMUP"))
+        assertFalse(g.shouldSend(999, "WARMUP"))
+        assertTrue(g.shouldSend(1000, "WARMUP"))
+        assertTrue(g.shouldSend(1100, "MEASURING"))
+        assertFalse(g.shouldSend(1200, "MEASURING"))
+        assertTrue(g.shouldSend(1300, "MOVING"))
+    }
+
+    @Test fun loadSummarizesWindow() {
+        val l = BreathLoad(windowMs = 10_000)
+        l.roll(0)
+        repeat(300) { l.onFrame(1.0) }
+        l.onStep(10.0); l.onStep(30.0)
+        l.onSkip(); l.onSkip()
+        l.roll(5_000)
+        assertNull(l.last)
+        l.roll(10_000)
+        val s = l.last!!
+        assertEquals(20.0, s.stepMsAvg, 1e-9)
+        assertEquals(30.0, s.stepMsMax, 1e-9)
+        assertEquals(3.0, s.busyPct, 1e-9)
+        assertEquals(300, s.frames)
+        assertEquals(2, s.skipped)
+        assertEquals(2, l.skippedTotal)
+        l.onSkip()
+        l.roll(20_000)
+        assertEquals(0, l.last!!.frames)
+        assertEquals(1, l.last!!.skipped)
+        assertEquals(3, l.skippedTotal)
+    }
+
+    @Test fun streamCropFollowsCamera2Rule() {
+        // 4:3 센서: 분석(640x480)은 전체, 저화질 720x480(3:2)은 위아래를 1/18씩, 고화질 16:9는 1/8씩 잘라 낸다
+        val a = StreamCrop.rect(4000, 3000, 640, 480)
+        assertEquals("[0.0, 0.0, 1.0, 1.0]", a.toList().toString())
+        val lq = StreamCrop.rect(4000, 3000, 720, 480)
+        assertEquals(0f, lq[0], 1e-6f); assertEquals(1f / 18, lq[1], 1e-6f); assertEquals(1f, lq[2], 1e-6f); assertEquals(8f / 9, lq[3], 1e-6f)
+        val hq = StreamCrop.rect(4000, 3000, 1920, 1080)
+        assertEquals(0.125f, hq[1], 1e-6f); assertEquals(0.75f, hq[3], 1e-6f)
+        // 16:9 센서라면 분석(4:3)이 좌우를 잘라 낸다
+        val a169 = StreamCrop.rect(4000, 2250, 640, 480)
+        assertEquals(0.125f, a169[0], 1e-6f); assertEquals(0.75f, a169[2], 1e-6f); assertEquals(1f, a169[3], 1e-6f)
+    }
+
+    @Test fun waveMediaTimeAndView() {
+        val r = BreathEstimator.Result(2_000_000_000L, State.MEASURING, bpm = 40.0, points = listOf(floatArrayOf(0.5f, 0.5f)),
+            vectors = listOf(floatArrayOf(0f, 1f)), wave = BreathEstimator.Wave(1_900_000_000L, 100, floatArrayOf(0f)))
+        val w = BreathReport.json(r, 0, { 0 }, 640, 480, lqOriginUs = 1_000_000L, hqOriginUs = 1_200_000L).getJSONObject("wave")
+        assertEquals(900_000L, w.getLong("end_media_us"))
+        assertEquals(700_000L, w.getLong("end_media_us_hq"))
+        assertFalse(BreathReport.json(r, 0, { 0 }, 640, 480).getJSONObject("wave").has("end_media_us"))
+        // 4:3 분석 영상은 720x480 저화질 안에서 위아래로 넘친다
+        val v = StreamCrop.viewIn(StreamCrop.rect(4000, 3000, 640, 480), StreamCrop.rect(4000, 3000, 720, 480))
+        assertEquals(0f, v[0], 1e-6f); assertEquals(-0.0625f, v[1], 1e-6f); assertEquals(1f, v[2], 1e-6f); assertEquals(1.125f, v[3], 1e-6f)
     }
 }

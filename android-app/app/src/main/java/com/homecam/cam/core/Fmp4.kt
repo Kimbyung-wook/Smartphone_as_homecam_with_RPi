@@ -267,8 +267,10 @@ class LiveFragmenter(
 ) {
     private val video = ArrayList<Packet>()
     private val audio = ArrayList<Packet>()
-    private var originUs = Long.MIN_VALUE
+    @Volatile private var originUs = Long.MIN_VALUE
     private var started = false
+    /** tfdt 0에 해당하는 영상 pts(µs). 첫 키프레임 전에는 null. 조각 시각(µs) = pts − 이 값 */
+    val originPtsUs: Long? get() = originUs.takeIf { it != Long.MIN_VALUE }
 
     val initSegment: ByteArray by lazy { writer.initSegment() }
     val mime: String get() = writer.mime

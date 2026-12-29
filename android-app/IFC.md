@@ -70,7 +70,7 @@ flowchart LR
 | ID | 요청 | 응답·동작 |
 |---|---|---|
 | IFC-01 | `GET /live?q=lq\|hq` | 실시간 fMP4(chunked). 기본 `lq` |
-| IFC-02, 05, 08 | `GET /events/stream` | SSE. `status`, `detect`, `heartbeat` |
+| IFC-02, 05, 08 | `GET /events/stream` | SSE. `status`, `detect`, `breath`, `heartbeat` |
 | IFC-03 | `GET /recordings?q=lq\|hq&from=<ms>&to=<ms>` | 녹화 목록 |
 | IFC-04 | `GET`/`HEAD /recordings/<id>.mp4` | 녹화 파일. Range 지원 |
 | IFC-04 | `GET /recordings/<id>/thumb.jpg` | 첫 화면 썸네일(가로 320, JPEG) |
@@ -103,6 +103,7 @@ flowchart LR
 |---|---|---|
 | `status` | 연결 직후 1번, 이후 10초마다. 영상통화가 시작·끝날 때, 앱 업데이트 상태가 바뀔 때도 바로 1번 | IFC-05 상태 JSON |
 | `detect` | 감지할 때(종류별 1초에 한 번까지) | 감지 메시지 |
+| `breath` | 호흡수 추정(IFC-07 `breath_enabled`)이 켜져 있을 때 1초에 한 번, 상태가 바뀌면 바로. 끄는 순간 1번 | 호흡 메시지 |
 | `heartbeat` | 5초 동안 보낸 것이 없을 때 | `{"ts_ms": …}` |
 | `access` | 공기계 API 요청마다(SECR-02). 실패는 같은 IP에서 1초에 한 번까지만(나머지는 공기계 파일에만) | 접속 기록 |
 | `update_request` | 사람이 공기계에서 앱 업데이트를 승인했을 때(IFC-12). 바로 뒤에 `status`도 보냄 | `{"version": "0.4.0", "sha256": "…"}` |
@@ -130,6 +131,37 @@ flowchart LR
   - 새 `event_id`이거나 직전에 inactive였을 때만 `*_seq` + 1(알림 반복 방지, NOTI-02)
   - 같은 `event_id`는 최소 유지 시간(30초)만 다시 시작한다(ST-10).
   - 고화질 녹화 시작·종료는 공기계가 정한다(TBD-03). RPi가 꺼져 있어도 녹화는 된다.
+- 호흡 메시지(시험판, **참고용이며 의료기기도 무호흡 경보기도 아님**)
+  ```json
+  {"ts_ms": 1733300000000, "state": "MEASURING", "bpm": 42.0, "confidence": 0.8, "reason": null,
+   "region": [0.4, 0.3, 0.2, 0.2], "points": [[0.45, 0.35], [0.47, 0.36]], "vectors": [[0.02, 1.0], [0.05, 0.71]],
+   "wave": {"end_ts_ms": 1733299999950, "end_media_us": 81234567, "end_media_us_hq": 81200000, "dt_ms": 100, "v": [0.12, 0.35, 0.61]}, "frame": [640, 480]}
+  ```
+  | 필드 | 뜻 |
+  |---|---|
+  | `ts_ms` | 보낸 시각(다른 이벤트와 같은 벽시계, ms) |
+  | `state` | `WARMUP`(모으는 중, 최소 15초), `MEASURING`(주기가 뚜렷함), `MOVING`(뒤척임·큰 흔들림), `NO_SIGNAL`(잴 수 없음. 호흡이 없다는 뜻이 아님), `OFF`(끔) |
+  | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null |
+  | `confidence` | 0~1. 주기가 얼마나 뚜렷한지이며 호흡이 맞을 확률이 아니다 |
+  | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`. `MEASURING`이면 null |
+  | `region` | 고른 점을 감싼 영역 [x, y, w, h]. 없으면 null |
+  | `points` | 고른 특징점 [x, y]. 점수가 높은 순으로 최대 40개. `WARMUP`(`confirming`)에도 올 수 있다. 없으면 빈 배열 |
+  | `vectors` | `points`와 같은 순서의 [dx, dy]. 고른 점이 함께 오르내리는 방향과 상대 크기(가장 큰 점이 길이 1). `MEASURING`에서만 있고 다른 상태에서는 빈 배열 |
+  | `wave` | 최근 3초 신호. `end_ts_ms`: 마지막 표본의 시각(벽시계), `dt_ms`: 표본 간격(100), `v`: 표본(오래된 것부터). 분석 구간(최대 20초) 전체 신호의 최대 진폭으로 나눠 -1~1. `end_media_us`·`end_media_us_hq`: 마지막 표본 시각을 저화질·고화질 실시간 fMP4 시각(tfdt를 µs로 바꾼 값)으로 적은 것(정수). 그 실시간 스트림이 아직 시작되지 않았으면 키가 없다. `MEASURING`에서만 있고 다른 상태에서는 null |
+  | `frame` | 좌표의 기준인 분석 영상 크기 [640, 480] |
+  - 좌표(`region`, `points`, `vectors`)는 모두 분석 영상(회전·반전 전) 기준 0~1이고 왼쪽 위가 (0, 0)이다
+    - 실시간 영상 위에 그릴 때는 IFC-05 `stream_fov`로 영상마다 잘린 부분을 반영하고, 그 뒤 `upright_rotation`으로 돌린다
+    - `vectors`는 방향이므로 같은 변환의 축척·회전만 적용한다(옮기지 않음)
+  - 점의 순간 위치 변화 ≈ `vectors` × `wave.v`. 부호는 평가마다 앞 결과에 이어지게 맞춘다. 점을 다시 고른 뒤(뒤척임 등)에는 가까운 옛 점과 맞추고, 맞출 점이 없으면 부호가 바뀔 수 있다
+  - 영상과 맞추기
+    - 실시간 영상은 늦게 보이므로 웹은 `end_media_us`로 지금 보이는 프레임에 물결을 맞춘다
+    - 저화질과 고화질은 tfdt 기준점이 다르다(각 실시간 스트림의 첫 키프레임이 0). 그래서 값을 따로 준다. 촬영을 다시 시작하면 기준점이 새로 정해진다
+    - 인코더 pts가 카메라 시각(분석 영상의 img.timestamp)과 같다는 것(Surface 입력)에 기대는 값이다. 표본 시각은 0.1초 평균의 가운데라 실제 프레임 시각과 최대 약 0.05초 어긋난다
+  - 들숨·날숨은 영상만으로 정할 수 없으므로 그런 이름을 쓰지 않는다. 방향은 "함께 움직이는 쪽"일 뿐이다
+  - 끄는 순간 `{"ts_ms": …, "state": "OFF"}`를 1번 보낸다. 꺼져 있으면 보내지 않는다
+  - 영상은 0.1초 간격으로 평균 낸 뒤 분석하고, 결과는 1초에 한 번 다시 판정한다. 평가 사이의 메시지는 앞 판정을 그대로 싣는다(`wave.end_ts_ms`가 그대로)
+  - RPi는 형식과 범위를 검사하고 최신 값만 메모리에 둔다. 5초 넘게 새 값이 없으면 `OFFLINE`으로 보고 숫자를 지운다(RPi·웹이 판정. 공기계는 `OFFLINE`을 보내지 않음)
+  - 호흡 상태로 알림이나 SmartThings 이벤트를 만들지 않는다. 집 밖으로 보내지 않는다
 
 ### IFC-03 녹화 목록: `GET /recordings?q=lq|hq&from=<ms>&to=<ms>`
 - `[from, to]`와 겹치는 녹화. `from`, `to`를 빼면 전체. 한 번에 최대 5000개.
@@ -255,6 +287,23 @@ flowchart LR
   - `night_reason`: `off`(설정 꺼짐), `manual`(설정 `on`), `auto`(고른 소스로 판단 중), `no_sensor`(`auto`인데 고른 소스로 잴 수 없음: `camera`는 이 기종 카메라가 노출 시간·ISO를 주지 않음, `sensor`는 조도 센서가 없음. 켜지 않음)
   - `night_fps_range`: 지금 요청한 AE 범위 [아래, 위]. 낮에는 [fps, fps]. 카메라가 꺼져 있으면 null
   - 야간이면 `noise_mode`(실제 값)가 바뀔 수 있다(IFC-07 `night_mode`)
+- 호흡수 추정(시험판, 관리자용 진단)
+  - `breath_enabled`: 설정값(IFC-07 `breath_enabled`)
+  - `breath_state`: 마지막 결과의 상태(IFC-02 호흡 메시지 `state`). 꺼져 있으면 `OFF`
+  - `breath_ms_avg`, `breath_ms_max`: 0.1초 분석 한 번(1초마다 하는 판정 포함)의 평균·최대 처리 시간(ms). 앞 10초 구간 값. 아직 없으면 null
+  - `breath_busy_pct`: 호흡 분석 스레드가 일한 시간 비율(%). 앞 10초 구간
+  - `breath_frames`, `breath_skipped`: 앞 10초 동안 분석에 넣은 프레임 수, 밀려서 건너뛴 프레임 수. `breath_skipped_total`: 켠 뒤 건너뛴 프레임 수
+    - 분석이 밀리면 호흡 분석만 프레임을 건너뛴다. 실시간 영상·녹화·감지는 영향을 받지 않는다(호흡 분석은 낮은 우선순위 스레드)
+  - `breath_stabilization_off`: 호흡 측정 때문에 끈 손떨림 보정(`video`, `optical`). 끄지 않았거나 렌즈가 지원하지 않으면 빈 배열
+- `breath_view`: 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq": [x, y, w, h], "hq": […]}(그 영상 기준 0~1). `stream_fov`에서 계산한 값이다. 영상 밖으로 잘린 쪽은 0~1을 벗어난다. 카메라가 꺼져 있으면 null
+  - S21U 주 카메라(추정): lq [0, −0.0625, 1, 1.125], hq [0, −0.1667, 1, 1.3333]
+  - 분석 좌표 (u, v)는 그 영상에서 (x + u × w, y + v × h)
+- `stream_fov`: 스트림마다 화각(센서에서 쓰는 영역) 중 쓰는 부분 [x, y, w, h](화각 기준 0~1). `analysis`(분석 640×480), `lq`(저화질), `hq`(고화질, 꺼져 있으면 없음). 카메라가 꺼져 있으면 null
+  - Camera2 규칙으로 계산한 값이다(실기에서 화면을 대 보아 확인하지 않음). RAW가 아닌 스트림은 화각 안에서 자기 가로세로비로 가장 큰 가운데 사각형을 잘라 크기를 맞춘다
+  - 줌은 모든 스트림에 같이 적용되므로 이 값은 줌과 관계없다
+  - 분석 좌표 (u, v)를 스트림 좌표로: x = (a.x + u × a.w − s.x) / s.w, y = (a.y + v × a.h − s.y) / s.h. a는 `analysis`, s는 `lq` 또는 `hq`. 0~1을 벗어나면 그 영상에서 보이지 않는 곳
+  - S21U 주 카메라(센서 4:3으로 추정)의 예: 분석은 화각 전체, 저화질 720×480(3:2)은 위아래 1/18씩 잘림([0, 0.0556, 1, 0.8889]), 고화질 16:9는 위아래 1/8씩 잘림([0, 0.125, 1, 0.75]). 좌우는 셋 다 같다
+  - 추정이 틀릴 수 있는 경우: 기기가 손떨림 보정(영상)을 켜면 스트림마다 더 잘라 낼 수 있다(호흡 측정을 켜면 끈다). 제조사 처리로 스트림마다 화각이 다르면 어긋난다
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
 - 값이 없으면 null
@@ -308,6 +357,8 @@ flowchart LR
 | `night_hold_s` | 30 | 5~600(정수) | 조건이 이만큼 이어져야 바꿈 |
 | `night_source` | `"camera"` | `camera`, `sensor` | 야간 모드 밝기 소스(사용자 요청 2026-12-29). `camera`는 카메라 추정, `sensor`는 조도 센서. 켜고 끄는 기준(`night_on_lux`·`night_off_lux`)은 같은 값을 쓴다 |
 | `noise_mode` | `"auto"` | `auto`, `off`, `high` | 노이즈 제거(CAM-14, 사용자 결정 2026-12-29). `auto`는 카메라 기본값(TEMPLATE_RECORD, 지금까지와 같음), `off`는 끔, `high`는 HIGH_QUALITY |
+| `breath_enabled` | false | — | 호흡수 추정(시험판, 참고용·의료기기 아님). 켜면 IFC-02 `breath`를 보낸다 |
+| `breath_roi` | null | null 또는 [x, y, w, h](0~1, 너비·높이 0.05 이상, 화면 안) | 호흡을 찾을 범위. 분석 영상(회전 전) 기준. null이면 화면 전체 |
 
 - 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 720×480·848×480·854×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
 - 화질 항목(`hq_*`, `lq_*`, `fps`), `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
@@ -350,6 +401,17 @@ flowchart LR
   - 오류: 잘못된 방식 400 `bad_night_mode`, 잘못된 소스 400 `bad_night_source`, 범위 밖 400 `out_of_range:night_*`, `night_off_lux`가 `night_on_lux`보다 크지 않으면 400 `night_lux_order`(한 요청에 둘 다 오면 합친 결과로 판단)
   - 예전 설정 파일(값 없음)은 기본값으로 읽는다. 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:night_mode`
   - fps가 내려가도 키프레임 간격은 약 1초로 둔다(1초가 지나도 키프레임이 아니면 공기계가 다음 프레임을 키프레임으로 요청). IFC-05 `enc_diag`로 확인한다
+- 호흡수 추정(`breath_*`, 시험판)
+  - 바꿔도 촬영을 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다
+  - 꺼져 있으면 지금까지와 똑같이 동작한다. 분석하지 않고 손떨림 보정 설정도 건드리지 않는다
+  - 켜면
+    - 분석 영상의 모든 프레임을 0.1초씩 평균 내 분석한다(움직임 감지처럼 솎아내지 않음. 빠른 진동이 호흡처럼 보이는 것을 막음). 움직임 감지(`motion_enabled`)와 관계없다
+    - 손떨림 보정(CONTROL_VIDEO_STABILIZATION_MODE, LENS_OPTICAL_STABILIZATION_MODE)을 지원하는 렌즈에서 끈다. 보정이 화면을 움직이면 호흡과 섞이기 때문이다. 끄면 템플릿 기본값으로 돌린다. 실제로 끈 것은 IFC-05 `breath_stabilization_off`
+    - 노출은 고정하지 않는다(야간 모드와 충돌하지 않게)
+  - 줌, 렌즈, 초점, 회전, 야간 전환, 손떨림 보정 변경, 촬영 다시 시작 때 처음부터 다시 잰다(최소 15초 `WARMUP`)
+  - `breath_roi`를 바꾸면 처음부터 다시 잰다
+  - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
+  - 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:breath_enabled`
 - `record_audio`
   - 바꿔도 다시 시작하지 않는다. 다음 음성 프레임(약 21ms)부터 적용된다
   - 끄면 오디오 트랙을 빼지 않고 무음을 넣는다. init 세그먼트, `X-Codecs`(avc1 + mp4a), 녹화 파일 구조가 그대로라 RPi 중계와 웹 재생(MSE)은 바꿀 것이 없다
@@ -549,6 +611,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-30 | 호흡수 추정 시험판(PM 요청): IFC-07 `breath_enabled`(기본 끔)·`breath_roi`, SSE `breath`(호흡 메시지, RPi 담당과 공통 계약), IFC-05 `breath_*`·`breath_view`·`stream_fov` 추가. 호흡 `wave.end_media_us`(RPi 요청) |
 | 2026-12-29 | IFC-07 `night_source`(야간 모드 밝기 소스 camera·sensor, 기본 camera, 사용자 요청) 추가. IFC-05 `night_source`는 고른 소스, `night_lux`는 고른 소스의 값으로 바꾸고 `night_camera_lux` 추가, `night_sensor_lux`는 화면이 꺼져도 새 이벤트면 냄. sensor는 wake-up 조도 센서 우선, 화면 꺼짐·켜짐에 값을 지우고 다시 등록. 화면이 바뀌기 전에 잰 이벤트는 버리고, 화면이 꺼진 동안은 서로 다른 값 두 개가 와야 유효(PM 검토) |
 | 2026-12-29 | 야간 모드 판단을 조도 센서에서 카메라 추정 장면 밝기로 바꿈(S21U 실기에서 화면이 꺼지면 조도 값이 멈춤). IFC-05 `night_lux` 뜻 바꿈, `night_source`·`night_sensor_lux` 추가, `no_sensor` 뜻 바꿈, 밝기가 크게 바뀌면 상태를 바로 보냄(PM 요청) |
 | 2026-12-29 | IFC-07 야간 모드 `night_mode`·`night_on_lux`·`night_off_lux`·`night_hold_s`(조도 센서, 촬영 다시 시작 없음), IFC-05 `night_active`·`night_lux`·`night_reason`·`night_fps_range`·`enc_diag` 추가(사용자 결정, PM 요청) |
@@ -584,5 +647,6 @@ sequenceDiagram
 | CAP-11(야간 모드) | IFC-07 `night_*`, IFC-05 `night_*` |
 | CFG-10(진단 표시) | IFC-05 `capture_diag`·`enc_diag` |
 | 설정·상태 화면 | IFC-05, IFC-07 |
+| 호흡수 추정(시험판, 요구사항 번호는 문서에서 정함) | IFC-07 `breath_*`, IFC-02 `breath`, IFC-05 `breath_*`·`stream_fov` |
 | 보안(토큰, 공기계 주소, HTTPS) | IFC-09, IFC-10, IFV-01 제약 |
 | CFG-06(앱 업데이트, 사람 승인) | IFC-12, IFC-05 `update_*` |
