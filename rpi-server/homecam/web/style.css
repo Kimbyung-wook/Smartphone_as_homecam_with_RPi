@@ -63,6 +63,11 @@ section.tab.on { display: block; }
   transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
+/* 90°·270° 전체 보기: app.js canvasView 가 돌린 영상을 그려 video 위에 덮는다. 누르기는 밑의 video·틀로 간다 */
+.player canvas.rot-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none;
+  pointer-events: none; background: #000; }
+/* 그림자: 밑의 video 가 늘어나 그려져도 양옆 검은 띠 자리에 비치지 않게 틀 전체를 덮는다(틀 밖은 .rotatable 이 자름) */
+.player canvas.rot-canvas.on { display: block; box-shadow: 0 0 0 200vmax #000; }
 /* 세로로 돌린 영상은 틀도 세로(9:16). 화면 높이를 넘지 않게 */
 .player.rot-side { aspect-ratio: 9 / 16; width: auto; max-width: 100%; height: min(75dvh, 960px); margin: 0 auto; }
 

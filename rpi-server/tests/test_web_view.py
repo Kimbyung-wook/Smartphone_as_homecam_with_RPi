@@ -343,5 +343,48 @@ class IndicatorStyleTest(unittest.TestCase):
         self.assertNotIn('$("label-text").textContent =', s)
 
 
+@unittest.skipUnless(NODE, "node 가 없음")
+class CanvasViewTest(unittest.TestCase):
+    """90°·270° 전체 보기는 canvas 에 돌려 그린다(브라우저 영상 전용 경로가 회전·크기를 어기는 것 막기).
+    canvas 는 돌린 프레임 비율 그대로, video 상자를 돌린 크기와 같게, 프레임보다 크게 만들지 않는다."""
+
+    def test_canvas_size(self):
+        m = re.search(r"^function canvasSize\(W, H, vw, vh, dpr\) \{.*?^\}\n", app_src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        frames = ((720, 480), (1920, 1080), (1280, 720))
+        boxes = ((412, 232), (732, 412), (256, 144))   # fitSize 가 정한 video 상자(돌리기 전)
+        cases = [[w, h, vw, vh, d] for vw, vh in frames for w, h in boxes for d in (1, 1.5, 2.625, 3)
+                 if abs(w / h - vw / vh) < 0.02]
+        out = run_node(m.group(0) + "const run = (cs) => cs.map((c) => canvasSize(...c));", cases)
+        for (w, h, vw, vh, d), z in zip(cases, out):
+            with self.subTest(box=(w, h), frame=(vw, vh), dpr=d):
+                self.assertEqual((z["dw"], z["dh"]), (h, w))                                  # 돌린 뒤 보이는 크기
+                self.assertAlmostEqual(z["cw"] / z["ch"], vh / vw, delta=0.01)                # 돌린 프레임 비율
+                self.assertLessEqual(z["cw"], vh)                                              # 프레임보다 크지 않음
+                self.assertGreaterEqual(z["cw"], min(vh, round(h * d)) - 1)                    # 화면 배율만큼은 선명
+        self.assertEqual(run_node(m.group(0) + "const run = (cs) => cs.map((c) => canvasSize(...c));",
+                                  [[0, 232, 720, 480, 1]]), [None])
+
+    def test_rules(self):
+        s = app_src()
+        self.assertIn('typeof video.requestVideoFrameCallback === "function"\n      && bigView.isFull() && viewRot.side', s)   # rvfc 있고 전체 보기·세로 영상일 때만
+        self.assertIn("x.scale(viewRot.fx, viewRot.fy);\n      x.rotate((viewRot.rot * Math.PI) / 180);", s)   # CSS 와 같은 순서
+        self.assertIn('if (++this.draws === 1) c.classList.add("on");', s)                                     # 첫 프레임 뒤에만 덮음
+        self.assertIn('video.addEventListener("emptied", () => canvasView.hide());', s)
+        self.assertIn("canvasView.update(); };", s)                                                            # fitAll 마다 맞춤
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn("pointer-events: none; background: #000; }", css)                                       # 누르기는 video·틀로
+        self.assertIn(".player canvas.rot-canvas.on { display: block; box-shadow: 0 0 0 200vmax #000; }", css)   # 양옆 띠까지 덮음
+
+    def test_full_diag(self):
+        s = app_src()
+        self.assertIn("const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 24;", s)
+        self.assertIn("if (key === last || ev.length >= FULL_DIAG_EVENTS) return;", s)                      # 바뀐 것만
+        self.assertIn("if (full && !this.wasFull) fullDiag.start();", s)
+        m = re.search(r"const fullDiag = \{.*?^\};", s, re.S | re.M)
+        self.assertNotIn("location", m.group(0))                                                              # 주소 안 담음
+        self.assertNotIn("camSel", m.group(0))                                                                # 기기 이름 안 담음
+
+
 if __name__ == "__main__":
     unittest.main()

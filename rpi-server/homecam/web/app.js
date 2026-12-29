@@ -2240,7 +2240,133 @@ function fitVideo(box, v, rot) {
   // 크기를 모르면(메타데이터 전) CSS 기본값(틀 크기 + object-fit)으로 둔다
   v.style.width = f ? `${f.w}px` : ""; v.style.height = f ? `${f.h}px` : "";
 }
-const fitAll = () => { fitVideo(playerEl, video, viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); };
+const fitAll = () => { fitVideo(playerEl, video, viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); canvasView.update(); };
+
+// ---------------- 90°·270° 전체 보기: canvas 로 그리기 ----------------
+// 사용자 보고(0.3.24): 눕힌 스마트폰에서 세로 영상 전체 보기 → 처음엔 맞다가 몇 초 뒤 영상만 다시 늘어나거나 돌아감(웹 글자·버튼은 그대로).
+// 상자 크기를 바꾸는 경로는 웹에 없어, 브라우저가 전체 화면 영상을 따로(하드웨어 오버레이 등) 그리면서
+// CSS 회전·반전을 제대로 따르지 않는 것으로 짐작한다(확인 안 됨. fullDiag 로 가른다).
+// 대책: 이때만 새 프레임마다(requestVideoFrameCallback) 회전·반전을 적용해 canvas 에 직접 그리고, canvas 를 video 위에 덮는다.
+// - canvas 는 일반 웹 내용이라 브라우저가 영상 전용 경로로 넘기지 않는다.
+// - video 는 숨기지 않고 같은 자리·같은 크기로 canvas 밑에 둔다. 숨기면(opacity 0, visibility hidden) 브라우저가 그리기를 건너뛰어
+//   프레임 콜백이 줄거나 멈출 수 있다(확인 못 함). 자리를 그대로 두므로 초점 지점 고르기·누르기는 video 기준 계산을 그대로 쓴다(canvas 는 pointer-events: none).
+// - 첫 프레임을 그린 뒤에만 canvas 를 보인다. requestVideoFrameCallback 이 없거나 그리기가 실패하면 지금처럼 video 를 그대로 보인다.
+// - 전체 보기를 나오거나 가로 영상(0°·180°)이면 canvas 를 걷는다
+// canvas 크기: 보이는 크기(돌린 뒤) × 화면 배율, 단 프레임보다 크게 만들지 않는다. 비율은 늘 돌린 프레임 비율
+function canvasSize(W, H, vw, vh, dpr) {
+  if (!(W > 0 && H > 0 && vw > 0 && vh > 0)) return null;
+  const dw = H, dh = W;   // 90°·270°: video 상자(W×H)를 돌린 뒤 보이는 크기
+  let k = Math.max(1, dpr || 1);
+  if (dw * k > vh) k = vh / dw;   // 돌린 프레임 가로(vh)보다 크게 만들 까닭이 없다
+  return { dw, dh, cw: Math.max(1, Math.round(dw * k)), ch: Math.max(1, Math.round(dh * k)) };
+}
+const canvasView = {
+  el: null, ctx: null, on: false, draws: 0, broken: false, pending: false, meta: null,
+  want() {
+    return !this.broken && typeof video.requestVideoFrameCallback === "function"
+      && bigView.isFull() && viewRot.side && video.videoWidth > 0 && video.videoHeight > 0;
+  },
+  update() {
+    if (!this.want()) { if (this.on) this.stop(); return; }
+    if (!this.el) {
+      this.el = Object.assign(document.createElement("canvas"), { className: "rot-canvas" });
+      this.el.setAttribute("aria-hidden", "true");
+      video.after(this.el);
+      this.ctx = this.el.getContext("2d", { alpha: false });
+      if (!this.ctx) { this.broken = true; this.el.remove(); this.el = null; return; }
+    }
+    const z = canvasSize(video.offsetWidth, video.offsetHeight, video.videoWidth, video.videoHeight, window.devicePixelRatio);
+    if (!z) return;
+    if (this.el.width !== z.cw) this.el.width = z.cw;
+    if (this.el.height !== z.ch) this.el.height = z.ch;
+    this.el.style.width = `${z.dw}px`; this.el.style.height = `${z.dh}px`;
+    if (!this.on) { this.on = true; this.draws = 0; this.arm(); }
+    this.draw();   // 크기·회전·반전이 바뀌면 멈춘 화면(녹화 재생 일시 정지)도 바로 다시 그린다
+  },
+  arm() {
+    if (!this.on || this.pending) return;
+    this.pending = true;
+    video.requestVideoFrameCallback((now, m) => {
+      this.pending = false;
+      if (m) this.meta = [m.width, m.height];
+      this.draw(); this.arm();
+    });
+  },
+  draw() {
+    if (!this.on || video.readyState < 2) return;
+    const c = this.el, x = this.ctx, vw = video.videoWidth, vh = video.videoHeight;
+    const s = Math.min(c.width / vh, c.height / vw);
+    try {
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.fillStyle = "#000"; x.fillRect(0, 0, c.width, c.height);
+      // CSS 와 같은 순서: scale(fx, fy) rotate(rot) — 먼저 돌리고, 돌린 화면의 좌우·상하로 뒤집는다
+      x.translate(c.width / 2, c.height / 2);
+      x.scale(viewRot.fx, viewRot.fy);
+      x.rotate((viewRot.rot * Math.PI) / 180);
+      x.drawImage(video, (-vw * s) / 2, (-vh * s) / 2, vw * s, vh * s);
+      if (++this.draws === 1) c.classList.add("on");
+    } catch (e) {
+      this.broken = true; diag.add("canvas-fail", { name: e && e.name }); this.stop();
+    }
+  },
+  hide() { if (this.el) this.el.classList.remove("on"); this.draws = 0; },   // 새 영상: 첫 프레임까지 video 를 보인다
+  stop() { this.on = false; this.hide(); },
+};
+video.addEventListener("emptied", () => canvasView.hide());
+
+// ---------------- 전체 보기 진단(웹 진단 stage "full") ----------------
+// 전체 보기에 들어간 뒤 FULL_DIAG_S 초 동안 화면 배치가 바뀐 때만 적어 한 번 보낸다(페이지마다 FULL_DIAG_MAX 번).
+// 상자 값이 그대로인데 늘어나 보이면 브라우저가 그리는 쪽 문제로 가를 수 있다. 주소·비밀값·기기 이름은 담지 않는다
+const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 24;
+const fullDiag = {
+  sent: 0, running: false,
+  snap() {
+    const r = (el) => { if (!el) return 0; const b = el.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+    const real = (document.fullscreenElement || document.webkitFullscreenElement) === playerEl;
+    const so = screen.orientation;
+    return {
+      kind: real ? "real" : bigView.pseudo ? "pseudo" : "none",
+      o: so ? `${so.type}/${so.angle}` : null, win: [innerWidth, innerHeight],
+      box: r(playerEl), vs: [video.style.width, video.style.height], vr: r(video),
+      vf: [video.videoWidth, video.videoHeight], rot: viewRot.rot, flip: [viewRot.fx, viewRot.fy],
+      cv: canvasView.on && canvasView.draws > 0 ? r(canvasView.el) : 0, meta: canvasView.meta || this.meta || null,
+    };
+  },
+  start() {
+    if (this.running || this.sent >= FULL_DIAG_MAX) return;
+    this.running = true; this.sent++; this.meta = null;
+    const t0 = performance.now(), ev = [];
+    let last = "";
+    const take = (why) => {
+      const s = this.snap(), key = JSON.stringify(s);
+      if (key === last || ev.length >= FULL_DIAG_EVENTS) return;
+      last = key; ev.push({ t: +((performance.now() - t0) / 1000).toFixed(2), why, ...s });
+    };
+    // 브라우저가 실제로 내놓은 프레임 크기(돌아간 프레임이 오는지)
+    const watchMeta = () => {
+      if (!this.running || typeof video.requestVideoFrameCallback !== "function") return;
+      video.requestVideoFrameCallback((now, m) => { if (m) this.meta = [m.width, m.height]; take("frame"); watchMeta(); });
+    };
+    const on = (e) => take(e.type);
+    const evs = ["resize", "orientationchange", "fullscreenchange", "webkitfullscreenchange"];
+    for (const k of evs) window.addEventListener(k, on);
+    take("enter"); watchMeta();
+    const iv = setInterval(() => { take("tick"); if (!bigView.isFull()) end("exit"); }, 250);
+    const timer = setTimeout(() => end("done"), FULL_DIAG_S * 1000);
+    const end = (why) => {
+      if (!this.running) return;
+      this.running = false; clearInterval(iv); clearTimeout(timer);
+      for (const k of evs) window.removeEventListener(k, on);
+      const data = JSON.stringify({ stage: "full", end: why, ua: navigator.userAgent.slice(0, 200), dpr: window.devicePixelRatio,
+        rvfc: typeof video.requestVideoFrameCallback === "function", canvas: { draws: canvasView.draws, broken: canvasView.broken }, ev });
+      const blob = new Blob([data], { type: "application/json" });
+      if (!(navigator.sendBeacon && navigator.sendBeacon("/api/diag", blob))) {
+        fetch("/api/diag", { method: "POST", credentials: "same-origin", keepalive: true,
+          headers: { "Content-Type": "application/json" }, body: data }).catch(() => {});
+      }
+    };
+  },
+};
 // 전체 보기 때 고정할 화면 방향. 세로 영상 + 지금 가로 화면이면 고정하지 않는다(null). 가로 영상은 지금처럼 가로로 고정
 function lockTarget(side, landscapeNow) {
   if (side) return landscapeNow ? null : "portrait";
@@ -2377,6 +2503,8 @@ const bigView = {
     }
     const full = this.isFull();
     fitAll();
+    if (full && !this.wasFull) fullDiag.start();   // 들어간 뒤 15초 배치 진단
+    this.wasFull = full;
     $("btn-full").setAttribute("aria-pressed", String(full));
     const label = full ? "전체 보기 나가기 (f, Esc)" : "전체 보기 (f, 영상 두 번 누르기)";
     $("btn-full").title = label;
