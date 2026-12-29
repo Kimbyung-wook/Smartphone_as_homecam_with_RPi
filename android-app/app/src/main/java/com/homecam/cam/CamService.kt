@@ -68,6 +68,7 @@ import com.homecam.cam.core.Lenses
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
+import com.homecam.cam.core.Noise
 import android.hardware.camera2.CameraManager
 import com.homecam.cam.media.LiveHub
 import com.homecam.cam.media.MuxerSegment
@@ -391,8 +392,11 @@ class CamService : Service(), CamBackend {
     private fun withFocusSupport(list: List<LensInfo>): List<LensInfo> {
         val mgr = getSystemService(CameraManager::class.java)
         return list.map { l ->
-            val f = try { CameraPipeline.focusSupport(mgr.getCameraCharacteristics(l.cameraId)) } catch (_: Exception) { null }
-            l.copy(focus = f)
+            val ch = try { mgr.getCameraCharacteristics(l.cameraId) } catch (_: Exception) { null }
+            l.copy(
+                focus = ch?.let { CameraPipeline.focusSupport(it) },
+                noiseModes = ch?.let { CameraPipeline.noiseSupport(it) },
+            )
         }
     }
 
@@ -410,6 +414,21 @@ class CamService : Service(), CamBackend {
             .put("zoom_ratio", p.zoomRatioResult?.toDouble() ?: JSONObject.NULL)
             .put("af_trigger_ms", p.afTriggerMs ?: JSONObject.NULL)
     }
+
+    /**
+     * 촬영 진단(IFC-05 `capture_diag`): 카메라가 실제로 쓴 노이즈 제거 방식, 노출 시간(ms), ISO. 카메라가 꺼져 있으면 null.
+     * 어두운 곳에서 fps를 낮추면 노출이 정말 길어지는지 보려는 값. 프레임마다 바뀌므로 상태 주기(10초)에만 실린다
+     */
+    private fun captureDiag(p: CameraPipeline?): Any {
+        p ?: return JSONObject.NULL
+        return JSONObject()
+            .put("noise_reduction", Noise.resultName(p.noiseResult) ?: JSONObject.NULL)
+            .put("exposure_ms", Noise.exposureMs(p.exposureNs) ?: JSONObject.NULL)
+            .put("iso", p.iso ?: JSONObject.NULL)
+    }
+
+    /** 설정과 렌즈 지원으로 실제 노이즈 제거 방식을 정한다(지원하지 않으면 auto) */
+    private fun noiseMode(c: CamConfig, choice: Lenses.Choice?) = Noise.applied(c.noiseMode, choice?.lens?.noiseModes)
 
     /** 설정과 렌즈 지원으로 실제 초점 방식을 정한다(지원하지 않으면 auto) */
     private fun focusSetting(c: CamConfig, choice: Lenses.Choice?) =
@@ -431,6 +450,7 @@ class CamService : Service(), CamBackend {
             cameraId = choice?.lens?.cameraId,
             zoom = choice?.zoom ?: 1.0,
             focus = focusSetting(c, choice),
+            noiseMode = noiseMode(c, choice),
         )
         try {
             val changed = lensChoice != choice
@@ -685,6 +705,10 @@ class CamService : Service(), CamBackend {
             put("focus_distance_dpt", pp?.focusDistance?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL)
             put("focus_af", fs.af)
             put("focus_diag", focusDiag(pp))
+            // 노이즈 제거: 지금 렌즈가 지원하는 값(auto는 항상)과 실제로 쓰는 값(지원하지 않으면 auto)
+            put("noise_modes", org.json.JSONArray(lc?.lens?.noiseModes ?: listOf(Noise.AUTO)))
+            put("noise_mode", noiseMode(cfg, lc))
+            put("capture_diag", captureDiag(pp))
             update.toStatus(this)
         }
     }
@@ -712,6 +736,14 @@ class CamService : Service(), CamBackend {
             // 초점만 바뀌면 파이프라인을 다시 만들지 않는다(CAM-12)
             workHandler.post {
                 pipeline?.setFocus(focusSetting(c, lensChoice))
+                pushStatus()
+            }
+        }
+        if (!old.needsPipelineRestart(c) && old.thermalGuard == c.thermalGuard && old.noiseMode != c.noiseMode) {
+            // 노이즈 제거만 바뀌면 파이프라인을 다시 만들지 않는다(녹화·실시간 유지)
+            workHandler.post {
+                pipeline?.setNoise(noiseMode(c, lensChoice))
+                Log.i(TAG, "noise mode ${c.noiseMode} -> ${noiseMode(c, lensChoice)}")
                 pushStatus()
             }
         }

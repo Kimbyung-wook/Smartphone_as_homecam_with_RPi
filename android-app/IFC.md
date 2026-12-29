@@ -166,6 +166,8 @@ flowchart LR
  "focus_mode": "point", "focus_x": 0.62, "focus_y": 0.35, "focus_modes": ["auto", "point", "far"], "focus_state": "focused", "focus_distance_dpt": 0.25,
  "focus_af": "once", "focus_diag": {"af_mode": "auto", "af_region_requested": [3500, 900, 3900, 1200], "af_region_result": [3500, 900, 3900, 1200, 1000],
                 "af_fov": [0, 0, 4000, 3000], "crop_region": [0, 0, 4000, 3000], "zoom_ratio": 1.0, "af_trigger_ms": 1733300000000},
+ "noise_modes": ["auto", "off", "high"], "noise_mode": "high",
+ "capture_diag": {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600},
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
  "update_state": "none", "update_version": null, "update_error": null,
  "last_auto_start": {"trigger": "update", "received_ms": 1733300000000, "launch": "ok", "notified": true,
@@ -226,6 +228,15 @@ flowchart LR
     - `af_fov`: 3A 좌표계에서 지금 화각이 차지하는 사각형
     - `crop_region`, `zoom_ratio`: 카메라가 실제로 쓴 크롭과 줌
     - `af_trigger_ms`: 마지막으로 한 번 훑기(`focus_af` `once`)를 시작한 시각
+- 노이즈 제거(IFC-07 `noise_mode`)
+  - `noise_modes`: 지금 렌즈가 지원하는 값. `auto`는 늘 있음. `off`·`high`는 렌즈의 NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES에 OFF·HIGH_QUALITY가 있을 때. 카메라가 꺼져 있어도 렌즈 정보로 채운다
+  - `noise_mode`: 지금 실제로 쓰는 값. 설정한 값을 지금 렌즈가 지원하지 않으면 `auto`
+  - 바꾸면 SSE `status`를 바로 보낸다
+- `capture_diag`: 촬영 진단(마지막 프레임의 CaptureResult). 카메라가 꺼져 있으면 null. 프레임마다 바뀌는 값이라 SSE `status` 주기(10초)와 `GET /status` 때만 실린다
+  - `noise_reduction`: 카메라가 실제로 쓴 노이즈 제거 방식(`off`, `fast`, `high_quality`, `minimal`, `zero_shutter_lag`, 모르는 값은 숫자 문자열)
+  - `exposure_ms`: 노출 시간(ms, 소수 한 자리). fps를 낮추면 최대 노출이 1/fps까지 길어질 수 있다
+  - `iso`: 감도(SENSOR_SENSITIVITY)
+  - 기기가 주지 않는 값은 null
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
 - 렌즈·줌·`lens_missing`이 바뀌면 SSE `status`를 바로 보낸다
 - 값이 없으면 null
@@ -273,10 +284,16 @@ flowchart LR
 | `focus_mode` | `"auto"` | `auto`, `point`, `far` 중 지금 렌즈의 `focus_modes`에 있는 것 | 초점 방식(CAM-12) |
 | `focus_x`, `focus_y` | 0.5 | 0~1 | 지점 초점 위치. 저화질 실시간 프레임(회전 적용 전) 기준, 왼쪽 위가 (0, 0) |
 | `focus_af` | `"once"` | `once`, `video`, `picture` | 지점 초점의 AF 방식. 웹에는 보이지 않아도 된다(실기 비교·진단용) |
+| `noise_mode` | `"auto"` | `auto`, `off`, `high` | 노이즈 제거(사용자 결정 2026-12-29). `auto`는 카메라 기본값(TEMPLATE_RECORD, 지금까지와 같음), `off`는 끔, `high`는 HIGH_QUALITY |
 
 - 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 720×480·848×480·854×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
 - 화질 항목(`hq_*`, `lq_*`, `fps`), `lens_id`, `thermal_guard`를 바꾸면 촬영 파이프라인을 다시 시작한다. 이때 녹화 파일이 하나 끊기고 실시간 연결이 끊긴다.
-- `zoom`만 바꾸면 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다. 초점 항목(`focus_*`)도 같다.
+- `zoom`만 바꾸면 다시 시작하지 않는다. 녹화와 실시간이 끊기지 않는다. 초점 항목(`focus_*`)과 `noise_mode`도 같다.
+- `noise_mode`
+  - 지금 렌즈가 지원하지 않는 값도 받아 저장한다. 그때는 `auto`로 동작하고 IFC-05 `noise_mode`가 `auto`가 된다. 지원하는 렌즈로 바꾸면 저장한 값을 쓴다
+  - 예전 설정 파일(값 없음)은 `auto`로 읽는다. 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:noise_mode`
+  - 잘못된 값: 400 `bad_noise_mode`, 문자열이 아니면 400 `not_string:noise_mode`
+  - `high`는 처리량이 많아 fps가 떨어질 수 있다. IFC-05 `lq_fps`·`hq_fps`로 확인한다
 - `record_audio`
   - 바꿔도 다시 시작하지 않는다. 다음 음성 프레임(약 21ms)부터 적용된다
   - 끄면 오디오 트랙을 빼지 않고 무음을 넣는다. init 세그먼트, `X-Codecs`(avc1 + mp4a), 녹화 파일 구조가 그대로라 RPi 중계와 웹 재생(MSE)은 바꿀 것이 없다
@@ -476,6 +493,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-29 | IFC-07 `noise_mode`(노이즈 제거 auto·off·high, 기본 auto, 파이프라인 다시 시작 없음), IFC-05 `noise_modes`·`noise_mode`·`capture_diag`(실제 노이즈 제거·노출 시간·ISO) 추가(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-05 `device_model`(공기계 모델 짧은 이름) 추가. 앱 화면 버전 줄에도 표시(사용자 요청) |
 | 2026-12-05 | IFC-07 초점 지정 추가(CAM-12, PM 요청): 설정 `focus_mode`·`focus_x`·`focus_y`(프레임 좌표), `GET /lenses`의 `focus_modes`·`af_regions`·`manual_focus`, IFC-05 `focus_*`, 오류 `focus_unsupported`·`bad_focus_mode` |
 | 2026-12-05 | IFC-05에 `last_auto_start`(자동 시작 단계 기록), `last_crash`(마지막 비정상 종료) 추가, 자동 시작 때 "눌러서 시작" 알림(PM 결정. 0.3.3 업데이트 뒤 자동 시작이 안 된 원인을 가리려고) |

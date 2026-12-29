@@ -26,6 +26,8 @@ data class CamConfig(
     val focusY: Double = 0.5,
     /** 지점 초점의 AF 방식([Focus.AF_STRATEGIES]). 기본 once */
     val focusAf: String = Focus.AF_ONCE,
+    /** 노이즈 제거([Noise.MODES], 사용자 결정 2026-12-29). auto는 템플릿 기본값. 바꿔도 파이프라인을 다시 시작하지 않는다 */
+    val noiseMode: String = Noise.AUTO,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -65,6 +67,7 @@ data class CamConfig(
         put("fps", fps)
         put("lens_id", lensId); put("zoom", zoom)
         put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY); put("focus_af", focusAf)
+        put("noise_mode", noiseMode)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -123,6 +126,7 @@ data class CamConfig(
                     "focus_x" -> c.copy(focusX = patch.dbl(key, 0.0, 1.0))
                     "focus_y" -> c.copy(focusY = patch.dbl(key, 0.0, 1.0))
                     "focus_af" -> c.copy(focusAf = patch.choice(key, Focus.AF_STRATEGIES, "bad_focus_af"))
+                    "noise_mode" -> c.copy(noiseMode = patch.choice(key, Noise.MODES, "bad_noise_mode"))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))

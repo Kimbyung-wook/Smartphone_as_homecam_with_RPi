@@ -30,6 +30,7 @@ import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
+import com.homecam.cam.core.Noise
 import com.homecam.cam.core.PacketSink
 import java.util.concurrent.Executor
 
@@ -58,9 +59,19 @@ class CameraPipeline(
     private val withAudio: Boolean = true,
     /** 초점(CAM-12). 렌즈가 지원하는 방식으로 맞춘 값 */
     focus: FocusSetting = FocusSetting(),
+    /** 노이즈 제거([Noise.MODES]). 렌즈가 지원하는 값으로 맞춘 것 */
+    noiseMode: String = Noise.AUTO,
 ) {
     @Volatile private var zoom = zoom
     @Volatile private var focus = focus
+    @Volatile private var noiseMode = noiseMode
+    /** 마지막 프레임에서 카메라가 실제로 쓴 노이즈 제거 방식·노출 시간(ns)·ISO(진단용, IFC-05 `capture_diag`) */
+    @Volatile var noiseResult: Int? = null
+        private set
+    @Volatile var exposureNs: Long? = null
+        private set
+    @Volatile var iso: Int? = null
+        private set
     /** 마지막 프레임의 AF 상태(CONTROL_AF_STATE)와 초점 거리(디옵터, 0=무한대). 진단용 */
     @Volatile var afState: Int? = null
         private set
@@ -93,6 +104,9 @@ class CameraPipeline(
             }
             cropResult = result.get(CaptureResult.SCALER_CROP_REGION)
             if (Build.VERSION.SDK_INT >= 30) zoomRatioResult = result.get(CaptureResult.CONTROL_ZOOM_RATIO)
+            noiseResult = result.get(CaptureResult.NOISE_REDUCTION_MODE)
+            exposureNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME)
+            iso = result.get(CaptureResult.SENSOR_SENSITIVITY)
         }
     }
     private val resweep = Runnable { afterFocusChange() }
@@ -222,6 +236,7 @@ class CameraPipeline(
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
                 applyZoom(this)
                 applyFocus(this)
+                applyNoise(this)
             }
             s.setRepeatingRequest(req.build(), resultCallback, handler)
             true
@@ -274,6 +289,7 @@ class CameraPipeline(
             set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(cfg.fps, cfg.fps))
             applyZoom(this)
             applyFocus(this)
+            applyNoise(this)
             set(CaptureRequest.CONTROL_AF_TRIGGER, t)
         }
         s.capture(req.build(), resultCallback, handler)
@@ -281,6 +297,17 @@ class CameraPipeline(
     } catch (e: Exception) {
         Log.w(TAG, "af trigger $t failed", e)
         false
+    }
+
+    /** 노이즈 제거만 바꾼다(파이프라인은 그대로, 반복 요청만 다시 건다). */
+    fun setNoise(mode: String) {
+        noiseMode = mode
+        handler.post { if (running) repeat() }
+    }
+
+    /** 노이즈 제거 방식을 요청에 넣는다. auto는 손대지 않음(TEMPLATE_RECORD 기본값) */
+    private fun applyNoise(b: CaptureRequest.Builder) {
+        Noise.requestValue(noiseMode)?.let { b.set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
     }
 
     /** 지점 초점에 쓸 AF 방식. 고른 방식을 렌즈가 지원하지 않으면 연속 AF(동영상용)로 */
@@ -396,6 +423,10 @@ class CameraPipeline(
                 manualFocus = manual,
             )
         }
+
+        /** 렌즈의 노이즈 제거 지원([Noise.supported]) */
+        fun noiseSupport(c: CameraCharacteristics): List<String> =
+            Noise.supported(c.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES))
 
         /** 렌즈가 지원하는 줌 배율 범위 */
         fun zoomRange(c: CameraCharacteristics): Pair<Double, Double> {

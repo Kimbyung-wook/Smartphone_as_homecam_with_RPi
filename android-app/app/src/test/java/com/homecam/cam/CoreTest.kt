@@ -87,6 +87,51 @@ class ConfigTest {
         }
     }
 
+    @Test fun noiseModeConfig() {
+        val c = CamConfig()
+        assertEquals("auto", c.noiseMode)
+        assertEquals("auto", c.toJson().getString("noise_mode"))
+        val high = CamConfig.merge(c, JSONObject("""{"noise_mode":"high"}"""))
+        assertEquals("high", high.noiseMode)
+        // 파이프라인을 다시 만들지 않는다
+        assertFalse(c.needsPipelineRestart(high))
+        assertEquals("high", CamConfig.fromJson(high.toJson()).noiseMode)
+        // 예전 파일(필드 없음)은 auto
+        assertEquals("auto", CamConfig.fromJson(JSONObject("""{"version":3}""")).noiseMode)
+        for ((body, code) in listOf("""{"noise_mode":"fast"}""" to "bad_noise_mode", """{"noise_mode":1}""" to "not_string:noise_mode")) {
+            try {
+                CamConfig.merge(c, JSONObject(body))
+                fail("accepted $body")
+            } catch (e: ConfigException) {
+                assertEquals(code, e.code)
+            }
+        }
+    }
+
+    @Test fun noiseSupportAndApplied() {
+        val n = com.homecam.cam.core.Noise
+        // auto는 항상, off(0)·high_quality(2)만 설정 값으로 보인다
+        assertEquals(listOf("auto", "off", "high"), n.supported(intArrayOf(0, 1, 2, 3)))
+        assertEquals(listOf("auto", "off"), n.supported(intArrayOf(0, 1)))
+        assertEquals(listOf("auto"), n.supported(null))
+        // 지원하지 않거나 렌즈 정보가 없으면 auto
+        assertEquals("high", n.applied("high", listOf("auto", "off", "high")))
+        assertEquals("auto", n.applied("high", listOf("auto", "off")))
+        assertEquals("auto", n.applied("off", null))
+        // auto는 요청에 넣지 않는다(템플릿 기본값)
+        assertNull(n.requestValue("auto"))
+        assertEquals(0, n.requestValue("off"))
+        assertEquals(2, n.requestValue("high"))
+        assertEquals("fast", n.resultName(1))
+        assertEquals("high_quality", n.resultName(2))
+        assertEquals("9", n.resultName(9))
+        assertNull(n.resultName(null))
+        // 노출 시간은 ms 소수 한 자리
+        assertEquals(33.3, n.exposureMs(33_333_333L)!!, 0.0)
+        assertEquals(41.7, n.exposureMs(41_666_666L)!!, 0.0)
+        assertNull(n.exposureMs(null))
+    }
+
     @Test fun rejectsBadValues() {
         for ((body, code) in listOf(
             """{"nope":1}""" to "unknown_field:nope",

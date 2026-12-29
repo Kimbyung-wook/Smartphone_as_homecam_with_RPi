@@ -52,6 +52,8 @@ data class LensInfo(
     val lqSizes: List<SizeOption> = emptyList(),
     /** 초점 지원(CAM-12). 카메라 특성에서 바로 읽으므로 저장하지 않는다(렌즈를 다시 시험할 필요 없음) */
     val focus: FocusSupport? = null,
+    /** 노이즈 제거 지원([Noise.supported]). 초점 지원처럼 카메라 특성에서 바로 읽고 저장하지 않는다. /lenses에는 넣지 않는다 */
+    val noiseModes: List<String>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("facing", facing); put("kind", kind)
@@ -66,7 +68,7 @@ data class LensInfo(
     }
 
     /** 공기계 안 저장용(카메라 ID 포함, 초점 지원 제외). IFC 응답에는 [toJson]을 쓴다. */
-    fun toStore(): JSONObject = copy(focus = null).toJson().put("camera_id", cameraId)
+    fun toStore(): JSONObject = copy(focus = null, noiseModes = null).toJson().put("camera_id", cameraId)
 
     fun clampZoom(z: Double): Double = min(zoomMax, max(zoomMin, z))
 
