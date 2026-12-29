@@ -407,10 +407,66 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["view"]["upright"] is None))
             s, j, _ = self.req("PUT", "/api/view", {"rotation": "auto"}, js)
             # 자동인데 자세를 모르면 직전에 돌렸던 각도(수동 180°)를 유지한다
-            self.assertEqual(j, {"rotation": "auto", "effective": 180, "upright": None, "held": True})
+            self.assertEqual(j, {"rotation": "auto", "effective": 180, "upright": None, "held": True,
+                                 "flip_h": False, "flip_v": False})
         finally:
             orient(0)
             self.req("PUT", "/api/view", {"rotation": "auto"}, js)
+
+    def test_view_flip(self):
+        """좌우·상하 반전: 회전과 같이 /api/view 로 읽고 쓰고, 보낸 값만 바꾸고, 감사 로그에 남긴다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        try:
+            s, j, _ = self.req("GET", "/api/view", headers=ck)
+            self.assertEqual((s, j["flip_h"], j["flip_v"]), (200, False, False))      # 기본 끔
+            s, j, _ = self.req("PUT", "/api/view", {"rotation": 90}, js)
+            s, j, _ = self.req("PUT", "/api/view", {"flip_h": True}, js)               # 반전만 보냄
+            self.assertEqual((s, j["rotation"], j["flip_h"], j["flip_v"]), (200, 90, True, False))
+            s, j, _ = self.req("PUT", "/api/view", {"rotation": 180}, js)              # 회전만 보내는 예전 웹
+            self.assertEqual((s, j["rotation"], j["flip_h"]), (200, 180, True))       # 반전은 그대로
+            s, j, _ = self.req("PUT", "/api/view", {"flip_v": True, "flip_h": False}, js)
+            self.assertEqual((j["flip_h"], j["flip_v"]), (False, True))
+            st = self.req("GET", "/api/state", headers=ck)[1]
+            self.assertEqual((st["view"]["flip_h"], st["view"]["flip_v"]), (False, True))
+            self.assertEqual((st["cams"][0]["rot"], st["cams"][0]["flip_h"], st["cams"][0]["flip_v"]), (180, False, True))
+            for bad in ({}, {"flip_h": 1}, {"flip_v": "true"}, {"flip_h": None}, {"other": True},
+                        {"rotation": 90, "flip_h": "x"}, b"[true]"):
+                self.assertEqual(self.req("PUT", "/api/view", bad, js)[0], 400, bad)
+            self.assertEqual(self.req("GET", "/api/view", headers=ck)[1]["rotation"], 180)   # 잘못된 요청은 아무것도 안 바꿈
+            ev = [x for x in self.app.audit.recent(50) if x["ev"] == "view_change"][0]
+            self.assertEqual((ev["rotation"], ev["flip_h"], ev["flip_v"]), (180, False, True))
+        finally:
+            self.req("PUT", "/api/view", {"rotation": "auto", "flip_h": False, "flip_v": False}, js)
+
+    def test_noise_mode(self):
+        """노이즈 제거(IFC-07 noise_mode): 설정은 공기계에 그대로 넘기고, 상태의 noise_mode·noise_modes 를 웹에 싣는다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        try:
+            self.assertEqual(self.req("GET", "/api/config", headers=ck)[1]["noise_mode"], "auto")
+            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+            self.assertEqual((cam["noise_mode"], cam["noise_modes"]), ("auto", ["auto", "off", "high"]))
+            s, j, _ = self.req("PUT", "/api/config", {"noise_mode": "high"}, js)
+            self.assertEqual((s, j["noise_mode"]), (200, "high"))
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("noise_mode") == "high"))
+            ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
+            self.assertEqual(ch["noise_mode"], ["auto", "high"])
+            for body, code in (({"noise_mode": "max"}, "bad_noise_mode"), ({"noise_mode": 1}, "not_string:noise_mode")):
+                s, j, _ = self.req("PUT", "/api/config", body, js)
+                self.assertEqual((s, j.get("code")), (400, code))
+            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+            self.assertEqual(cam["capture_diag"], {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600})
+            # 지원하지 않는 렌즈(전면)로 바꿔도 앱처럼 저장하고, 실제로는 auto 로 동작한다
+            s, j, _ = self.req("PUT", "/api/config", {"lens_id": "cam-1", "noise_mode": "high"}, js)
+            self.assertEqual((s, j["noise_mode"]), (200, "high"))
+            self.assertTrue(wait_for(lambda: self.req("GET", "/api/state", headers=ck)[1]["camera"].get("noise_modes") == ["auto", "off"]))
+            cam = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+            self.assertEqual((cam["noise_mode"], cam["capture_diag"]["noise_reduction"]), ("auto", "fast"))
+            lenses = self.req("GET", "/api/lenses", headers=ck)[1]["lenses"]
+            self.assertFalse(any("noise_modes" in l for l in lenses))              # 렌즈 목록에는 없다
+        finally:
+            self.req("PUT", "/api/config", {"lens_id": "", "zoom": 1.0, "noise_mode": "auto"}, js)
 
     def test_audit_trail(self):
         """감사 로그: 로그인 실패·성공, 로그인 없는 접근, 설정 변경, 허브 거부가 남고 비밀값은 없다."""
@@ -843,7 +899,8 @@ class GuestModeTest(unittest.TestCase):
                   "motion", "sound", "motion_seq", "hub_last_poll_s"):
             self.assertNotIn(k, j)
         self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state"})
-        self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot"})
+        self.assertNotIn("capture_diag", j["camera"])                                      # 촬영 진단은 관리자만
+        self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot", "flip_h", "flip_v"})   # 반전도 같이 보여야 함
         full = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual(full["role"], "admin")
         self.assertGreater(full["admin_left_s"], 1790)

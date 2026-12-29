@@ -102,6 +102,11 @@ CAMERA_INFO_KEYS = (
     "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
     # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
     "focus_af", "focus_diag", "record_audio",
+    # 노이즈 제거(IFC-07 noise_mode): 실제로 쓰는 값 auto/off/high, 지금 렌즈가 지원하는 값 목록. 없으면(옛 앱) 웹에 칸을 숨긴다
+    "noise_mode", "noise_modes",
+    # 촬영 진단(마지막 프레임): noise_reduction(카메라가 실제로 쓴 방식)·exposure_ms·iso. 카메라가 꺼져 있으면 null.
+    # 관리자 상태에만 보낸다(손님 상태의 camera 는 GUEST_CAMERA_KEYS 만)
+    "capture_diag",
     # 통화 받기(카메라별, IFC-07 call_accept). false 면 이 공기계로는 영상통화를 하지 않는다. 없으면(옛 앱) 켬으로 본다
     "call_accept",
     # 공기계 기종(앱 0.3.12부터, 예: "Note8"). 없으면(옛 앱) 웹에 줄을 숨긴다. 화면 이름은 RPi 설정의 name 을 쓴다

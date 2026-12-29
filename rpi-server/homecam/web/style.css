@@ -55,11 +55,12 @@ section.tab.on { display: block; }
 .player { position: relative; background: var(--video-bg); aspect-ratio: 16 / 9; width: 100%; }
 .player video { display: block; object-fit: contain; background: var(--video-bg); }
 
-/* 화면 회전(VIEW-10): 영상만 돌린다. 90°·270°이면 영상 상자의 가로세로를 바꿔 틀에 꽉 차게 한다 */
+/* 화면 회전(VIEW-10): 영상만 돌린다. 90°·270°이면 영상 상자의 가로세로를 바꿔 틀에 꽉 차게 한다.
+   반전(--fx, --fy = 1 또는 -1): transform 은 오른쪽부터 적용되므로 먼저 돌리고, 돌린 화면의 좌우·상하로 뒤집는다 */
 .rotatable { container-type: size; overflow: hidden; }
 .rotatable > video.rot-target {
   position: absolute; left: 50%; top: 50%; width: 100cqw; height: 100cqh; margin: 0;
-  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+  transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
 /* 세로로 돌린 영상은 틀도 세로(9:16). 화면 높이를 넘지 않게 */
@@ -172,6 +173,7 @@ form.settings legend { font-size: 14px; color: var(--muted); font-weight: 600; p
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .field > span:first-child, .field > label:first-child { flex: 1 1 auto; min-width: 0; }
 .field:last-child { border-bottom: 0; }
+.field[hidden] { display: none; }
 .field input[type=number], .field select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
 .field input[type=number] { width: 140px; }
 .field select { flex: 0 0 auto; width: min(50vw, 360px); min-height: 36px; }
@@ -216,10 +218,10 @@ nav.tabs button.on { color: var(--accent); font-weight: 600; }
   transform: scaleX(-1); background: #222;
 }
 .call #call-local[hidden] { display: none; }
-/* 영상통화 상대 화면(공기계 카메라)도 화면 회전을 따른다(VIEW-10). id 규칙보다 앞서야 해서 따로 둔다 */
+/* 영상통화 상대 화면(공기계 카메라)도 화면 회전·반전을 따른다(VIEW-10). id 규칙보다 앞서야 해서 따로 둔다 */
 .call.rotatable > #call-remote {
   inset: auto; left: 50%; top: 50%; width: 100cqw; height: 100cqh;
-  transform: translate(-50%, -50%) rotate(var(--rot, 0deg));
+  transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .call.rotatable.rot-side > #call-remote { width: 100cqh; height: 100cqw; }
 .call-top {

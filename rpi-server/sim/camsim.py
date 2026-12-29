@@ -14,6 +14,9 @@
   (status upright_rotation(null 가능), orientation_state, orientation_source)
 - 초점(IFC-07): 설정 focus_mode(auto/point/far)·focus_x·focus_y, 렌즈 focus_modes·af_regions·manual_focus,
   상태 focus_mode·focus_x·focus_y·focus_modes·focus_state·focus_distance_dpt. 초점만 바꾸면 촬영을 다시 시작하지 않음
+- 노이즈 제거(IFC-07): 설정 noise_mode(auto/off/high), 상태 noise_mode(실제 값)·noise_modes(지금 렌즈가 지원하는 값).
+  전면 렌즈는 high 를 지원하지 않는 흉내. 앱처럼 지원하지 않는 값도 저장하고 실제로는 auto 로 동작한다(400 없음).
+  /lenses 에는 noise_modes 를 싣지 않는다(상태에만). 상태 capture_diag(noise_reduction·exposure_ms·iso)
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
@@ -71,7 +74,9 @@ CONFIG_FIELDS = {
     # 소리 녹음(IFC-07, CAP-09): 끄면 녹화 파일과 실시간 fMP4 의 소리를 무음으로 만든다. 오디오 트랙은 그대로
     "record_audio": (True, None, None),
     "call_accept": (True, None, None),   # 통화 받기(카메라별). false 면 영상통화를 받지 않음
+    "noise_mode": ("auto", None, None),  # 노이즈 제거 auto(기본)/off/high
 }
+NOISE_MODES = ("auto", "off", "high")
 FOCUS_AF = ("once", "video", "picture")
 FOCUS_MODES = ("auto", "point", "far")
 # 렌즈 목록(GET /lenses). 실제 공기계는 기종마다 다르다. POST /sim/lens-remove 로 하나를 없앨 수 있다
@@ -93,6 +98,10 @@ for _l in SIM_LENSES:
     _l["focus_modes"] = list(FOCUS_MODES) if _af else ["auto"]
     _l["af_regions"] = 1 if _af else 0
     _l["manual_focus"] = _af
+
+
+# 렌즈별 노이즈 제거 지원 값(상태 noise_modes 에만 싣는다. /lenses 에는 없음)
+NOISE_BY_LENS = {l["id"]: list(NOISE_MODES) if l["facing"] == "back" else ["auto", "off"] for l in SIM_LENSES}
 
 
 def sim_lens(lens_id: str) -> dict | None:
@@ -142,6 +151,11 @@ def config_error(body: dict) -> str | None:
         elif k == "focus_mode":
             if v not in FOCUS_MODES:
                 return "bad_focus_mode"
+        elif k == "noise_mode":
+            if not isinstance(v, str):
+                return "not_string:noise_mode"
+            if v not in NOISE_MODES:
+                return "bad_noise_mode"
         elif k == "focus_af":
             if v not in FOCUS_AF:
                 return "bad_focus_af"
@@ -289,6 +303,15 @@ class FakeCamera:
                 "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have,
                 **self.focus_status(lens)}
 
+    def noise_status(self, lens: dict | None) -> dict:
+        """IFC-05 노이즈 제거: 실제로 쓰는 값(렌즈가 지원하지 않으면 auto)과 지금 렌즈가 지원하는 값."""
+        modes = NOISE_BY_LENS.get((lens or {}).get("id"), ["auto"])
+        mode = self.config.get("noise_mode", "auto")
+        mode = mode if mode in modes else "auto"
+        nr = {"auto": "fast", "off": "off", "high": "high_quality"}[mode]
+        return {"noise_mode": mode, "noise_modes": modes,
+                "capture_diag": {"noise_reduction": nr, "exposure_ms": 33.3, "iso": 1600}}
+
     def focus_status(self, lens: dict | None) -> dict:
         """IFC-05 초점: 실제로 쓰는 방식(렌즈가 지원하지 않으면 auto), 지점, 지원 방식, 상태, 거리(디옵터)."""
         modes = (lens or {}).get("focus_modes") or ["auto"]
@@ -300,6 +323,7 @@ class FakeCamera:
         af_mode = ("off" if mode == "far" else "continuous_picture" if mode == "auto"
                    else "auto" if af == "once" else f"continuous_{af}")
         return {"record_audio": self.config.get("record_audio", True), "call_accept": self.config.get("call_accept", True),
+                **self.noise_status(lens),
                 "focus_mode": mode, "focus_x": x, "focus_y": y, "focus_modes": modes,
                 "focus_state": "locked" if mode == "far" else "focused", "focus_distance_dpt": dpt,
                 "focus_af": af,
@@ -557,6 +581,9 @@ def make_handler(cam: FakeCamera, token: str):
                 for k, v in body.items():
                     if k != "version":
                         cam.config[k] = v
+                if "noise_mode" in body:
+                    print(f"[sim] 노이즈 제거 = {cam.config['noise_mode']}")
+                    cam.publish("status", cam.status())
                 if any(k.startswith("focus_") for k in body):
                     cam.af_trigger_ms = int(time.time() * 1000)   # 지점을 바꾸면 다시 훑는다(once)
                     print(f"[sim] 초점 = {cam.config['focus_mode']} ({cam.config['focus_x']:.3f}, {cam.config['focus_y']:.3f})")

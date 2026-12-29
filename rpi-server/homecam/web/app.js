@@ -1292,6 +1292,26 @@ function crashText(c) {
   const when = typeof x.ts_ms === "number" ? `${fmtDay(x.ts_ms)} ${fmtTime(x.ts_ms, false)}` : "-";
   return `⚠ ${when} · ${x.type || "-"}${x.where ? ` (${x.where})` : ""}`;
 }
+// 촬영 진단(IFC-05 capture_diag: 마지막 프레임의 노출 시간·ISO·실제 노이즈 제거). 공기계가 보낸 값이라 형을 확인한다.
+// 값이 없으면(옛 앱, 카메라 꺼짐) 줄을 감춘다. 관리자 상태에만 실린다(손님 상태에는 camera.capture_diag 가 없음)
+const NOISE_MODE = { auto: "자동", off: "끄기", high: "강하게" };
+const diagOf = (c) => (c.capture_diag && typeof c.capture_diag === "object" && !Array.isArray(c.capture_diag) ? c.capture_diag : null);
+function exposureText(c) {
+  const d = diagOf(c);
+  if (!d) return null;
+  const ms = typeof d.exposure_ms === "number" && Number.isFinite(d.exposure_ms) && d.exposure_ms >= 0
+    ? `${+d.exposure_ms.toFixed(1)}ms` : null;
+  const iso = Number.isInteger(d.iso) && d.iso >= 0 ? `ISO ${d.iso}` : null;
+  return ms || iso ? [ms, iso].filter(Boolean).join(" · ") : null;
+}
+function noiseText(c) {
+  const d = diagOf(c);
+  const mode = typeof c.noise_mode === "string" ? (NOISE_MODE[c.noise_mode] || c.noise_mode.slice(0, 16)) : null;
+  const real = d && typeof d.noise_reduction === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(d.noise_reduction)
+    ? d.noise_reduction : null;
+  if (!mode && !real) return null;
+  return real ? `${mode || "-"}(카메라 실제: ${real})` : mode;
+}
 // 초점(IFC-05 focus_*). 필드가 없는 옛 앱이면 줄을 감춘다
 const FOCUS_MODE = { auto: "자동", point: "지점 지정", far: "먼 곳" };
 const FOCUS_STATE = {
@@ -1337,6 +1357,8 @@ function renderStatus(s, sys) {
       opt("소리 무음", c.record_audio === false ? "켬(녹화·실시간 무음)" : c.record_audio === true ? "꺼짐" : null),
       opt("공기계 자세", orientText(c, s.view)),
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
+      opt("노출", exposureText(c)),
+      opt("노이즈 제거", noiseText(c)),
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
@@ -1395,7 +1417,7 @@ const AUDIT_TEXT = {
   login_blocked: "로그인 막힘(실패가 많음)", logout: "로그아웃", no_session: "로그인 없이 접근",
   session_expired: "만료된 로그인으로 접근", session_bad: "잘못된 로그인 쿠키", session_revoked: "로그아웃한 로그인으로 접근",
   origin_denied: "다른 사이트에서 온 요청 거부", live_start: "실시간 시청 시작", live_end: "실시간 시청 끝",
-  rec_view: "녹화 보기", config_change: "공기계 설정 변경", view_change: "화면 회전 변경",
+  rec_view: "녹화 보기", config_change: "공기계 설정 변경", view_change: "화면 회전·반전 변경",
   call_start: "영상통화 걸기", call_hangup: "영상통화 끊기", ca_download: "인증서 받기",
   hub_seen: "허브 조회", hub_denied: "허용 안 된 곳의 허브 요청", hub_token_bad: "허브 토큰 틀림",
   hub_call_enable: "허브: 영상통화 허용", cam_connected: "공기계 연결", cam_disconnected: "공기계 끊김",
@@ -1476,6 +1498,8 @@ function auditDetail(it) {
   if (it.hub_allow_self === true) out.push("⚠ [hub] allow에 RPi 자신의 주소가 있음");
   if (it.hub_allow_empty === true) out.push("⚠ [hub] allow가 비어 있음");
   if (it.rotation !== undefined) out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
+  if (it.flip_h === true) out.push("좌우 반전");
+  if (it.flip_v === true) out.push("상하 반전");
   if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
   if (it.id) out.push(it.id);
   if (it.version) out.push(it.version);
@@ -1611,6 +1635,11 @@ const SETTINGS = [
     ["record_audio", "소리 무음 (켜면 녹화·실시간 무음, 소리 감지는 유지)", true],
     // 통화 받기(카메라별, call_accept). 공기계 앱이 이 값을 모르면 칸이 나오지 않는다
     ["call_accept", "통화 받기 (영상통화 허용이 켜진 동안 이 공기계로 통화)"],
+    // 노이즈 제거(IFC-07 noise_mode). 지금 렌즈가 지원하지 않는 값은 고를 수 없다(IFC-05 noise_modes).
+    // 공기계 앱이 이 값을 모르면(옛 앱) 칸이 나오지 않는다
+    ["노이즈 제거", { str: "noise_mode", modes: "noise_modes", def: "auto",
+      options: NOISE_MODE,
+      note: "강하게는 어두운 곳의 색 노이즈를 줄이지만 세부가 뭉개지거나 프레임이 떨어질 수 있음" }],
   ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],
@@ -1680,6 +1709,9 @@ async function settingsContext() {
       ctx.space = c.storage_free_bytes + (c.lq_used_bytes || 0) + (c.hq_used_bytes || 0);
     // 공기계가 실제로 쓰는 값(IFC-05). 설정과 다르면 칸 아래에 알린다
     ctx.actual = { hq_width: c.hq_width, hq_height: c.hq_height, lq_width: c.lq_width, lq_height: c.lq_height, fps: c.fps };
+    // 지금 렌즈가 지원하는 노이즈 제거 값과 실제로 쓰는 값(IFC-05). 모르면 null
+    ctx.noise_modes = Array.isArray(c.noise_modes) ? c.noise_modes.filter((x) => typeof x === "string") : null;
+    ctx.noise_now = typeof c.noise_mode === "string" ? c.noise_mode : null;
   } catch (_) {}
   return ctx;
 }
@@ -1897,10 +1929,28 @@ async function loadSettings() {
   const lens = settingsData.lens_id !== undefined ? await lensCard() : null;   // 렌즈를 지원하는 공기계 앱일 때만
   const ctx = await settingsContext();
   // 지금 렌즈(없으면 기본 렌즈)의 지원 해상도·fps
-  const setLens = (l) => { ctx.hqSizes = sizeList(l?.hq_sizes); ctx.lqSizes = sizeList(l?.lq_sizes); };
+  const setLens = (l) => { ctx.lens = l; ctx.hqSizes = sizeList(l?.hq_sizes); ctx.lqSizes = sizeList(l?.lq_sizes); };
   setLens((lensList || []).find((l) => l.id === settingsData.lens_id) || (lensList || []).find((l) => l.default));
+  ctx.lens0 = ctx.lens;   // 지금 공기계가 쓰는 렌즈(상태의 지원 목록은 이 렌즈 기준)
   if (lens) form.append(lens);
   const capRows = [];   // 렌즈·해상도에 따라 목록이 바뀌는 칸
+  const strRows = [];   // 렌즈가 지원하는 값만 고를 수 있는 문자열 칸(노이즈 제거)
+  // 지원 목록은 공기계 상태(IFC-05, 지금 렌즈 기준)에만 있다(/lenses 에는 없음). 그래서
+  // - 지금 렌즈 그대로면: 상태 목록에 없는 값은 고를 수 없다(모르면 기본값만)
+  // - 렌즈를 바꿔 고르는 중이면: 새 렌즈의 목록을 아직 몰라 모든 값을 고를 수 있게 둔다.
+  //   앱은 지원하지 않는 값도 저장하고 기본값(auto)으로 동작하므로 막을 까닭이 없다
+  // - 저장된 값은 지원하지 않아도 그대로 둔다(앱이 auto 로 동작 중이고, 다른 렌즈로 돌아가면 다시 쓰임)
+  const fillStr = (r) => {
+    const k = r.spec.modes, saved = settingsData[r.spec.str];
+    const modes = ctx.lens !== ctx.lens0 ? null : ctx[k] || [r.spec.def];
+    for (const o of r.input.options) {
+      const no = modes && !modes.includes(o.value);
+      o.disabled = no && o.value !== saved;
+      o.textContent = (r.spec.options[o.value] ?? `${o.value} (지금)`) + (o.value === r.spec.def ? " (기본)" : "")
+        + (no ? (o.value === saved ? " (이 렌즈는 지원 안 함, 자동으로 동작)" : " (이 렌즈는 지원 안 함)") : "");
+    }
+    if (r.input.selectedOptions[0]?.disabled) r.input.value = saved;
+  };
   const pickOf = (paths) => {
     const r = capRows.find((x) => x.spec.paths[0] === paths[0]);
     return r ? JSON.parse(r.row.querySelector("select").value) : paths.map((p) => settingsData[p]);
@@ -1925,6 +1975,17 @@ async function loadSettings() {
         label = b; input = document.createElement("input"); input.type = "checkbox";
         input.checked = invert ? !settingsData[a] : !!settingsData[a];
         input.dataset.path = a; input.dataset.kind = invert ? "boolneg" : "bool";
+      } else if (b.str) {   // 문자열 값 고르기(초점 방식 칸과 같은 방식)
+        if (settingsData[b.str] === undefined) continue;
+        label = a; input = document.createElement("select");
+        input.dataset.path = b.str; input.dataset.kind = "str";
+        for (const v of Object.keys(b.options)) {
+          const o = document.createElement("option"); o.value = v; input.append(o);
+        }
+        if (!(settingsData[b.str] in b.options)) {   // 웹이 모르는 값(새 앱)은 그대로 둘 수 있게
+          const o = document.createElement("option"); o.value = settingsData[b.str]; input.append(o);
+        }
+        input.value = settingsData[b.str];
       } else {
         if (b.paths.some((p) => settingsData[p] === undefined)) continue;
         if (b.paths[0] === "fps")
@@ -1936,11 +1997,20 @@ async function loadSettings() {
       row.append(span, input); fs.append(row);
       if (typeof b !== "string") {
         if (b.caps) capRows.push({ spec: b, row });
+        if (b.str) {
+          const r = { spec: b, input };
+          strRows.push(r); fillStr(r);
+          const p = document.createElement("p"); p.className = "note";
+          const now = b.str === "noise_mode" ? ctx.noise_now : null;
+          p.textContent = b.note + ". 렌즈가 지원하지 않는 값은 자동으로 동작합니다"
+            + (now && now !== settingsData[b.str] ? ` · 지금 실제로 쓰는 값: ${b.options[now] || now}` : "");
+          fs.append(p);
+        }
       }
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
-  onLensChange = (l) => { setLens(l); refreshCaps(); updateSaveBar(); };
+  onLensChange = (l) => { setLens(l); refreshCaps(); strRows.forEach(fillStr); updateSaveBar(); };
   form.onchange = (e) => {
     if (e.target.dataset.paths && /_(width|height)/.test(e.target.dataset.paths)) refreshCaps();
     updateSaveBar();
@@ -1973,13 +2043,26 @@ const playerEl = $("player");
 
 // 화면 회전: RPi에 저장한 값(/api/view)을 모든 시청자가 같이 쓴다. 1초마다 /api/state 로 맞춘다.
 // 고른 값(choice)은 "auto" 또는 0·90·180·270. 자동이면 RPi가 공기계 자세로 정한 effective 로 돌린다
+// 반전(flip_h·flip_v): 돌린 뒤 보이는 화면의 좌우·상하. fx·fy 는 1(그대로) 또는 -1(뒤집음). 옛 RPi(값 없음)는 끔
 const viewRot = {
-  rot: 0, side: false, applied: false, choice: "auto",
+  rot: 0, side: false, applied: false, choice: "auto", fx: 1, fy: 1, flipH: false, flipV: false,
   apply(v) {
     if (!v) return;
     const sel = $("rotation");
     this.choice = v.rotation;
     if (document.activeElement !== sel) sel.value = String(v.rotation);
+    this.flipH = v.flip_h === true; this.flipV = v.flip_v === true;
+    for (const [id, on] of [["flip-h", this.flipH], ["flip-v", this.flipV]]) {
+      const el = $(id);
+      el.closest(".field").hidden = v.flip_h === undefined;   // 옛 RPi 는 반전을 모른다
+      if (document.activeElement !== el) el.checked = on;
+    }
+    const fx = this.flipH ? -1 : 1, fy = this.flipV ? -1 : 1;
+    if (fx !== this.fx || fy !== this.fy) {
+      this.fx = fx; this.fy = fy;
+      document.documentElement.style.setProperty("--fx", String(fx));
+      document.documentElement.style.setProperty("--fy", String(fy));
+    }
     const auto = v.rotation === "auto";
     // 지금 RPi에 저장된 값을 늘 보여 준다(저장 버튼 없이 바로 저장되므로)
     const flat = lastState && lastState.camera && lastState.camera.orientation_state === "flat";
@@ -1995,25 +2078,32 @@ const viewRot = {
     if (bigView.isFull()) bigView.lockOrientation();
   },
 };
-$("rotation").addEventListener("change", async (e) => {
+// 회전·반전은 바꾼 값 하나만 보낸다(RPi는 보낸 값만 바꾼다)
+async function putView(body, undo) {
   const note = $("rotation-note");
   note.textContent = "";
   try {
     const j = await apiJson("/api/view", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rotation: e.target.value === "auto" ? "auto" : Number(e.target.value) }),
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     viewRot.apply(j);
     note.textContent = "✓ 저장했습니다";
     clearTimeout(viewRot.noteTimer);
     viewRot.noteTimer = setTimeout(() => { note.textContent = ""; }, 4000);
     // 아래 저장 막대는 공기계 설정용이라 흐린 채로 둔다. 헷갈리지 않게 거기에도 잠깐 알린다
-    if (settingsData) updateSaveBar("화면 회전은 고르자마자 저장했습니다(저장 버튼은 공기계 설정용)");
+    if (settingsData) updateSaveBar("화면 회전·반전은 고르자마자 저장했습니다(저장 버튼은 공기계 설정용)");
   } catch (err) {
     if (err.message !== "login") note.textContent = `저장하지 못했습니다: ${err.message}`;
-    e.target.value = String(viewRot.choice);
+    undo();
   }
-});
+}
+$("rotation").addEventListener("change", (e) => putView(
+  { rotation: e.target.value === "auto" ? "auto" : Number(e.target.value) },
+  () => { e.target.value = String(viewRot.choice); }));
+$("flip-h").addEventListener("change", (e) => putView({ flip_h: e.target.checked },
+  () => { e.target.checked = viewRot.flipH; }));
+$("flip-v").addEventListener("change", (e) => putView({ flip_v: e.target.checked },
+  () => { e.target.checked = viewRot.flipV; }));
 
 const bigView = {
   pseudo: false,   // Fullscreen API 가 없을 때(아이폰 Safari 등) 화면을 덮는 방식
@@ -2098,8 +2188,24 @@ playerEl.addEventListener("pointerup", (e) => {
 // ---------------- 초점 지점 고르기(WEB-11, CAP-08) ----------------
 // 실수로 바뀌지 않게 버튼을 누른 뒤에만 영상을 눌러 정한다. 실시간 영상일 때만, 공기계가 지점 지정을 지원할 때만 버튼이 보인다.
 // 좌표 기준(IFC-07): 저화질 실시간 프레임의 회전 적용 전, 왼쪽 위 (0,0) ~ 오른쪽 아래 (1,1).
-// 화면은 영상을 CSS 로 돌려 보여 주므로, 누른 점을 영상 가운데 기준으로 표시 회전만큼 거꾸로 돌리고
+// 화면은 영상을 CSS 로 돌리고 뒤집어 보여 주므로, 누른 점을 영상 가운데 기준으로 반전을 먼저 풀고 표시 회전만큼 거꾸로 돌린 뒤
 // object-fit: contain 의 검은 띠를 빼서 프레임 좌표를 얻는다(회전 90°면 (u,v) → (v, 1−u) 와 같다)
+// 아래 두 함수는 DOM 을 쓰지 않는다(tests/test_web_view.py 가 node 로 회전 4가지 × 반전 4가지를 시험)
+// v: { dx, dy: 누른 점 - 영상 상자 가운데(화면 px), W, H: 돌리기 전 영상 상자 크기, vw, vh: 프레임 크기, rot, fx, fy }
+// CSS 는 scale(fx, fy) rotate(rot) 이므로 보이는 점 = 반전(회전(영상 점)). 반전은 자기 자신이 역이다
+function viewToFrame(v) {
+  const a = (-v.rot * Math.PI) / 180, x = v.dx * v.fx, y = v.dy * v.fy;
+  const lx = x * Math.cos(a) - y * Math.sin(a), ly = x * Math.sin(a) + y * Math.cos(a);
+  const s = Math.min(v.W / v.vw, v.H / v.vh);
+  const fx = lx / (v.vw * s) + 0.5, fy = ly / (v.vh * s) + 0.5;
+  return fx < 0 || fx > 1 || fy < 0 || fy > 1 ? null : { x: fx, y: fy };
+}
+// 프레임 좌표(0~1) → 영상 상자 가운데 기준 화면 점(viewToFrame 의 거꾸로)
+function frameToView(x, y, v) {
+  const s = Math.min(v.W / v.vw, v.H / v.vh), lx = (x - 0.5) * v.vw * s, ly = (y - 0.5) * v.vh * s;
+  const a = (v.rot * Math.PI) / 180;
+  return { dx: (lx * Math.cos(a) - ly * Math.sin(a)) * v.fx, dy: (lx * Math.sin(a) + ly * Math.cos(a)) * v.fy };
+}
 const focusPick = {
   on: false, cam: {}, markTimer: null,
   supported() { return Array.isArray(this.cam.focus_modes) && this.cam.focus_modes.includes("point"); },
@@ -2140,14 +2246,11 @@ const focusPick = {
   toFrame(cx, cy) {
     const vw = video.videoWidth, vh = video.videoHeight, W = video.offsetWidth, H = video.offsetHeight;
     if (!vw || !vh || !W || !H) return null;
-    const r = video.getBoundingClientRect();   // 돌린 뒤의 상자. 가운데는 돌려도 같다
-    const dx = cx - (r.left + r.width / 2), dy = cy - (r.top + r.height / 2);
-    const a = (-viewRot.rot * Math.PI) / 180;
-    const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a);
-    const s = Math.min(W / vw, H / vh);
-    const x = lx / (vw * s) + 0.5, yv = ly / (vh * s) + 0.5;
-    if (x < 0 || x > 1 || yv < 0 || yv > 1) return null;
-    const y = Math.min(1, Math.max(0, 0.5 + (yv - 0.5) * this.hqScale()));   // 보는 화질 → 저화질 기준
+    const r = video.getBoundingClientRect();   // 돌리고 뒤집은 뒤의 상자. 가운데는 돌리거나 뒤집어도 같다
+    const f = viewToFrame({ dx: cx - (r.left + r.width / 2), dy: cy - (r.top + r.height / 2), W, H, vw, vh,
+                            rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy });
+    if (!f) return null;
+    const x = f.x, y = Math.min(1, Math.max(0, 0.5 + (f.y - 0.5) * this.hqScale()));   // 보는 화질 → 저화질 기준
     return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
   },
   // 프레임 좌표 → 화면 점(표시용, toFrame 의 거꾸로)
@@ -2156,10 +2259,9 @@ const focusPick = {
     if (typeof x !== "number" || typeof y !== "number" || !vw || !vh || !W || !H) return null;
     y = 0.5 + (y - 0.5) / this.hqScale();   // 저화질 기준 → 보는 화질. 고화질에서 잘린 곳이면 표시하지 않는다
     if (y < 0 || y > 1) return null;
-    const s = Math.min(W / vw, H / vh), lx = (x - 0.5) * vw * s, ly = (y - 0.5) * vh * s;
-    const a = (viewRot.rot * Math.PI) / 180, r = video.getBoundingClientRect();
-    return { cx: r.left + r.width / 2 + lx * Math.cos(a) - ly * Math.sin(a),
-             cy: r.top + r.height / 2 + lx * Math.sin(a) + ly * Math.cos(a) };
+    const d = frameToView(x, y, { W, H, vw, vh, rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy });
+    const r = video.getBoundingClientRect();
+    return { cx: r.left + r.width / 2 + d.dx, cy: r.top + r.height / 2 + d.dy };
   },
   mark(p, now) {
     const m = $("focus-mark");
@@ -2248,15 +2350,18 @@ class LiveCell {
     this.cam = cam;
     this.label.textContent = cam.ok === false ? `${cam.name} (끊김)` : cam.name;
     this.el.setAttribute("aria-label", `${cam.name} 크게 보기`);
-    const r = cam.rot || 0;   // 화면 회전(공기계별, RPi 저장)
-    if (r !== this.rot) { this.rot = r; this.fit(); }
+    const r = cam.rot || 0;   // 화면 회전·반전(공기계별, RPi 저장)
+    const flip = `${cam.flip_h === true ? -1 : 1},${cam.flip_v === true ? -1 : 1}`;
+    if (r !== this.rot || flip !== this.flip) { this.rot = r; this.flip = flip; this.fit(); }
   }
-  fit() {   // 90·270° 면 칸에 맞게 가로세로를 바꿔 돌린다
-    const v = this.video, r = this.rot || 0;
-    if (r % 180 === 0) { v.style.cssText = r ? "transform: rotate(180deg)" : ""; return; }
+  fit() {   // 90·270° 면 칸에 맞게 가로세로를 바꿔 돌린다. 반전은 돌린 뒤 보이는 화면 기준(scale 이 rotate 앞)
+    const v = this.video, r = this.rot || 0, flip = this.flip || "1,1";
+    const tf = (r ? ` rotate(${r}deg)` : "");
+    const all = flip === "1,1" ? tf.trim() : `scale(${flip})${tf}`;
+    if (r % 180 === 0) { v.style.cssText = all ? `transform: ${all}` : ""; return; }
     const w = this.el.clientWidth, h = this.el.clientHeight;
     if (!w || !h) return;   // 아직 화면에 없음(붙인 뒤 다시 부름)
-    v.style.cssText = `position:absolute; left:${(w - h) / 2}px; top:${(h - w) / 2}px; width:${h}px; height:${w}px; transform: rotate(${r}deg)`;
+    v.style.cssText = `position:absolute; left:${(w - h) / 2}px; top:${(h - w) / 2}px; width:${h}px; height:${w}px; transform: ${all}`;
   }
   setMsg(t) { this.msg.textContent = t || ""; this.msg.hidden = !t; }
   stop() {

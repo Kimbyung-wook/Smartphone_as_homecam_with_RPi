@@ -55,7 +55,7 @@ ADMIN_S = 30 * 60          # 관리자로 올린 뒤 유지 시간(절대). 지�
 ADMIN_SESSION_FAILS = 1    # 한 세션에서 관리자 암호를 이만큼 틀리면 그 세션을 끊는다(사용자 결정: 한 번)
 # 손님용 /api/state 에 남기는 공기계 값(실시간 보기에 필요한 것만). 배터리·앱·기종·OTA·감지 이력 등은 뺀다
 GUEST_CAMERA_KEYS = ("ok", "record_audio", "upright_rotation", "orientation_state")
-GUEST_CAMS_KEYS = ("id", "name", "ok", "rot")
+GUEST_CAMS_KEYS = ("id", "name", "ok", "rot", "flip_h", "flip_v")
 MEDIA_ID = re.compile(r"^(lq|hq)_\d{1,16}_\d{1,16}(_(m|s|ms)_\d{1,16})?$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
@@ -673,10 +673,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def cams(self) -> list[dict]:
         """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
-        # rot: 실제로 돌려 보일 각도(격자 보기 칸마다 씀)
-        return [{"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
-                 "rot": u.view.get(u.state.camera.info.get("upright_rotation"))["effective"]}
-                for u in self.app.units.values()]
+        # rot: 실제로 돌려 보일 각도, flip_h·flip_v: 좌우·상하 반전(격자 보기 칸마다 씀)
+        out = []
+        for u in self.app.units.values():
+            v = u.view.get(u.state.camera.info.get("upright_rotation"))
+            out.append({"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
+                        "rot": v["effective"], "flip_h": v["flip_h"], "flip_v": v["flip_v"]})
+        return out
 
     @property
     def cam_field(self) -> str | None:
@@ -792,11 +795,18 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json(1024)
                 if body is None:
                     return
-                out = self.unit.view.set(body.get("rotation") if isinstance(body, dict) else None, upright)
+                # 보낸 값만 바꾼다(회전만 보내는 예전 웹도 그대로 동작)
+                keys = ("rotation", "flip_h", "flip_v")
+                sent = {k: body[k] for k in keys if k in body} if isinstance(body, dict) else {}
+                out = self.unit.view.set(upright=upright, **sent) if sent else None
                 if out is None:
-                    return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나입니다"})
-                log.info("화면 회전%s %s", self.unit.cam.label, "자동" if out["rotation"] == "auto" else f"{out['rotation']}°")
-                self.audit("view_change", sid=self.sid, rotation=out["rotation"], cam=self.cam_field)
+                    return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나, "
+                                                "반전(flip_h, flip_v)은 true 또는 false 입니다"})
+                log.info("화면 회전%s %s, 좌우 반전 %s, 상하 반전 %s", self.unit.cam.label,
+                         "자동" if out["rotation"] == "auto" else f"{out['rotation']}°",
+                         "켬" if out["flip_h"] else "끔", "켬" if out["flip_v"] else "끔")
+                self.audit("view_change", sid=self.sid, rotation=out["rotation"], flip_h=out["flip_h"],
+                           flip_v=out["flip_v"], cam=self.cam_field)
                 return self.send_json(200, out)
         if path == "/api/system" and method == "GET":
             return self.send_json(200, {**sysinfo.snapshot(), **app.version, "tls": app.tls_info})
