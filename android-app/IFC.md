@@ -169,7 +169,7 @@ flowchart LR
  "noise_modes": ["auto", "off", "high"], "noise_mode": "high",
  "capture_diag": {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600},
  "enc_diag": {"lq": {"kbps": 620, "kbit_per_frame": 20.7, "key_max_ms": 1000}, "hq": {"kbps": 4090, "kbit_per_frame": 136.3, "key_max_ms": 1000}},
- "night_active": false, "night_lux": 3.2, "night_source": "camera", "night_sensor_lux": null, "night_reason": "auto", "night_fps_range": [30, 30],
+ "night_active": false, "night_lux": 3.2, "night_source": "camera", "night_camera_lux": 3.2, "night_sensor_lux": null, "night_reason": "auto", "night_fps_range": [30, 30],
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
  "update_state": "none", "update_version": null, "update_error": null,
  "last_auto_start": {"trigger": "update", "received_ms": 1733300000000, "launch": "ok", "notified": true,
@@ -245,13 +245,14 @@ flowchart LR
   - `key_max_ms`: 가장 긴 키프레임 간격(ms). 1초 남짓이어야 정상
 - 야간 모드(CAM-15, IFC-07 `night_*`)
   - `night_active`: 지금 야간 모드로 찍는지. 바뀌면 SSE `status`를 바로 보낸다
-  - `night_lux`: 판단에 쓰는 장면 밝기 추정값(lux 비슷한 단위, 소수 한 자리). 카메라 값으로 추정한다(IFC-07 야간 모드 참고)
-    - 추정값이다. 카메라는 비추는 곳에서 반사된 빛을 재므로 조도 센서와 숫자가 다르고 기종마다 다르다. 기준은 공기계별로 맞춘다
-    - `night_mode`가 `off`여도 보인다. 카메라가 꺼져 있거나 아직 모르면 null
+  - `night_source`: 지금 판단에 쓰는 밝기 소스(IFC-07 `night_source`). `camera` 또는 `sensor`
+  - `night_lux`: 지금 소스의 값(소수 한 자리). 판단에 쓰는 값이다. 모르면 null
     - 10초 주기에 실린다. 마지막으로 보낸 값에서 25% 이상(아주 어두울 때는 최소 0.25) 바뀌면 바로 보내되, 많아도 2초에 한 번
-  - `night_source`: 판단값의 출처. 지금은 늘 `camera`
-  - `night_sensor_lux`: 조도 센서 참고값(lux). 판단에 쓰지 않는다. 화면이 켜진 뒤 새 값이 왔을 때만 보이고, 화면이 꺼져 있거나 켜진 뒤 아직 새 값이 없으면 null(멈춘 값을 남기지 않음)
-  - `night_reason`: `off`(설정 꺼짐), `manual`(설정 `on`), `auto`(카메라 추정값으로 판단 중), `no_sensor`(`auto`인데 이 기종 카메라가 추정에 필요한 노출 시간·ISO를 주지 않음, 켜지 않음)
+    - `night_mode`가 `off`여도 보인다
+  - `night_camera_lux`: 카메라로 추정한 장면 밝기(lux 비슷한 단위). `sensor`를 골라도 계속 잰다(비교용). 카메라가 꺼져 있거나 아직 모르면 null
+    - 추정값이다. 카메라는 비추는 곳에서 반사된 빛을 재므로 조도 센서와 숫자가 다르고 기종마다 다르다. 기준은 공기계별로 맞춘다
+  - `night_sensor_lux`: 조도 센서 값(lux). `camera`를 골라도 낸다(비교용). 화면이 꺼지거나 켜지면 지우고, 그 뒤 유효한 값만 낸다(IFC-07 `night_source` `sensor`의 거르기 규칙). 없으면 null
+  - `night_reason`: `off`(설정 꺼짐), `manual`(설정 `on`), `auto`(고른 소스로 판단 중), `no_sensor`(`auto`인데 고른 소스로 잴 수 없음: `camera`는 이 기종 카메라가 노출 시간·ISO를 주지 않음, `sensor`는 조도 센서가 없음. 켜지 않음)
   - `night_fps_range`: 지금 요청한 AE 범위 [아래, 위]. 낮에는 [fps, fps]. 카메라가 꺼져 있으면 null
   - 야간이면 `noise_mode`(실제 값)가 바뀔 수 있다(IFC-07 `night_mode`)
 - `lens_missing`: 설정한 `lens_id`를 쓸 수 없어 기본 렌즈로 찍고 있으면 true. 목록에서 사라졌거나, 이번 실행에서 그 렌즈로 카메라가 계속 실패한 경우
@@ -301,10 +302,11 @@ flowchart LR
 | `focus_mode` | `"auto"` | `auto`, `point`, `far` 중 지금 렌즈의 `focus_modes`에 있는 것 | 초점 방식(CAM-12) |
 | `focus_x`, `focus_y` | 0.5 | 0~1 | 지점 초점 위치. 저화질 실시간 프레임(회전 적용 전) 기준, 왼쪽 위가 (0, 0) |
 | `focus_af` | `"once"` | `once`, `video`, `picture` | 지점 초점의 AF 방식. 웹에는 보이지 않아도 된다(실기 비교·진단용) |
-| `night_mode` | `"off"` | `off`, `on`, `auto` | 야간 모드(CAM-15, 사용자 결정 2026-12-29). `auto`는 카메라로 추정한 장면 밝기(IFC-05 `night_lux`)로 켜고 끔 |
-| `night_on_lux` | 5 | 0~1000 | 장면 밝기 추정값이 이 값 이하로 `night_hold_s` 이어지면 켬 |
-| `night_off_lux` | 15 | 0~2000, `night_on_lux`보다 큼 | 장면 밝기 추정값이 이 값 이상으로 `night_hold_s` 이어지면 끔 |
+| `night_mode` | `"off"` | `off`, `on`, `auto` | 야간 모드(CAM-15, 사용자 결정 2026-12-29). `auto`는 `night_source`로 고른 밝기(IFC-05 `night_lux`)로 켜고 끔 |
+| `night_on_lux` | 5 | 0~1000 | 밝기(고른 소스)가 이 값 이하로 `night_hold_s` 이어지면 켬 |
+| `night_off_lux` | 15 | 0~2000, `night_on_lux`보다 큼 | 밝기(고른 소스)가 이 값 이상으로 `night_hold_s` 이어지면 끔 |
 | `night_hold_s` | 30 | 5~600(정수) | 조건이 이만큼 이어져야 바꿈 |
+| `night_source` | `"camera"` | `camera`, `sensor` | 야간 모드 밝기 소스(사용자 요청 2026-12-29). `camera`는 카메라 추정, `sensor`는 조도 센서. 켜고 끄는 기준(`night_on_lux`·`night_off_lux`)은 같은 값을 쓴다 |
 | `noise_mode` | `"auto"` | `auto`, `off`, `high` | 노이즈 제거(CAM-14, 사용자 결정 2026-12-29). `auto`는 카메라 기본값(TEMPLATE_RECORD, 지금까지와 같음), `off`는 끔, `high`는 HIGH_QUALITY |
 
 - 크기는 `GET /lenses`의 `hq_sizes`·`lq_sizes`에서 고르는 것을 권한다. 목록 밖 크기도 받지만, 지원하지 않으면 공기계가 고화질 1920×1080·1280×720, 저화질 720×480·848×480·854×480·640×360·640×480 순으로 되는 것을 쓴다. 실제 값은 IFC-05에 나온다.
@@ -321,19 +323,31 @@ flowchart LR
     - AE 범위를 [fps, fps]에서 [아래, fps]로 넓힌다. 아래는 렌즈가 지원하는 범위(CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) 중 위쪽이 fps이고 아래쪽이 10 이상인 것 가운데 가장 낮은 값. 맞는 범위가 없으면 [fps, fps] 그대로
     - `noise_mode`가 `auto`면 야간에만 `high`(렌즈가 지원할 때). `off`·`high`를 골랐으면 그 값
   - `auto` 판단
-    - 판단값은 촬영 중인 카메라로 추정한 장면 밝기다. 조도 센서는 공기계 화면이 꺼지면 값이 오지 않아(S21U 실기) 쓰지 않는다
-    - 추정식(분석 영상 한 장마다, 초당 10장)
+    - 판단값은 `night_source`로 고른다. 두 소스는 숫자가 달라 기준을 소스에 맞춰 정해야 한다
+    - `night_source`를 바꾸면 유지 시간(`night_hold_s`)을 처음부터 다시 센다. 바꾸자마자 켜지거나 꺼지지 않는다
+    - `sensor`: 조도 센서(TYPE_LIGHT)
+      - 화면이 꺼져도 알려 주는 wake-up 조도 센서가 있으면 그것을, 없으면 기본 조도 센서를 쓴다
+      - 값이 바뀔 때만 이벤트가 오므로, 화면이 켜진 동안 오래 바뀌지 않은 값도 유효로 본다
+      - 화면이 꺼지거나 켜지면 이전 값을 지우고 센서를 다시 등록한다
+      - 멈춘 값 거르기
+        - 화면이 바뀐 시각보다 먼저 잰 이벤트(SensorEvent.timestamp 기준)는 버린다. on-change 센서는 등록할 때 첫 이벤트를 주는데(Android 센서 HAL 규칙), 센서가 이미 돌고 있으면 SensorService가 저장해 둔 마지막 이벤트를 새 연결에 주므로 화면이 꺼지기 전 값일 수 있다
+        - 화면이 꺼져 있을 때: 꺼진 뒤 잰 이벤트가 두 번 이상 오고 값이 서로 달라야 센서가 살아 있다고 보고 쓴다. 그전에는 null. 꺼진 직후 진짜 값 하나가 오고 멈추는 기종도 그 값 하나로 켜고 끄지 않는다
+        - 화면이 켜져 있을 때: 새 이벤트 하나면 쓴다. 화면을 켠 뒤 예전 값만 오고 10초 동안 새 이벤트가 없으면, 그동안 값이 바뀌지 않은 것으로 보고 그 예전 값을 쓴다
+        - timestamp가 지금보다 1초 넘게 미래면 받은 시각으로 바꾼다. 화면이 바뀐 뒤 "예전"으로 보이는 이벤트가 서로 다른 값으로 두 번 오면 그 기종은 timestamp 시계가 다르다고 보고, 그 뒤로는 받은 시각을 쓴다(저장 이벤트를 다시 주는 것은 한 값뿐)
+      - 유효한 값이 없으면 null이고 지금 야간 상태를 유지한다(멈춘 값으로 켜고 끄지 않음). S21U는 화면이 꺼지면 값이 멈춘다는 관찰이 있다
+      - 조도 센서가 없는 기종이면 켜지 않는다(IFC-05 `night_reason` `no_sensor`)
+    - `camera`: 촬영 중인 카메라로 추정한 장면 밝기. 추정식(분석 영상 한 장마다, 초당 10장)
       - EV100 = log2(N² / t) − log2(S / 100). N: 조리개(LENS_APERTURE, 없으면 렌즈 정보, 그것도 없으면 1.8), t: 노출 시간(초), S: ISO × POST_RAW_SENSITIVITY_BOOST / 100
       - 추정값 = 2.5 × 2^EV100 × (Y선형 / 0.18). Y선형: 분석 영상 휘도 평균을 sRGB 감마를 풀어 0~1로 바꾼 값. 0.18은 AE가 맞추는 18% 회색
       - 화소의 선형 밝기는 장면 밝기 × t × S / N²에 비례하므로, 이 값은 노출이 바뀌어도 거의 그대로다. AE가 한계(최대 노출·ISO)에 닿아 화면이 어두우면 그만큼 낮게 나온다
       - 야간 모드로 노출이 길어져도 같은 장면이면 추정값이 거의 같아 켜짐·꺼짐을 되풀이하지 않는다
     - AE가 찾는 중인 프레임은 빼고, 최근 3초 표본(5개 이상)의 중앙값을 1초마다 판단에 쓴다. 야간 전환 직후 3초는 재지 않는다
     - `night_on_lux`와 `night_off_lux` 사이 값에서는 지금 상태를 유지한다. 불빛이 스치거나 사람이 카메라 앞을 가리는 것은 중앙값과 `night_hold_s`로 거른다
-    - 카메라가 추정에 필요한 값(노출 시간·ISO)을 주지 않는 기종이면 켜지 않는다(IFC-05 `night_reason` `no_sensor`). 카메라가 꺼져 있거나 아직 값이 없으면 지금 상태 그대로
+    - `camera`에서 카메라가 추정에 필요한 값(노출 시간·ISO)을 주지 않는 기종이면 켜지 않는다(IFC-05 `night_reason` `no_sensor`). 카메라가 꺼져 있거나 아직 값이 없으면 지금 상태 그대로
     - 녹화·감지에는 손대지 않는다. 촬영 결과와 이미 받는 분석 영상을 읽기만 한다
     - `on`에서 `auto`로 바꾸면 켠 상태에서 판단을 시작한다
   - 전환 직후 3초 동안 움직임 감지를 쉬고 배경을 다시 잡는다(노출이 몇 프레임에 걸쳐 바뀌어 움직임으로 잡히지 않게)
-  - 오류: 잘못된 방식 400 `bad_night_mode`, 범위 밖 400 `out_of_range:night_*`, `night_off_lux`가 `night_on_lux`보다 크지 않으면 400 `night_lux_order`(한 요청에 둘 다 오면 합친 결과로 판단)
+  - 오류: 잘못된 방식 400 `bad_night_mode`, 잘못된 소스 400 `bad_night_source`, 범위 밖 400 `out_of_range:night_*`, `night_off_lux`가 `night_on_lux`보다 크지 않으면 400 `night_lux_order`(한 요청에 둘 다 오면 합친 결과로 판단)
   - 예전 설정 파일(값 없음)은 기본값으로 읽는다. 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:night_mode`
   - fps가 내려가도 키프레임 간격은 약 1초로 둔다(1초가 지나도 키프레임이 아니면 공기계가 다음 프레임을 키프레임으로 요청). IFC-05 `enc_diag`로 확인한다
 - `record_audio`
@@ -535,6 +549,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-29 | IFC-07 `night_source`(야간 모드 밝기 소스 camera·sensor, 기본 camera, 사용자 요청) 추가. IFC-05 `night_source`는 고른 소스, `night_lux`는 고른 소스의 값으로 바꾸고 `night_camera_lux` 추가, `night_sensor_lux`는 화면이 꺼져도 새 이벤트면 냄. sensor는 wake-up 조도 센서 우선, 화면 꺼짐·켜짐에 값을 지우고 다시 등록. 화면이 바뀌기 전에 잰 이벤트는 버리고, 화면이 꺼진 동안은 서로 다른 값 두 개가 와야 유효(PM 검토) |
 | 2026-12-29 | 야간 모드 판단을 조도 센서에서 카메라 추정 장면 밝기로 바꿈(S21U 실기에서 화면이 꺼지면 조도 값이 멈춤). IFC-05 `night_lux` 뜻 바꿈, `night_source`·`night_sensor_lux` 추가, `no_sensor` 뜻 바꿈, 밝기가 크게 바뀌면 상태를 바로 보냄(PM 요청) |
 | 2026-12-29 | IFC-07 야간 모드 `night_mode`·`night_on_lux`·`night_off_lux`·`night_hold_s`(조도 센서, 촬영 다시 시작 없음), IFC-05 `night_active`·`night_lux`·`night_reason`·`night_fps_range`·`enc_diag` 추가(사용자 결정, PM 요청) |
 | 2026-12-29 | IFC-07 `noise_mode`(노이즈 제거 auto·off·high, 기본 auto, 파이프라인 다시 시작 없음), IFC-05 `noise_modes`·`noise_mode`·`capture_diag`(실제 노이즈 제거·노출 시간·ISO) 추가(사용자 결정, PM 요청) |

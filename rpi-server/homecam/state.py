@@ -110,8 +110,11 @@ CAMERA_INFO_KEYS = (
     # 야간 모드(IFC-07 night_*): 켜졌는지, 판단에 쓰는 밝기 night_lux(lux, 소수 한 자리, 모르면 null),
     # 까닭 off/manual/auto/no_sensor, 실제 프레임 범위 [min, max](야간이면 가변).
     # night_source "camera": 새 앱(0.3.26~)은 카메라가 잰 밝기(추정)로 판단한다. 없으면 옛 앱이고 night_lux 는 조도 센서 값.
-    # night_sensor_lux: 조도 센서 참고값(공기계 화면이 켜져 새 값이 올 때만, 아니면 null). 모두 관리자 상태에만
+    # night_sensor_lux: 조도 센서 값(공기계 화면이 켜져 새 값이 올 때만, 아니면 null).
+    # 조도 소스 설정(0.3.27~ night_source camera/sensor)이 있으면 night_source 는 고른 소스, night_lux 는 그 소스의 값,
+    # night_camera_lux 는 소스와 상관없는 카메라 추정값(0.3.26 앱에는 없음). 모두 관리자 상태에만
     "night_active", "night_lux", "night_reason", "night_fps_range", "night_source", "night_sensor_lux",
+    "night_camera_lux",
     # 인코더 실제 출력(지난 10초): {"lq": {kbps, kbit_per_frame, key_max_ms}, "hq": 같음 또는 null}. 카메라가 꺼져 있으면 null.
     # 관리자 상태에만
     "enc_diag",

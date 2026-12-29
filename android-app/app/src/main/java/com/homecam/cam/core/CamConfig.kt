@@ -36,6 +36,8 @@ data class CamConfig(
     val nightOnLux: Double = 5.0,
     val nightOffLux: Double = 15.0,
     val nightHoldSeconds: Int = 30,
+    /** 야간 모드 밝기 소스([Night.SOURCES], 사용자 요청 2026-12-29). camera(카메라 추정) | sensor(조도 센서). 바꿔도 촬영을 다시 시작하지 않는다 */
+    val nightSource: String = Night.SOURCE_CAMERA,
     // 녹화(CAM-04, CAM-05)
     val lqSegmentSeconds: Int = 60,
     val preBufferSeconds: Int = 5,
@@ -77,7 +79,7 @@ data class CamConfig(
         put("focus_mode", focusMode); put("focus_x", focusX); put("focus_y", focusY); put("focus_af", focusAf)
         put("noise_mode", noiseMode)
         put("night_mode", nightMode); put("night_on_lux", nightOnLux); put("night_off_lux", nightOffLux)
-        put("night_hold_s", nightHoldSeconds)
+        put("night_hold_s", nightHoldSeconds); put("night_source", nightSource)
         put("lq_segment_s", lqSegmentSeconds); put("pre_buffer_s", preBufferSeconds)
         put("post_roll_s", postRollSeconds); put("max_event_s", maxEventSeconds)
         put("total_quota_gb", totalQuotaGb); put("lq_quota_gb", lqQuotaGb)
@@ -141,6 +143,7 @@ data class CamConfig(
                     "night_on_lux" -> c.copy(nightOnLux = patch.dbl(key, 0.0, 1000.0))
                     "night_off_lux" -> c.copy(nightOffLux = patch.dbl(key, 0.0, 2000.0))
                     "night_hold_s" -> c.copy(nightHoldSeconds = patch.int(key, 5, 600))
+                    "night_source" -> c.copy(nightSource = patch.choice(key, Night.SOURCES, "bad_night_source"))
                     "lq_segment_s" -> c.copy(lqSegmentSeconds = patch.int(key, 10, 600))
                     "pre_buffer_s" -> c.copy(preBufferSeconds = patch.int(key, 0, 15))
                     "post_roll_s" -> c.copy(postRollSeconds = patch.int(key, 2, 120))

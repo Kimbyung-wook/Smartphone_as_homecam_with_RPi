@@ -494,6 +494,23 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(c["night_sensor_lux"], 0.7)                       # 조도 센서 참고값(화면 켜짐)
             self.assertEqual(lux(5.0, settle=True)["night_active"], True)    # 켜는·끄는 밝기 사이면 그대로(겹침 막기)
             self.assertEqual(lux(10.0, settle=True)["night_active"], False)
+            self.assertEqual(c["night_camera_lux"], 1.2)                       # 카메라 추정값(소스와 상관없이)
+            # 조도 소스(0.3.27~): 설정은 그대로 넘기고, 잘못된 값은 공기계가 400
+            self.assertEqual(cfg["night_source"], "camera")
+            for body, code in (({"night_source": "light"}, "bad_night_source"), ({"night_source": 1}, "not_string:night_source")):
+                s, j, _ = self.req("PUT", "/api/config", body, js)
+                self.assertEqual((s, j.get("code")), (400, code), body)
+            s, j, _ = self.req("PUT", "/api/config", {"night_source": "sensor"}, js)
+            self.assertEqual((s, j["night_source"]), (200, "sensor"))
+            self.assertEqual(lux(20.0, settle=True)["night_active"], False)    # 센서 12 lux ≥ 끄는 밝기 10
+            self.assertTrue(wait_for(lambda: cam().get("night_source") == "sensor"))
+            self.assertEqual((cam()["night_lux"], cam()["night_camera_lux"], cam()["night_sensor_lux"]), (12.0, 20.0, 12.0))
+            self.assertEqual(lux(3.0, settle=True)["night_active"], True)      # 센서 1.8 lux ≤ 켜는 밝기 2
+            self.assertEqual(lux(50.0, screen=False, settle=True)["night_active"], True)   # 센서 값 없음: 지금 상태 유지
+            self.assertTrue(wait_for(lambda: cam().get("night_lux", 0) is None))
+            self.assertEqual(cam()["night_camera_lux"], 50.0)
+            self.req("PUT", "/api/config", {"night_source": "camera"}, js)
+            self.assertEqual(lux(50.0, settle=True)["night_active"], False)
             # 공기계 화면이 꺼지면 센서 참고값만 없어지고, 카메라 밝기로 계속 판단한다
             self.assertEqual(lux(1.0, screen=False, settle=True)["night_active"], True)
             self.assertTrue(wait_for(lambda: cam().get("night_sensor_lux", 0) is None))
@@ -505,8 +522,15 @@ class ServerTest(unittest.TestCase):
             self.assertTrue(wait_for(lambda: cam().get("night_reason") == "no_sensor"))
             self.assertNotIn("night_source", cam())
             self.assertIsNone(cam()["night_lux"])
-            ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
-            self.assertEqual(ch["night_mode"], ["on", "auto"])
+            self.assertNotIn("night_source", self.req("GET", "/api/config", headers=ck)[1])   # 설정도 모름(웹은 칸을 숨김)
+            # 0.3.26 앱: 카메라로만 판단, night_camera_lux 없음
+            lux(4.0, app="v026")
+            self.assertTrue(wait_for(lambda: cam().get("night_source") == "camera"))
+            self.assertNotIn("night_camera_lux", cam())
+            self.assertEqual(cam()["night_lux"], 4.0)
+            chs = [x["changes"] for x in self.app.audit.recent(200) if x["ev"] == "config_change"]
+            self.assertEqual(chs[0]["night_source"], ["sensor", "camera"])          # 조도 소스 바꾼 것도 기록
+            self.assertEqual(next(c for c in chs if "night_mode" in c)["night_mode"], ["on", "auto"])
             guest = self.req("GET", "/api/state", headers=self.login_guest())[1]["camera"]
             self.assertFalse(any(k.startswith("night_") for k in guest))     # 손님에게는 싣지 않는다
             self.assertNotIn("enc_diag", guest)

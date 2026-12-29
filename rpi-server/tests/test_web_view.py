@@ -184,6 +184,14 @@ process.stdout.write(JSON.stringify(cases.map(run)));
              "night_source": "camera", "night_sensor_lux": 0.7},
             {"night_active": False, "night_reason": "auto", "night_lux": 80, "night_source": "camera", "night_sensor_lux": None},
             {"night_active": False, "night_reason": "auto", "night_lux": None, "night_source": "camera", "night_sensor_lux": "3"},
+            # 조도 소스 설정(0.3.27~): 고른 소스가 앞, 다른 쪽은 참고로 뒤
+            {"night_active": False, "night_reason": "auto", "night_lux": 3.4, "night_source": "camera",
+             "night_camera_lux": 3.4, "night_sensor_lux": 5},
+            {"night_active": True, "night_reason": "auto", "night_lux": 5, "night_source": "sensor",
+             "night_camera_lux": 3.4, "night_sensor_lux": 5, "night_fps_range": [10, 30]},
+            {"night_active": True, "night_reason": "auto", "night_lux": None, "night_source": "sensor",
+             "night_camera_lux": 3.42, "night_sensor_lux": None},
+            {"night_active": False, "night_reason": "auto", "night_lux": None, "night_source": "sensor"},
         ]
         out = self.run_js(m1.group(0) + m2.group(0) + "const run = (c) => [nightText(c), nightLuxText(c)];", cases)
         old = " (공기계 화면이 꺼져 있으면 바뀌지 않을 수 있음)"   # 옛 앱: 조도 센서 값이 멈출 수 있음
@@ -195,9 +203,13 @@ process.stdout.write(JSON.stringify(cases.map(run)));
             ["꺼짐(조도 센서 없음)", "이 공기계에서는 조도 센서를 쓸 수 없습니다"],
             [None, "지금 이 공기계가 잰 밝기: 3 lux" + old],
             ["켜짐", "지금 이 공기계가 잰 밝기: 모름" + old],
-            ["켜짐(자동) · 약 1.2 lux · 프레임 10~30", "지금 카메라로 잰 밝기: 약 1.2 lux · 조도 센서 0.7 lux"],
-            ["꺼짐(자동) · 약 80 lux", "지금 카메라로 잰 밝기: 약 80 lux"],
-            ["꺼짐(자동)", "지금 카메라로 잰 밝기: 모름"],
+            ["켜짐(자동) · 카메라 약 1.2 lux · 프레임 10~30", "지금 카메라로 잰 밝기: 약 1.2 lux · 조도 센서 0.7 lux"],
+            ["꺼짐(자동) · 카메라 약 80 lux", "지금 카메라로 잰 밝기: 약 80 lux"],
+            ["꺼짐(자동) · 카메라 모름", "지금 카메라로 잰 밝기: 모름"],
+            ["꺼짐(자동) · 카메라 약 3.4 lux", "지금 카메라로 잰 밝기: 약 3.4 lux · 조도 센서 5 lux"],
+            ["켜짐(자동) · 조도 센서 5 lux · 프레임 10~30", "지금 조도 센서로 잰 밝기: 5 lux · 카메라 약 3.4 lux"],
+            ["켜짐(자동) · 조도 센서 모름", "지금 조도 센서로 잰 밝기: 모름(공기계 화면이 꺼져 있을 수 있음) · 카메라 약 3.4 lux"],
+            ["꺼짐(자동) · 조도 센서 모름", "지금 조도 센서로 잰 밝기: 모름(공기계 화면이 꺼져 있을 수 있음)"],
         ])
 
     def test_enc_text(self):
@@ -440,16 +452,19 @@ function run() {
   }
   const night = SETTINGS.find(([t]) => t === "야간 모드")[1][0][1];
   const s = strSelect(night, "auto");
+  const src = SETTINGS.find(([t]) => t === "야간 모드")[1].find(([n]) => n === "조도 소스")[1];
   return { bad, seen, night: s.options.map((o) => [o.value, o.textContent]), value: s.value,
+           source: strSelect(src, "camera").options.map((o) => [o.value, o.textContent]),
            unknown: strSelect(night, "새값").options.map((o) => o.textContent).pop() };
 }
 """
         out = run_node(script, [])
         self.assertEqual(out["bad"], [])
-        self.assertEqual(out["seen"]["str"], 2)                     # 노이즈 제거, 야간 모드
+        self.assertEqual(out["seen"]["str"], 3)                     # 노이즈 제거, 야간 모드, 조도 소스
         self.assertGreaterEqual(out["seen"]["multi"], 15)
         self.assertEqual(out["night"], [["off", "끄기 (기본)"], ["on", "항상 켜기"], ["auto", "자동 (밝기에 따라)"]])
         self.assertEqual(out["value"], "auto")
+        self.assertEqual(out["source"], [["camera", "카메라로 잰 밝기 (기본)"], ["sensor", "내장 조도 센서"]])
         self.assertEqual(out["unknown"], "새값 (지금)")
         self.assertIn("input = strSelect(b, settingsData[b.str]);", src)   # 설정 폼이 이 함수를 쓴다
 

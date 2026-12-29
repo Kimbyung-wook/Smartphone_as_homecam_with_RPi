@@ -316,6 +316,130 @@ class ConfigTest {
         assertEquals(0, buf.position())
     }
 
+    @Test fun nightSourceConfig() {
+        val c = CamConfig()
+        assertEquals("camera", c.nightSource)
+        assertEquals("camera", CamConfig.fromJson(JSONObject("""{"version":3}""")).nightSource)
+        val s = CamConfig.merge(c, JSONObject("""{"night_source":"sensor"}"""))
+        assertEquals("sensor", s.nightSource)
+        assertFalse(c.needsPipelineRestart(s))
+        assertEquals("sensor", CamConfig.fromJson(s.toJson()).nightSource)
+        for ((body, code) in listOf("""{"night_source":"light"}""" to "bad_night_source", """{"night_source":1}""" to "not_string:night_source")) {
+            try {
+                CamConfig.merge(c, JSONObject(body))
+                fail("accepted $body")
+            } catch (e: ConfigException) {
+                assertEquals(code, e.code)
+            }
+        }
+    }
+
+    @Test fun nightSwitchBySourceAndHoldRestart() {
+        val s = com.homecam.cam.core.NightSwitch()
+        fun u(t: Long, lux: Float?, source: String, sensor: Boolean = true) =
+            s.update(t * 1000, "auto", lux, sensor, 5.0, 15.0, 30_000, source)
+        // 조도 센서 소스로 판단: 어두움 30초 → 켬
+        assertFalse(u(0, 2f, "sensor").active)
+        assertTrue(u(30, 2f, "sensor").active)
+        // 화면이 꺼져 센서 값이 없으면(null) 지금 상태 유지. 오래 없어도 끄지 않는다
+        assertTrue(u(31, null, "sensor").active)
+        assertTrue(u(500, null, "sensor").active)
+        // 카메라 소스로 바꿈: 카메라 값이 밝아도 유지 시간을 처음부터 센다
+        assertTrue(u(501, 40f, "camera").active)
+        assertTrue(u(530, 40f, "camera").active)
+        assertFalse(u(531, 40f, "camera").active)
+        // 밝음이 29초 이어진 뒤 소스를 바꾸면 다시 0부터 센다(바꾸자마자 바뀌지 않음)
+        assertFalse(u(600, 1f, "camera").active)
+        assertFalse(u(629, 1f, "camera").active)
+        assertFalse(u(630, 1f, "sensor").active)
+        assertFalse(u(659, 1f, "sensor").active)
+        assertTrue(u(660, 1f, "sensor").active)
+        // 조도 센서가 없는 기종은 sensor에서 no_sensor
+        assertEquals(com.homecam.cam.core.NightSwitch.State(false, "no_sensor"), u(700, 1f, "sensor", sensor = false))
+    }
+
+    private val S = 1_000_000_000L
+
+    @Test fun sensorLuxDropsReplayedOldValue() {
+        val v = com.homecam.cam.core.SensorLux()
+        // 화면이 켜진 동안의 값(시각 100초)
+        v.onScreen(true, 0)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.ACCEPTED, v.onEvent(100 * S, 100 * S, 5f))
+        // 화면 꺼짐(200초) → 값을 지움. 다시 등록하자 저장된 예전 이벤트(100초에 잰 5)가 다시 옴 → 버림
+        v.onScreen(false, 200 * S)
+        assertNull(v.value)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.STALE, v.onEvent(200 * S + 5_000_000, 100 * S, 5f))
+        assertNull(v.value)
+        // 꺼진 뒤 잰 이벤트 하나로는 아직 쓰지 않음(그 뒤로 멈추는 기종 대비)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.WAITING, v.onEvent(201 * S, 201 * S, 5f))
+        assertNull(v.value)
+        // 같은 값이 다시 와도 살아 있다는 증거가 아님
+        assertEquals(com.homecam.cam.core.SensorLux.Result.WAITING, v.onEvent(202 * S, 202 * S, 5f))
+        assertNull(v.value)
+        // 서로 다른 두 값이면 유효, 그 뒤 이벤트는 그대로 씀
+        assertEquals(com.homecam.cam.core.SensorLux.Result.VALID_AFTER_OFF, v.onEvent(203 * S, 203 * S, 0.8f))
+        assertEquals(0.8f, v.value!!, 0f)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.ACCEPTED, v.onEvent(204 * S, 204 * S, 0.6f))
+        assertEquals(0.6f, v.value!!, 0f)
+        // 이상한 값은 버림
+        assertEquals(com.homecam.cam.core.SensorLux.Result.BAD, v.onEvent(205 * S, 205 * S, Float.NaN))
+        assertEquals(com.homecam.cam.core.SensorLux.Result.BAD, v.onEvent(205 * S, 205 * S, -1f))
+        assertEquals(0.6f, v.value!!, 0f)
+    }
+
+    @Test fun sensorLuxScreenOn() {
+        val v = com.homecam.cam.core.SensorLux(staleFallbackNs = 10 * S)
+        v.onScreen(false, 0)
+        // 화면 켜짐: 새 이벤트 하나면 유효
+        v.onScreen(true, 100 * S)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.ACCEPTED, v.onEvent(101 * S, 101 * S, 30f))
+        assertEquals(30f, v.value!!, 0f)
+        // 화면을 켠 뒤 예전 값만 오고 새 이벤트가 없으면, 10초 뒤 그 값을 씀(켜진 동안은 값이 바뀌면 이벤트가 오므로)
+        v.onScreen(false, 200 * S)
+        v.onScreen(true, 300 * S)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.STALE, v.onEvent(300 * S, 150 * S, 12f))
+        assertFalse(v.tick(305 * S))
+        assertNull(v.value)
+        assertTrue(v.tick(310 * S))
+        assertEquals(12f, v.value!!, 0f)
+        // 화면이 꺼져 있을 때는 이렇게 쓰지 않음
+        v.onScreen(false, 400 * S)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.STALE, v.onEvent(400 * S, 350 * S, 12f))
+        assertFalse(v.tick(500 * S))
+        assertNull(v.value)
+    }
+
+    @Test fun sensorLuxTimestampOddities() {
+        val v = com.homecam.cam.core.SensorLux()
+        v.onScreen(true, 100 * S)
+        // 1초 넘게 미래인 시각은 받은 시각으로 바꿈
+        assertEquals(com.homecam.cam.core.SensorLux.Result.ACCEPTED, v.onEvent(101 * S, 5_000 * S, 7f))
+        // 다른 시계를 쓰는 기종: 새 이벤트가 늘 "예전"으로 보이지만 값이 계속 바뀜 → 두 번째 다른 값부터 받은 시각을 씀
+        v.onScreen(true, 200 * S)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.STALE, v.onEvent(201 * S, 50 * S, 8f))
+        assertFalse(v.useArrivalTime)
+        assertEquals(com.homecam.cam.core.SensorLux.Result.ACCEPTED, v.onEvent(202 * S, 51 * S, 9f))
+        assertTrue(v.useArrivalTime)
+        assertEquals(9f, v.value!!, 0f)
+    }
+
+    @Test fun replayedOldSensorValueNeverTurnsNightOn() {
+        val v = com.homecam.cam.core.SensorLux()
+        val s = com.homecam.cam.core.NightSwitch()
+        v.onScreen(true, 0)
+        v.onEvent(10 * S, 10 * S, 50f)
+        // 화면 꺼짐. 예전 값 5(켜는 기준 이하)가 다시 등록 때 오고, 그 뒤 센서가 멈춤
+        v.onScreen(false, 100 * S)
+        v.onEvent(100 * S, 90 * S, 5f)
+        v.onEvent(101 * S, 101 * S, 5f) // 꺼진 직후 진짜 값 하나, 그 뒤 멈춤
+        for (sec in 100L..1000L) {
+            v.tick(sec * S)
+            val st = s.update(sec * 1000, "auto", v.value, true, 5.0, 15.0, 30_000, "sensor")
+            assertFalse("sec $sec", st.active)
+        }
+        assertNull(v.value)
+    }
+
     @Test fun nightRangeAndNoise() {
         val n = com.homecam.cam.core.Night
         val ranges = listOf(intArrayOf(15, 15), intArrayOf(24, 24), intArrayOf(7, 30), intArrayOf(10, 30), intArrayOf(15, 30), intArrayOf(30, 30))
