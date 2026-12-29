@@ -439,6 +439,72 @@ class ServerTest(unittest.TestCase):
         finally:
             self.req("PUT", "/api/view", {"rotation": "auto", "flip_h": False, "flip_v": False}, js)
 
+    def test_night_mode(self):
+        """야간 모드(IFC-07 night_*): 설정은 공기계에 그대로 넘기고, 상태 night_* 를 관리자에게 싣는다.
+        야간이면 실제 프레임만 낮아지고 상태 fps 는 설정 값 그대로라 설정·실제 차이 알림이 뜨지 않는다."""
+        ck = self.login()
+        js = {**ck, "Content-Type": "application/json"}
+        port = int(self.cfg.camera_base_url.rsplit(":", 1)[1])
+
+        def lux(value, **kw):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("POST", "/sim/lux", body=json.dumps({"lux": value, **kw}),
+                      headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            out = json.loads(c.getresponse().read())
+            c.close()
+            return out
+
+        def cam():
+            return self.req("GET", "/api/state", headers=ck)[1]["camera"]
+
+        try:
+            cfg = self.req("GET", "/api/config", headers=ck)[1]
+            self.assertEqual([cfg[k] for k in ("night_mode", "night_on_lux", "night_off_lux", "night_hold_s")],
+                             ["off", 5, 15, 30])
+            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "off"))
+            c = cam()
+            self.assertEqual((c["night_active"], c["night_fps_range"]), (False, [cfg["fps"], cfg["fps"]]))
+            for body, code in (({"night_mode": "dark"}, "bad_night_mode"), ({"night_mode": 1}, "not_string:night_mode"),
+                               ({"night_hold_s": 3}, "out_of_range:night_hold_s"),
+                               ({"night_hold_s": 30.5}, "not_integer:night_hold_s"),   # 앱 CamConfig 와 같은 코드
+                               ({"night_hold_s": "30"}, "not_integer:night_hold_s"),
+                               ({"night_on_lux": "5"}, "not_number:night_on_lux"),
+                               ({"night_off_lux": 2500}, "out_of_range:night_off_lux"),
+                               ({"night_on_lux": 20}, "night_lux_order"),
+                               ({"night_on_lux": 10, "night_off_lux": 10}, "night_lux_order")):
+                s, j, _ = self.req("PUT", "/api/config", body, js)
+                self.assertEqual((s, j.get("code")), (400, code), body)
+            s, j, _ = self.req("PUT", "/api/config", {"night_mode": "on", "night_hold_s": 60.0}, js)
+            self.assertEqual((s, j["night_mode"], j["night_hold_s"]), (200, "on", 60))   # 60.0 은 정수로 받음
+            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "manual"))
+            c = cam()
+            self.assertTrue(c["night_active"])
+            self.assertEqual(c["night_fps_range"], [10, cfg["fps"]])          # 가변 프레임
+            self.assertLess(c["lq_fps"], cfg["fps"])                           # 실제 프레임은 낮아짐
+            self.assertEqual(c["fps"], cfg["fps"])                             # 상태 fps 는 설정 값 그대로(알림 없음)
+            self.assertEqual(set(c["enc_diag"]), {"lq", "hq"})                 # 인코더 진단(관리자)
+            self.assertEqual(set(c["enc_diag"]["lq"]), {"kbps", "kbit_per_frame", "key_max_ms"})
+            # 자동: 밝기가 켜는 밝기 이하로 이어지면 켠다(시험에서는 유지 시간을 건너뜀)
+            self.req("PUT", "/api/config", {"night_mode": "auto", "night_on_lux": 2, "night_off_lux": 10}, js)
+            self.assertEqual(lux(50.0, settle=True)["night_active"], False)
+            self.assertEqual(lux(1.24, settle=True)["night_active"], True)
+            self.assertTrue(wait_for(lambda: cam().get("night_lux") == 1.2))
+            self.assertEqual((cam()["night_active"], cam()["night_reason"]), (True, "auto"))
+            self.assertEqual(lux(5.0, settle=True)["night_active"], True)    # 켜는·끄는 밝기 사이면 그대로(겹침 막기)
+            self.assertEqual(lux(10.0, settle=True)["night_active"], False)
+            lux(None, sensor=False)
+            self.assertTrue(wait_for(lambda: cam().get("night_reason") == "no_sensor"))
+            self.assertIsNone(cam()["night_lux"])
+            ch = [x for x in self.app.audit.recent(200) if x["ev"] == "config_change"][0]["changes"]
+            self.assertEqual(ch["night_mode"], ["on", "auto"])
+            guest = self.req("GET", "/api/state", headers=self.login_guest())[1]["camera"]
+            self.assertFalse(any(k.startswith("night_") for k in guest))     # 손님에게는 싣지 않는다
+            self.assertNotIn("enc_diag", guest)
+        finally:
+            lux(120.0)
+            self.req("PUT", "/api/config", {"night_mode": "off", "night_on_lux": 5, "night_off_lux": 15,
+                                            "night_hold_s": 30}, js)
+
     def test_noise_mode(self):
         """노이즈 제거(IFC-07 noise_mode): 설정은 공기계에 그대로 넘기고, 상태의 noise_mode·noise_modes 를 웹에 싣는다."""
         ck = self.login()

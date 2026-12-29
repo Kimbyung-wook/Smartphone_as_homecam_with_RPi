@@ -151,5 +151,75 @@ process.stdout.write(JSON.stringify(cases.map((c) => [exposureText(c), noiseText
         ])
 
 
+@unittest.skipUnless(NODE, "node 가 없음")
+class NightTextTest(unittest.TestCase):
+    """야간 모드: 상태 탭 줄, 설정 탭의 지금 밝기, 야간(가변 프레임)에서 설정·실제 차이 알림이 뜨지 않는지."""
+
+    def run_js(self, script, cases):
+        r = subprocess.run([NODE, "-e", script + """
+const cases = JSON.parse(require("fs").readFileSync(0, "utf8"));
+process.stdout.write(JSON.stringify(cases.map(run)));
+"""], input=json.dumps(cases), capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def src(self):
+        return (WEB / "app.js").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def test_status_and_lux_text(self):
+        s = self.src()
+        m1 = re.search(r"^const NIGHT_REASON = .*?^function nightText\(c\) \{.*?^\}\n", s, re.S | re.M)
+        m2 = re.search(r"^function nightLuxText\(c\) \{.*?^\}\n", s, re.S | re.M)
+        self.assertTrue(m1 and m2)
+        cases = [
+            {},
+            {"night_active": False, "night_reason": "off", "night_lux": 120.04, "night_fps_range": [30, 30]},
+            {"night_active": True, "night_reason": "auto", "night_lux": 1.2, "night_fps_range": [10, 30]},
+            {"night_active": True, "night_reason": "manual", "night_lux": None, "night_fps_range": [10, 30]},
+            {"night_active": False, "night_reason": "no_sensor", "night_lux": None, "night_fps_range": [30, 30]},
+            {"night_active": "yes", "night_lux": 3},
+            {"night_active": True, "night_reason": "<x>", "night_lux": "9", "night_fps_range": [10, "30"]},
+        ]
+        out = self.run_js(m1.group(0) + m2.group(0) + "const run = (c) => [nightText(c), nightLuxText(c)];", cases)
+        self.assertEqual(out, [
+            [None, "지금 이 공기계가 잰 밝기: 모름"],
+            ["꺼짐 · 120 lux", "지금 이 공기계가 잰 밝기: 120 lux"],
+            ["켜짐(자동) · 1.2 lux · 프레임 10~30", "지금 이 공기계가 잰 밝기: 1.2 lux"],
+            ["켜짐(항상) · 프레임 10~30", "지금 이 공기계가 잰 밝기: 모름"],
+            ["꺼짐(조도 센서 없음)", "이 공기계에서는 조도 센서를 쓸 수 없습니다"],
+            [None, "지금 이 공기계가 잰 밝기: 3 lux"],
+            ["켜짐", "지금 이 공기계가 잰 밝기: 모름"],
+        ])
+
+    def test_enc_text(self):
+        m = re.search(r"^function encText\(c\) \{.*?^\}\n", self.src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        full = {"kbps": 480.4, "kbit_per_frame": 16.04, "key_max_ms": 1000}
+        cases = [
+            {}, {"enc_diag": None}, {"enc_diag": {"lq": None, "hq": None}}, {"enc_diag": [1]},
+            {"enc_diag": {"lq": full, "hq": {"kbps": 3900, "kbit_per_frame": 130, "key_max_ms": 1050}}},
+            {"enc_diag": {"lq": full, "hq": None}},                               # 고화질 꺼짐
+            {"enc_diag": {"lq": {"kbps": "480", "kbit_per_frame": -1, "key_max_ms": None}, "hq": None}},
+        ]
+        out = self.run_js(m.group(0) + "const run = (c) => encText(c);", cases)
+        self.assertEqual(out, [
+            None, None, None, None,
+            "480 / 3900 kbps · 프레임당 16 / 130 kbit · 키프레임 최대 1.0 / 1.1초",
+            "480 / - kbps · 프레임당 16 / - kbit · 키프레임 최대 1.0 / -초",
+            "- / - kbps · 프레임당 - / - kbit · 키프레임 최대 - / -초",
+        ])
+
+    def test_no_mismatch_at_night(self):
+        m = re.search(r"^function camMismatch\(cam, cfg\) \{.*?^\}\n", self.src(), re.S | re.M)
+        self.assertIsNotNone(m)
+        cfg = {"fps": 30, "lq_width": 720, "lq_height": 480, "hq_width": 1920, "hq_height": 1080}
+        night = {**cfg, "night_active": True, "night_fps_range": [10, 30], "lq_fps": 11.8, "hq_fps": 11.8}
+        out = self.run_js("let lensList = null; const lensName = (l) => l.id;\n" + m.group(0)
+                          + "const run = ([cam, cfg]) => camMismatch(cam, cfg);",
+                          [[night, cfg], [{**night, "fps": 24}, cfg]])
+        self.assertEqual(out[0], [])                                          # 야간(실제 11.8fps)이어도 알림 없음
+        self.assertEqual(len(out[1]), 1)                                      # 설정과 다른 fps 는 그대로 알림
+
+
 if __name__ == "__main__":
     unittest.main()

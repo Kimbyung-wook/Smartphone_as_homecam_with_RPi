@@ -107,6 +107,12 @@ CAMERA_INFO_KEYS = (
     # 촬영 진단(마지막 프레임): noise_reduction(카메라가 실제로 쓴 방식)·exposure_ms·iso. 카메라가 꺼져 있으면 null.
     # 관리자 상태에만 보낸다(손님 상태의 camera 는 GUEST_CAMERA_KEYS 만)
     "capture_diag",
+    # 야간 모드(IFC-07 night_*): 켜졌는지, 공기계 조도 센서 값(lux, 소수 한 자리, 모르면 null),
+    # 까닭 off/manual/auto/no_sensor, 실제 프레임 범위 [min, max](야간이면 가변). 관리자 상태에만
+    "night_active", "night_lux", "night_reason", "night_fps_range",
+    # 인코더 실제 출력(지난 10초): {"lq": {kbps, kbit_per_frame, key_max_ms}, "hq": 같음 또는 null}. 카메라가 꺼져 있으면 null.
+    # 관리자 상태에만
+    "enc_diag",
     # 통화 받기(카메라별, IFC-07 call_accept). false 면 이 공기계로는 영상통화를 하지 않는다. 없으면(옛 앱) 켬으로 본다
     "call_accept",
     # 공기계 기종(앱 0.3.12부터, 예: "Note8"). 없으면(옛 앱) 웹에 줄을 숨긴다. 화면 이름은 RPi 설정의 name 을 쓴다

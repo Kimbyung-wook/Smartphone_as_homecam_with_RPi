@@ -17,6 +17,10 @@
 - 노이즈 제거(IFC-07): 설정 noise_mode(auto/off/high), 상태 noise_mode(실제 값)·noise_modes(지금 렌즈가 지원하는 값).
   전면 렌즈는 high 를 지원하지 않는 흉내. 앱처럼 지원하지 않는 값도 저장하고 실제로는 auto 로 동작한다(400 없음).
   /lenses 에는 noise_modes 를 싣지 않는다(상태에만). 상태 capture_diag(noise_reduction·exposure_ms·iso)
+- 야간 모드(IFC-07): 설정 night_mode(off/on/auto)·night_on_lux·night_off_lux·night_hold_s,
+  상태 night_active·night_lux·night_reason·night_fps_range. 켜지면 실제 프레임만 낮아진다(상태 fps 는 설정 값 그대로)
+- POST /sim/lux {"lux": 숫자|null, "sensor"?: bool, "settle"?: bool} 시뮬레이터 전용: 조도 센서 흉내.
+  sensor false 면 센서 없음(no_sensor). settle true 면 유지 시간을 기다리지 않고 바로 켜고 끈다
 - POST /sim/lenses-ready {"ready"}  시뮬레이터 전용: 첫 시작 렌즈 시험 중 흉내(false면 렌즈 503 lenses_not_ready)
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
@@ -75,7 +79,13 @@ CONFIG_FIELDS = {
     "record_audio": (True, None, None),
     "call_accept": (True, None, None),   # 통화 받기(카메라별). false 면 영상통화를 받지 않음
     "noise_mode": ("auto", None, None),  # 노이즈 제거 auto(기본)/off/high
+    # 야간 모드: off(기본)/on/auto. auto 면 night_on_lux 이하가 night_hold_s 동안 이어지면 켜고,
+    # night_off_lux 이상이 이어지면 끈다. off_lux 는 on_lux 보다 커야 한다(아니면 night_lux_order)
+    "night_mode": ("off", None, None), "night_on_lux": (5, 0, 1000), "night_off_lux": (15, 0, 2000),
+    "night_hold_s": (30, 5, 600),
 }
+NIGHT_MODES = ("off", "on", "auto")
+NIGHT_MIN_FPS = 10   # 야간이면 프레임을 이만큼까지 낮춘다(가변)
 NOISE_MODES = ("auto", "off", "high")
 FOCUS_AF = ("once", "video", "picture")
 FOCUS_MODES = ("auto", "point", "far")
@@ -131,6 +141,8 @@ START_REASON = os.environ.get("HOMECAM_SIM_START_REASON", START_REASON) or None
 AUTO_START = None   # IFC-05 last_auto_start 흉내. POST /sim/auto-start
 CRASH = None        # IFC-05 last_crash 흉내
 REJECT = None   # (상태, 오류 코드): 공기계가 RPi 를 거절하는 흉내. POST /sim/reject
+SIM_LUX = 120.0       # 조도 센서 흉내(lux). POST /sim/lux
+SIM_LUX_SENSOR = True # False: 조도 센서 없음
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
 
 
@@ -156,6 +168,21 @@ def config_error(body: dict) -> str | None:
                 return "not_string:noise_mode"
             if v not in NOISE_MODES:
                 return "bad_noise_mode"
+        elif k == "night_mode":
+            if not isinstance(v, str):
+                return "not_string:night_mode"
+            if v not in NIGHT_MODES:
+                return "bad_night_mode"
+        elif k == "night_hold_s":   # 앱(CamConfig.int)처럼: 정수가 아니면 not_integer(30.0 은 정수로 봄), 범위 밖은 out_of_range
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v != int(v):
+                return "not_integer:night_hold_s"
+            if not lo <= v <= hi:
+                return "out_of_range:night_hold_s"
+        elif k in ("night_on_lux", "night_off_lux"):   # 앱(CamConfig.dbl)처럼: 숫자가 아니면 not_number
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                return f"not_number:{k}"
+            if not lo <= v <= hi:
+                return f"out_of_range:{k}"
         elif k == "focus_af":
             if v not in FOCUS_AF:
                 return "bad_focus_af"
@@ -279,7 +306,8 @@ class FakeCamera:
                 "lq_used_bytes": lq_used, "hq_used_bytes": sum(e["bytes"] for e in self.hq.values()),
                 "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
-                "lq_fps": 30.0, "hq_fps": 30.0, "camera_running": True,
+                **self.night_status(),
+                "camera_running": True,
                 "app_version": self.app_version, "build_date": SIM_BUILD_DATE, "device_model": "Sim",
                 **({"start_reason": START_REASON, "last_auto_start": AUTO_START, "last_crash": CRASH}
                    if START_REASON else {}),
@@ -302,6 +330,39 @@ class FakeCamera:
                 "lens_id": want if have and want else default,
                 "zoom": self.config.get("zoom", 1.0) if have else 1.0, "lens_missing": not have,
                 **self.focus_status(lens)}
+
+    def night_status(self, settle: bool = False) -> dict:
+        """IFC-05 야간 모드. 상태 fps 는 설정 값 그대로, 실제 프레임(lq_fps·hq_fps·night_fps_range)만 낮아진다."""
+        cfg, now = self.config, time.monotonic()
+        mode = cfg.get("night_mode", "off")
+        n = self.__dict__.setdefault("night", {"active": False, "since": None})
+        if mode == "off":
+            n.update(active=False, since=None)
+            reason = "off"
+        elif mode == "on":
+            n.update(active=True, since=None)
+            reason = "manual"
+        elif not SIM_LUX_SENSOR or SIM_LUX is None:
+            n.update(active=False, since=None)
+            reason = "no_sensor" if not SIM_LUX_SENSOR else "auto"
+        else:
+            reason = "auto"
+            want = SIM_LUX <= cfg["night_on_lux"] if not n["active"] else not SIM_LUX >= cfg["night_off_lux"]
+            if want == n["active"]:
+                n["since"] = None
+            elif settle or (n["since"] is not None and now - n["since"] >= cfg["night_hold_s"]):
+                n.update(active=want, since=None)
+            elif n["since"] is None:
+                n["since"] = now
+        fps = float(cfg["fps"])
+        lo = float(min(NIGHT_MIN_FPS, fps)) if n["active"] else fps
+        real = round(max(lo, min(fps, 12.0)), 1) if n["active"] else fps
+        enc = lambda bps: {"kbps": round(bps / 1000), "kbit_per_frame": round(bps / 1000 / real, 1),
+                           "key_max_ms": 1100 if n["active"] else 1000}
+        return {"enc_diag": {"lq": enc(cfg["lq_bitrate"]), "hq": enc(cfg["hq_bitrate"])},
+                "night_active": n["active"], "night_reason": reason,
+                "night_lux": round(SIM_LUX, 1) if SIM_LUX_SENSOR and SIM_LUX is not None else None,
+                "night_fps_range": [int(lo), int(fps)], "lq_fps": real, "hq_fps": real}
 
     def noise_status(self, lens: dict | None) -> dict:
         """IFC-05 노이즈 제거: 실제로 쓰는 값(렌즈가 지원하지 않으면 auto)과 지금 렌즈가 지원하는 값."""
@@ -562,6 +623,10 @@ def make_handler(cam: FakeCamera, token: str):
                 err = config_error(body)
                 if err:
                     return self.send_json(400, {"ok": False, "error": err})
+                on = body.get("night_on_lux", cam.config.get("night_on_lux", 5))
+                off = body.get("night_off_lux", cam.config.get("night_off_lux", 15))
+                if not off > on:
+                    return self.send_json(400, {"ok": False, "error": "night_lux_order"})
                 if "lens_id" in body and not LENSES_READY:
                     return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})
                 if "lens_id" in body and body["lens_id"] != cam.config.get("lens_id") and "zoom" not in body:
@@ -583,6 +648,12 @@ def make_handler(cam: FakeCamera, token: str):
                         cam.config[k] = v
                 if "noise_mode" in body:
                     print(f"[sim] 노이즈 제거 = {cam.config['noise_mode']}")
+                    cam.publish("status", cam.status())
+                if "night_hold_s" in body:
+                    cam.config["night_hold_s"] = int(body["night_hold_s"])   # 30.0 → 30(앱도 정수로 저장)
+                if any(k.startswith("night_") for k in body):
+                    print(f"[sim] 야간 모드 = {cam.config['night_mode']} (켬 {cam.config['night_on_lux']} lux 이하,"
+                          f" 끔 {cam.config['night_off_lux']} lux 이상, {cam.config['night_hold_s']}초 유지)")
                     cam.publish("status", cam.status())
                 if any(k.startswith("focus_") for k in body):
                     cam.af_trigger_ms = int(time.time() * 1000)   # 지점을 바꾸면 다시 훑는다(once)
@@ -633,6 +704,15 @@ def make_handler(cam: FakeCamera, token: str):
                 print(f"[sim] 공기계 자세: 똑바로 보려면 {UPRIGHT}° 돌림")
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"rotation": UPRIGHT})
+            if path == "/sim/lux" and isinstance(body, dict) and (
+                    body.get("lux") is None or (isinstance(body.get("lux"), (int, float)) and body["lux"] >= 0)):
+                global SIM_LUX, SIM_LUX_SENSOR
+                SIM_LUX = None if body.get("lux") is None else float(body["lux"])
+                SIM_LUX_SENSOR = body.get("sensor", True) is not False
+                st = {**cam.status(), **cam.night_status(settle=body.get("settle") is True)}
+                print(f"[sim] 밝기 = {SIM_LUX} lux{'' if SIM_LUX_SENSOR else ' (센서 없음)'}, 야간 {'켬' if st['night_active'] else '끔'}")
+                cam.publish("status", st)
+                return self.send_json(200, {"lux": SIM_LUX, "night_active": st["night_active"]})
             if path == "/sim/auto-start" and isinstance(body, dict) and body.get("case") in ("ok", "blocked", None):
                 # ok: 업데이트 뒤 자동 시작 성공 / blocked: "다른 앱 위에 표시" 권한이 없어 막혀 사람이 켬
                 global AUTO_START, CRASH, START_REASON

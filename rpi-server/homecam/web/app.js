@@ -987,6 +987,7 @@ async function pollState() {
     webBuild.check(s.web_build);
     if (s.view) viewRot.apply(s.view);
     focusPick.sync(s.camera || {});
+    nightLux.update(s.camera);
     setDot("dot-cam", s.camera_ok === true ? "ok" : s.camera_ok === false ? "bad" : "");
     setDot("dot-motion", s.motion === "active" ? "motion" : "ok");
     setDot("dot-sound", s.sound === "detected" ? "sound" : "ok");
@@ -1312,6 +1313,35 @@ function noiseText(c) {
   if (!mode && !real) return null;
   return real ? `${mode || "-"}(카메라 실제: ${real})` : mode;
 }
+// 야간 모드(IFC-05 night_*): "켜짐(자동) · 1.2 lux · 프레임 10~30". 옛 앱(night_active 없음)이면 줄을 감춘다
+const NIGHT_REASON = { off: "", manual: "항상", auto: "자동", no_sensor: "조도 센서 없음" };
+function nightText(c) {
+  if (typeof c.night_active !== "boolean") return null;
+  const why = Object.prototype.hasOwnProperty.call(NIGHT_REASON, c.night_reason) ? NIGHT_REASON[c.night_reason] : "";
+  const out = [`${c.night_active ? "켜짐" : "꺼짐"}${why ? `(${why})` : ""}`];
+  if (typeof c.night_lux === "number" && Number.isFinite(c.night_lux) && c.night_lux >= 0) out.push(`${+c.night_lux.toFixed(1)} lux`);
+  const r = c.night_fps_range;
+  if (Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === "number" && Number.isFinite(x) && x > 0) && r[0] !== r[1])
+    out.push(`프레임 ${+r[0].toFixed(1)}~${+r[1].toFixed(1)}`);
+  return out.join(" · ");
+}
+// 인코더 실제 출력(IFC-05 enc_diag, 지난 10초): "480 / 3900 kbps · 프레임당 16 / 130 kbit · 키프레임 최대 1.0 / 1.0초".
+// 고화질이 꺼져 있으면 그쪽은 "-". 형이 틀린 값은 "-", 둘 다 없으면(옛 앱, 카메라 꺼짐) 줄을 감춘다
+function encText(c) {
+  const d = c.enc_diag;
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  const side = (k) => (d[k] && typeof d[k] === "object" && !Array.isArray(d[k]) ? d[k] : null);
+  const lq = side("lq"), hq = side("hq");
+  if (!lq && !hq) return null;
+  const num = (o, k, f) => {
+    const v = o?.[k];
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? f(v) : "-";
+  };
+  const pair = (k, f) => `${num(lq, k, f)} / ${num(hq, k, f)}`;
+  return [`${pair("kbps", (v) => String(Math.round(v)))} kbps`,
+          `프레임당 ${pair("kbit_per_frame", (v) => String(+v.toFixed(1)))} kbit`,
+          `키프레임 최대 ${pair("key_max_ms", (v) => (v / 1000).toFixed(1))}초`].join(" · ");
+}
 // 초점(IFC-05 focus_*). 필드가 없는 옛 앱이면 줄을 감춘다
 const FOCUS_MODE = { auto: "자동", point: "지점 지정", far: "먼 곳" };
 const FOCUS_STATE = {
@@ -1359,6 +1389,8 @@ function renderStatus(s, sys) {
       ["프레임(저화질 / 고화질)", c.lq_fps != null ? `${c.lq_fps} / ${c.hq_fps ?? "-"}` : null],
       opt("노출", exposureText(c)),
       opt("노이즈 제거", noiseText(c)),
+      opt("야간 모드", nightText(c)),
+      opt("인코더(저화질 / 고화질)", encText(c)),
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
@@ -1641,6 +1673,16 @@ const SETTINGS = [
       options: NOISE_MODE,
       note: "강하게는 어두운 곳의 색 노이즈를 줄이지만 세부가 뭉개지거나 프레임이 떨어질 수 있음" }],
   ]],
+  // 야간 모드(IFC-07 night_*). 공기계 조도 센서로 켜고 끈다. 밝기·유지 시간은 "자동"일 때만 고른다.
+  // 끄는 밝기는 켜는 밝기보다 큰 값만(공기계도 아니면 400 night_lux_order). 옛 앱이면 묶음이 나오지 않는다
+  ["야간 모드", [
+    ["야간 모드", { str: "night_mode", def: "off",
+      options: { off: "끄기", on: "항상 켜기", auto: "자동 (공기계 조도 센서)" } }],
+    ["켜는 밝기 (이하가 이어지면)", one("night_on_lux", 5, [0.5, 1, 2, 3, 5, 10, 20, 50], (v) => `${v} lux`)],
+    ["끄는 밝기 (이상이 이어지면)", one("night_off_lux", 15, [2, 3, 5, 10, 15, 30, 50, 100], (v) => `${v} lux`,
+      (v, c) => typeof c.nightOn !== "number" || v > c.nightOn)],
+    ["유지 시간", one("night_hold_s", 30, [10, 30, 60, 300], secText)],
+  ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],
     ["움직임 민감도", one("motion_sensitivity", 50, [10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
@@ -1840,6 +1882,7 @@ function camMismatch(cam, cfg) {
     if (typeof w === "number" && typeof h === "number" && typeof cw === "number" && (w !== cw || h !== ch))
       out.push(`${name}: 설정 ${cw}×${ch} → 실제 ${w}×${h}`);
   }
+  // 야간 모드(가변 프레임)에서도 상태 fps 는 설정한 위쪽 값 그대로다. 실제로 낮아진 프레임(lq_fps·night_fps_range)은 보지 않는다
   if (typeof cam.fps === "number" && typeof cfg.fps === "number" && cam.fps !== cfg.fps)
     out.push(`프레임: 설정 ${cfg.fps} fps → 실제 ${cam.fps} fps`);
   if (cam.lens_missing === true) {
@@ -1915,6 +1958,43 @@ function updateSaveBar(msg) {
   save.textContent = n ? `저장 (${n})` : "저장";
   $("settings-note").textContent = msg ?? (n ? `바꾼 값 ${n}개 · 저장을 눌러야 적용됩니다` : SAVE_HINT);
 }
+// 야간 모드 묶음: 밝기·유지 시간은 "자동"일 때만 고를 수 있다. 켜는 밝기를 바꾸면 끄는 밝기 목록을 다시 만들고,
+// 고른 끄는 밝기가 켜는 밝기 이하가 되면 칸 아래에 알리고 저장을 막는다(공기계도 400 night_lux_order)
+const nightForm = {
+  bad: false,
+  sel(form, p) { return form.querySelector(`select[data-paths='${JSON.stringify([p])}']`); },
+  refresh(form, ctx) {
+    const mode = form.querySelector('select[data-path="night_mode"]');
+    const on = this.sel(form, "night_on_lux"), off = this.sel(form, "night_off_lux");
+    this.bad = false;
+    if (!mode || !on || !off) return;
+    ctx.nightOn = JSON.parse(on.value)[0];
+    const spec = SETTINGS.find(([t]) => t === "야간 모드")[1].find(([, b]) => b.paths?.[0] === "night_off_lux")[1];
+    const nu = choiceSelect(spec, ctx, JSON.parse(off.value));
+    off.replaceWith(nu);
+    const auto = mode.value === "auto";
+    for (const p of ["night_on_lux", "night_off_lux", "night_hold_s"]) {
+      const s = this.sel(form, p);
+      if (s) { s.disabled = !auto; s.closest(".field")?.classList.toggle("off", !auto); }
+    }
+    this.bad = !(JSON.parse(nu.value)[0] > ctx.nightOn);
+    const warn = $("night-order");
+    if (warn) warn.hidden = !this.bad;
+  },
+};
+// 설정 탭 야간 모드 묶음 위: 공기계가 잰 밝기(1초마다 /api/state 로 갱신. 공기계는 10초마다 알린다)
+const nightLux = {
+  update(c) {
+    const el = $("night-lux-now");
+    if (!el || !c) return;
+    el.textContent = nightLuxText(c);
+  },
+};
+function nightLuxText(c) {
+  if (c.night_reason === "no_sensor") return "이 공기계에서는 조도 센서를 쓸 수 없습니다";
+  const lux = typeof c.night_lux === "number" && Number.isFinite(c.night_lux) && c.night_lux >= 0 ? c.night_lux : null;
+  return `지금 이 공기계가 잰 밝기: ${lux == null ? "모름" : `${+lux.toFixed(1)} lux`}`;
+}
 async function loadSettings() {
   const form = $("settings-form");
   $("settings-save").disabled = true; $("settings-save").textContent = "저장";
@@ -1964,9 +2044,15 @@ async function loadSettings() {
       old.replaceWith(nu);
     }
   };
+  ctx.nightOn = settingsData.night_on_lux;   // 끄는 밝기 목록은 켜는 밝기보다 큰 값만
   for (const [title, fields] of SETTINGS) {
     const fs = document.createElement("fieldset"), lg = document.createElement("legend");
     lg.textContent = title; fs.append(lg);
+    if (title === "야간 모드" && settingsData.night_mode !== undefined) {
+      const now = document.createElement("p"); now.className = "night-now"; now.id = "night-lux-now";
+      now.setAttribute("role", "status");
+      fs.append(now);
+    }
     const card = document.createElement("div"); card.className = "card"; card.style.margin = "0 16px"; card.append(fs);
     for (const [a, b, invert] of fields) {
       let label, input;
@@ -1997,22 +2083,38 @@ async function loadSettings() {
       row.append(span, input); fs.append(row);
       if (typeof b !== "string") {
         if (b.caps) capRows.push({ spec: b, row });
-        if (b.str) {
+        if (b.str && b.modes) {
           const r = { spec: b, input };
           strRows.push(r); fillStr(r);
+        }
+        if (b.str && b.note) {
           const p = document.createElement("p"); p.className = "note";
           const now = b.str === "noise_mode" ? ctx.noise_now : null;
-          p.textContent = b.note + ". 렌즈가 지원하지 않는 값은 자동으로 동작합니다"
+          p.textContent = b.note + (b.modes ? ". 렌즈가 지원하지 않는 값은 자동으로 동작합니다" : "")
             + (now && now !== settingsData[b.str] ? ` · 지금 실제로 쓰는 값: ${b.options[now] || now}` : "");
           fs.append(p);
         }
       }
     }
+    if (fs.querySelector(".field") === null) continue;   // 공기계 앱이 이 묶음의 값을 하나도 모름(옛 앱)
+    if (title === "야간 모드") {
+      const warn = document.createElement("p"); warn.className = "note warn"; warn.id = "night-order"; warn.hidden = true;
+      warn.textContent = "끄는 밝기는 켜는 밝기보다 커야 합니다. 끄는 밝기를 다시 고르세요(이대로는 저장되지 않음)";
+      const what = document.createElement("p"); what.className = "note";
+      what.textContent = "어두우면 프레임을 낮춰 빛을 더 받고 노이즈 제거를 강하게 합니다. 움직임이 더 번질 수 있습니다";
+      const ref = document.createElement("p"); ref.className = "note";
+      ref.textContent = "대략 1 이하는 거의 깜깜한 방, 1~5는 수면등, 10~50은 어두운 조명, 100 이상은 보통 실내등입니다. "
+        + "센서는 보통 화면 쪽에 있어 놓는 방향과 기종에 따라 값이 다르니, 위에 보이는 값을 보고 공기계마다 맞추세요";
+      fs.append(warn, what, ref);
+    }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
+  nightForm.refresh(form, ctx);
+  nightLux.update(lastState?.camera);
   onLensChange = (l) => { setLens(l); refreshCaps(); strRows.forEach(fillStr); updateSaveBar(); };
   form.onchange = (e) => {
     if (e.target.dataset.paths && /_(width|height)/.test(e.target.dataset.paths)) refreshCaps();
+    if (e.target.dataset.path === "night_mode" || /night_on_lux/.test(e.target.dataset.paths || "")) nightForm.refresh(form, ctx);
     updateSaveBar();
   };
   updateSaveBar();
@@ -2023,6 +2125,7 @@ $("settings-save").addEventListener("click", async () => {
   if (!settingsData) return;
   const out = { version: settingsData.version, ...settingsChanges() };
   if (Object.keys(out).length === 1) return updateSaveBar();
+  if (nightForm.bad) return updateSaveBar("야간 모드: 끄는 밝기를 켜는 밝기보다 크게 고른 뒤 저장하세요");
   updateSaveBar("저장 중…"); $("settings-save").disabled = true;
   const restart = ["lens_id", "hq_width", "hq_height", "lq_width", "lq_height", "fps", "hq_bitrate", "lq_bitrate"].some((k) => k in out);
   try {
@@ -2033,6 +2136,7 @@ $("settings-save").addEventListener("click", async () => {
     updateSaveBar(e.message === "login" ? "" : e.status === 409
       ? "다른 곳에서 먼저 바꿨습니다. 다시 읽기를 누른 뒤 저장하세요"
       : e.code === "lenses_not_ready" ? "공기계가 렌즈를 시험하는 중입니다. 잠시 뒤 다시 저장하세요"
+      : e.code === "night_lux_order" ? "야간 모드: 끄는 밝기는 켜는 밝기보다 커야 합니다"
       : e.elevate ? "관리자 시간이 끝나 저장하지 못했습니다. 관리자 암호를 다시 넣은 뒤 저장하세요(고친 값은 남아 있음)"
       : `저장하지 못했습니다: ${e.code || e.message}`);
   }
