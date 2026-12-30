@@ -142,3 +142,94 @@ object StreamCrop {
         }
     }
 }
+
+/**
+ * 호흡 측정이 왜 MOVING인지 숫자로 모은다(IFC-05 `breath_diag`). [windowMs]마다 끊어 앞 구간 값을 보여 준다.
+ * 영상과 좌표는 넣지 않는다. 분석 스레드 하나에서만 부른다([last]는 어디서나 읽음).
+ */
+class BreathDiag(private val windowMs: Long = 10_000) {
+    @Volatile var last: org.json.JSONObject? = null
+        private set
+    private var start = Long.MIN_VALUE
+    private var steps = 0
+    private var tracked = 0
+    private var pointsSum = 0L
+    private var trackedSum = 0L
+    private var movedSum = 0L
+    private var movedMax = 0
+    private var lostSum = 0L
+    private var lostMax = 0
+    private var commonMax = 0f
+    private var limit = 0
+    private var moving = 0
+    private val by = LinkedHashMap<String, Int>()
+    private var lumaSum = 0.0
+    private var lumaMin = Float.MAX_VALUE
+    private var bucketFrames = 0L
+    private var frames = 0
+
+    /** 분석에 넣은 프레임 하나(실제 fps를 센다) */
+    fun onFrame() { frames++ }
+
+    /**
+     * 0.1초 분석 한 번의 결과와 판정 재료
+     * @param luma 그 묶음의 평균 휘도(0~255), [bucketN] 묶은 프레임 수
+     */
+    fun add(r: BreathEstimator.Result, m: BreathEstimator.MotionStat?, luma: Float = 0f, bucketN: Int = 0) {
+        steps++
+        lumaSum += luma
+        if (luma < lumaMin) lumaMin = luma
+        bucketFrames += bucketN
+        if (r.state == BreathEstimator.State.MOVING) moving++
+        if (m == null) return
+        m.cause?.let { by[it] = (by[it] ?: 0) + 1 }
+        if (m.cause == "few_points") return
+        tracked++
+        pointsSum += m.points
+        trackedSum += m.tracked
+        movedSum += m.moved; if (m.moved > movedMax) movedMax = m.moved
+        lostSum += m.lost; if (m.lost > lostMax) lostMax = m.lost
+        if (m.commonPx > commonMax) commonMax = m.commonPx
+        limit = m.limit
+    }
+
+    fun roll(nowMs: Long) {
+        if (start == Long.MIN_VALUE) { start = nowMs; return }
+        if (nowMs - start < windowMs) return
+        fun avg(s: Long) = if (tracked > 0) Math.round(s * 10.0 / tracked) / 10.0 else 0.0
+        val span = nowMs - start
+        last = org.json.JSONObject().apply {
+            put("steps", steps)
+            put("fps", Math.round(frames * 10_000.0 / span) / 10.0)
+            put("bucket_frames_avg", if (steps > 0) Math.round(bucketFrames * 10.0 / steps) / 10.0 else 0.0)
+            put("luma_avg", if (steps > 0) Math.round(lumaSum * 10 / steps) / 10.0 else JSONObject.NULL)
+            put("luma_min", if (steps > 0) Math.round(lumaMin * 10.0) / 10.0 else JSONObject.NULL)
+            put("moving_steps", moving)
+            put("points_avg", avg(pointsSum))
+            put("tracked_avg", avg(trackedSum))
+            put("moved_avg", avg(movedSum)); put("moved_max", movedMax)
+            put("lost_avg", avg(lostSum)); put("lost_max", lostMax)
+            put("common_px_max", Math.round(commonMax * 100) / 100.0)
+            put("limit", limit)
+            put("moving_by", org.json.JSONObject().apply {
+                for (k in CAUSES) put(k, by[k] ?: 0)
+            })
+        }
+        start = nowMs
+        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0
+        lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; by.clear()
+        lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
+    }
+
+    fun clear() {
+        lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
+        last = null
+        start = Long.MIN_VALUE
+        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0
+        lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; limit = 0; by.clear()
+    }
+
+    companion object {
+        val CAUSES = listOf("moved", "lost", "common", "few_points", "detector")
+    }
+}

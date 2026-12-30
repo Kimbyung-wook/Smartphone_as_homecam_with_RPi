@@ -143,7 +143,7 @@ flowchart LR
   | `state` | `WARMUP`(모으는 중, 최소 15초), `MEASURING`(주기가 뚜렷함), `MOVING`(뒤척임·큰 흔들림), `NO_SIGNAL`(잴 수 없음. 호흡이 없다는 뜻이 아님), `OFF`(끔) |
   | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null |
   | `confidence` | 0~1. 주기가 얼마나 뚜렷한지이며 호흡이 맞을 확률이 아니다 |
-  | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`. `MEASURING`이면 null |
+  | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`, `unstable_features`(점이 잡음에 흔들려 믿고 따라갈 수 없음), `too_dark`(같은 까닭인데 평균 휘도가 40 미만). `MEASURING`이면 null |
   | `region` | 고른 점을 감싼 영역 [x, y, w, h]. 없으면 null |
   | `points` | 고른 특징점 [x, y]. 점수가 높은 순으로 최대 40개. `WARMUP`(`confirming`)에도 올 수 있다. 없으면 빈 배열 |
   | `vectors` | `points`와 같은 순서의 [dx, dy]. 고른 점이 함께 오르내리는 방향과 상대 크기(가장 큰 점이 길이 1). `MEASURING`에서만 있고 다른 상태에서는 빈 배열 |
@@ -294,6 +294,26 @@ flowchart LR
   - `breath_busy_pct`: 호흡 분석 스레드가 일한 시간 비율(%). 앞 10초 구간
   - `breath_frames`, `breath_skipped`: 앞 10초 동안 분석에 넣은 프레임 수, 밀려서 건너뛴 프레임 수. `breath_skipped_total`: 켠 뒤 건너뛴 프레임 수
     - 분석이 밀리면 호흡 분석만 프레임을 건너뛴다. 실시간 영상·녹화·감지는 영향을 받지 않는다(호흡 분석은 낮은 우선순위 스레드)
+  - `breath_diag`: 왜 `MOVING`인지 보는 숫자. 앞 10초 구간(0.1초 분석마다 한 번씩 센 것). 영상·좌표는 넣지 않는다. 아직 없으면 null
+    ```json
+    {"steps": 100, "fps": 10.0, "bucket_frames_avg": 1.0, "luma_avg": 18.2, "luma_min": 17.5,
+     "moving_steps": 97, "points_avg": 300.0, "tracked_avg": 289.4, "moved_avg": 0.0, "moved_max": 0,
+     "lost_avg": 9.8, "lost_max": 16, "common_px_max": 0.05, "limit": 9,
+     "moving_by": {"moved": 60, "lost": 0, "common": 0, "few_points": 0, "detector": 5}}
+    ```
+    - `fps`: 호흡 분석에 실제로 넣은 초당 프레임 수(야간 모드에서 내려감). `bucket_frames_avg`: 0.1초 묶음 하나에 든 프레임 수 평균(1이면 평균 내는 효과가 없음)
+    - `luma_avg`, `luma_min`: 0.1초 묶음의 평균 휘도(0~255)의 평균·최저. 어두운 방 진단용
+    - `steps`: 0.1초 분석 횟수, `moving_steps`: 그중 결과가 `MOVING`인 횟수(움직임 뒤 2초 기다리는 동안 포함)
+    - `points_avg`, `tracked_avg`: 추적 중인 점 수, 그중 이번에 따라간 점 수의 평균
+    - `moved_avg`, `moved_max`: 0.1초 사이 1.5px보다 많이 움직인 점 수. `lost_avg`, `lost_max`: 0.1초 사이 새로 놓친 점 수
+    - `common_px_max`: 0.1초 사이 화면 전체가 함께 움직인 양(px)의 최대
+    - `limit`: 움직인 점이 이 수 이상이면 움직임(추적 점의 3%, 최소 3)
+    - `moving_by`: `MOVING`을 새로 일으킨 까닭별 횟수
+      - `moved`: 움직인 점이 `limit` 이상
+      - `lost`: 늘 0(놓친 점으로는 `MOVING`을 만들지 않는다. 어두운 방의 잡음에서는 가만히 있어도 0.1초마다 점의 25% 넘게 놓쳤다 다시 찾기 때문. 사용자 승인 2026-12-30). 키는 남겨 둔다
+      - `common`: 공통 이동이 4.5px 초과
+      - `few_points`: 따라간 점이 12개 미만
+      - `detector`: 기존 움직임 감지(IFC-07 `breath_*` 참고)
   - `breath_stabilization_off`: 호흡 측정 때문에 끈 손떨림 보정(`video`, `optical`). 끄지 않았거나 렌즈가 지원하지 않으면 빈 배열
 - `breath_view`: 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq": [x, y, w, h], "hq": […]}(그 영상 기준 0~1). `stream_fov`에서 계산한 값이다. 영상 밖으로 잘린 쪽은 0~1을 벗어난다. 카메라가 꺼져 있으면 null
   - S21U 주 카메라(추정): lq [0, −0.0625, 1, 1.125], hq [0, −0.1667, 1, 1.3333]
@@ -409,6 +429,14 @@ flowchart LR
     - 손떨림 보정(CONTROL_VIDEO_STABILIZATION_MODE, LENS_OPTICAL_STABILIZATION_MODE)을 지원하는 렌즈에서 끈다. 보정이 화면을 움직이면 호흡과 섞이기 때문이다. 끄면 템플릿 기본값으로 돌린다. 실제로 끈 것은 IFC-05 `breath_stabilization_off`
     - 노출은 고정하지 않는다(야간 모드와 충돌하지 않게)
   - 줌, 렌즈, 초점, 회전, 야간 전환, 손떨림 보정 변경, 촬영 다시 시작 때 처음부터 다시 잰다(최소 15초 `WARMUP`)
+  - 기존 움직임 감지와 함께 쓰기(사용자 요청)
+    - 공기계의 움직임 감지가 그때그때 움직임이라고 보는 동안(약 0.1초마다 판정) 호흡 측정도 `MOVING`으로 멈춘다. RPi의 30초 유지와는 관계없다
+    - 끝나면 추정기의 원래 규칙대로 2초 조용한 뒤 처음부터 다시 잰다
+    - 감지 구역(`motion_zones`)과 민감도(`motion_sensitivity`)가 그대로 적용된다. 구역 밖의 움직임으로는 멈추지 않는다
+    - 움직임 감지가 꺼져 있으면(`motion_enabled` false) 같은 판정을 호흡용으로만 따로 돌린다. 감지 이벤트, 녹화, 알림은 만들지 않는다. 민감도는 설정값, 구역은 화면 전체
+    - 야간 전환 뒤 3초 동안은 감지를 쉬므로 이 연결도 쉰다. 그때는 야간 전환 때문에 어차피 처음부터 다시 잰다
+    - 조명이 바뀌어 화면 대부분이 바뀌면 기존 감지는 움직임으로 보지 않는다(배경만 다시 잡음)
+    - 추정기 자체 판정은 그대로 둔다. 기존 감지는 작은 몸 움직임을 놓칠 수 있어서다
   - `breath_roi`를 바꾸면 처음부터 다시 잰다
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
   - 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:breath_enabled`
@@ -611,6 +639,9 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-30 | 호흡: 움직임 감지가 꺼져 있어도 호흡 측정이 켜져 있으면 기존 움직임 판정을 호흡용으로만 돌림(이벤트·녹화·알림 없음, 구역은 화면 전체) |
+| 2026-12-30 | 호흡 움직임 판정: 놓친 점으로는 `MOVING`을 만들지 않고, 점을 다시 고른 직후 놓친 점은 뺌. 점을 믿고 따라갈 수 없으면 `NO_SIGNAL`(`unstable_features`, `too_dark`). IFC-05 `breath_diag`에 `fps`·`bucket_frames_avg`·`luma_avg`·`luma_min` 추가(S21U 어두운 방에서 MOVING이 끝나지 않음, 사용자 승인) |
+| 2026-12-30 | 호흡: 기존 움직임 감지가 움직임으로 보는 동안 `MOVING`(사용자 요청), IFC-05 `breath_diag`(MOVING 까닭 진단, PM 요청) |
 | 2026-12-30 | 호흡수 추정 시험판(PM 요청): IFC-07 `breath_enabled`(기본 끔)·`breath_roi`, SSE `breath`(호흡 메시지, RPi 담당과 공통 계약), IFC-05 `breath_*`·`breath_view`·`stream_fov` 추가. 호흡 `wave.end_media_us`(RPi 요청) |
 | 2026-12-29 | IFC-07 `night_source`(야간 모드 밝기 소스 camera·sensor, 기본 camera, 사용자 요청) 추가. IFC-05 `night_source`는 고른 소스, `night_lux`는 고른 소스의 값으로 바꾸고 `night_camera_lux` 추가, `night_sensor_lux`는 화면이 꺼져도 새 이벤트면 냄. sensor는 wake-up 조도 센서 우선, 화면 꺼짐·켜짐에 값을 지우고 다시 등록. 화면이 바뀌기 전에 잰 이벤트는 버리고, 화면이 꺼진 동안은 서로 다른 값 두 개가 와야 유효(PM 검토) |
 | 2026-12-29 | 야간 모드 판단을 조도 센서에서 카메라 추정 장면 밝기로 바꿈(S21U 실기에서 화면이 꺼지면 조도 값이 멈춤). IFC-05 `night_lux` 뜻 바꿈, `night_source`·`night_sensor_lux` 추가, `no_sensor` 뜻 바꿈, 밝기가 크게 바뀌면 상태를 바로 보냄(PM 요청) |

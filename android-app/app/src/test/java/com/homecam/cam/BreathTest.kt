@@ -1,6 +1,7 @@
 package com.homecam.cam
 
 import com.homecam.cam.core.BreathEstimator
+import com.homecam.cam.core.BreathDiag
 import com.homecam.cam.core.BreathLoad
 import com.homecam.cam.core.BreathReport
 import com.homecam.cam.core.StreamCrop
@@ -60,9 +61,14 @@ private class Scene(
     seed: Long = 1,
     /** 화면 위치(x, y px)마다 카메라 흔들림이 보이는 배율. 가까운 곳이 더 크게 움직인다(원근). null이면 어디나 1 */
     val depth: ((Float, Float) -> Float)? = null,
+    /** 기기 잡음 제거 세기(0~1, 시각마다). 3x3 평균과 섞는다. null이면 없음 */
+    val smooth: ((Double) -> Double)? = null,
+    /** 가슴·배 타원을 위에서부터 덮는 이불의 비율(타원 높이 기준 0~1, 시각마다). 이불은 움직이지 않는다 */
+    val cover: ((Double) -> Double)? = null,
 ) {
     private val bed = Texture(seed, contrast)
     private val cloth = Texture(seed + 100, contrast * 0.6f)
+    private val blanket = Texture(seed + 200, contrast * 0.8f)
     private val rnd = Random(seed)
 
     fun frame(t: Double): ByteArray {
@@ -72,6 +78,7 @@ private class Scene(
         val c = chest?.invoke(t)?.toFloat() ?: 0f
         val b = bodyShift(t).toFloat()
         val g = light(t)
+        val cov = cover?.invoke(t)?.toFloat() ?: 0f
         val n0 = rnd.nextInt(MASK)
         for (y in 0 until H) for (x in 0 until W) {
             val k = depth?.invoke(x.toFloat(), y.toFloat()) ?: 1f
@@ -81,8 +88,19 @@ private class Scene(
             val ey = (sy - 120) / 45
             val r = ex * ex + ey * ey
             // 가운데가 가장 크게 움직이고 가장자리로 갈수록 작다
-            val v = if (chest != null && r < 1f) cloth.at(sx - b, sy - c * exp(-r)) else bed.at(sx, sy)
+            val v = if (chest != null && r < 1f && ey < -1f + 2f * cov) blanket.at(sx, sy)
+            else if (chest != null && r < 1f) cloth.at(sx - b, sy - c * exp(-r)) else bed.at(sx, sy)
             out[y * W + x] = (v * g + GAUSS[(n0 + y * W + x) and MASK] * noise).toInt().coerceIn(0, 255).toByte()
+        }
+        val k = smooth?.invoke(t)?.toFloat() ?: 0f
+        if (k > 0f) {
+            val src = out.copyOf()
+            for (y in 1 until H - 1) for (x in 1 until W - 1) {
+                var s = 0
+                for (dy in -1..1) for (dx in -1..1) s += src[(y + dy) * W + x + dx].toInt() and 0xFF
+                val o = src[y * W + x].toInt() and 0xFF
+                out[y * W + x] = (o + (s / 9f - o) * k).toInt().coerceIn(0, 255).toByte()
+            }
         }
         return out
     }
@@ -276,6 +294,18 @@ class BreathSafetyTest {
      */
     @Test fun knownLimitLocalRhythmLooksLikeBreathing() {
         assertEquals(State.MEASURING, Scene(wave(1.0, 1.0)).run(25.0).last().state)
+    }
+
+    /**
+     * 알려진 한계. 기기 잡음 제거가 1초마다 켜지고 꺼지면(0.5Hz) 빈 침대에서도 그 주기(분당 약 30회)로 숫자를 낸다.
+     * 화면 전체의 화질이 규칙적으로 바뀌면 점 위치가 조금씩 같이 흔들리기 때문으로 본다. 실제 카메라가 이렇게 규칙적으로 바꾸는지는 모른다.
+     * 이 시험은 그 동작이 옳다는 뜻이 아니다. 구별하는 방법을 넣으면 기대값을 뒤집는다.
+     */
+    @Test fun knownLimitPeriodicDenoiseLooksLikeBreathing() {
+        val rs = Scene(noise = 6.0, smooth = { if ((it.toInt() % 2) == 0) 0.0 else 0.8 }).run(30.0)
+        val m = rs.filter { it.state == State.MEASURING }
+        assertTrue(describe(rs), m.isNotEmpty())
+        for (r in m) assertEquals(30.0, r.bpm!!, 3.0)
     }
 
     @Test fun darkOrFlatImageHasNoFeatures() {
@@ -539,5 +569,178 @@ class BreathReportTest {
         // 4:3 분석 영상은 720x480 저화질 안에서 위아래로 넘친다
         val v = StreamCrop.viewIn(StreamCrop.rect(4000, 3000, 640, 480), StreamCrop.rect(4000, 3000, 720, 480))
         assertEquals(0f, v[0], 1e-6f); assertEquals(-0.0625f, v[1], 1e-6f); assertEquals(1f, v[2], 1e-6f); assertEquals(1.125f, v[3], 1e-6f)
+    }
+}
+
+/**
+ * 움직임 판정(MOVING): 진단 숫자, 기존 움직임 감지 연결, 놓친 점과 움직인 점 나누기([BreathEstimator.Config.separateLost], 기본 켬).
+ * 실기(S21U) 첫 시험에서 가만히 있어도 MOVING이 나와, 그 원인을 합성 장면으로 재현한다
+ */
+class BreathMotionTest {
+    private class Run(val results: List<BreathEstimator.Result>, val stats: List<BreathEstimator.MotionStat>)
+
+    private fun run(scene: Scene, seconds: Double, est: BreathEstimator = BreathEstimator(), external: (Double) -> Boolean = { false }): Run {
+        val rs = ArrayList<BreathEstimator.Result>()
+        val ms = ArrayList<BreathEstimator.MotionStat>()
+        for (i in 0 until (seconds * 30).toInt()) {
+            val t = i / 30.0
+            val r = est.addFrame(scene.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong(), external(t)) ?: continue
+            rs += r
+            est.lastMotion?.let { ms += it }
+        }
+        return Run(rs, ms)
+    }
+
+    private val weakNoisy = { Scene(contrast = 4f, noise = 6.0) }
+    /** 옛 규칙(놓친 점도 움직임으로 셈). 실기 문제를 재현한 기록으로 남긴다 */
+    private fun old() = BreathEstimator(BreathEstimator.Config(separateLost = false))
+    private val dark = { Scene(contrast = 6f, noise = 10.0, light = { 0.4 }) }
+
+    /** 옛 규칙 재현: 약한 무늬에 잡음이 섞이면, 실제로 움직인 점은 없는데 0.1초마다 놓친 점이 문턱(300점의 3% = 9)을 넘는다 */
+    @Test fun noisyWeakTextureLooksMovingByLostPoints() {
+        val r = run(weakNoisy(), 15.0, old())
+        assertTrue(describe(r.results), r.results.count { it.state == State.MOVING } > r.results.size * 0.9)
+        assertTrue(r.stats.all { it.moved == 0 })
+        val causes = r.stats.mapNotNull { it.cause }.toSet()
+        assertEquals(setOf("lost"), causes)
+        assertEquals(9, r.stats.first { it.cause == "lost" }.limit)
+    }
+
+    /** 옛 규칙 재현: 어두워 무늬가 거의 없으면 고른 점을 처음부터 따라가지 못해 "점 부족"으로 MOVING이 이어진다 */
+    @Test fun darkSceneLooksMovingByFewPoints() {
+        val r = run(dark(), 10.0, old())
+        assertTrue(describe(r.results), r.results.count { it.state == State.MOVING } > r.results.size * 0.9)
+        assertEquals(setOf("few_points"), r.stats.mapNotNull { it.cause }.toSet())
+    }
+
+    /** 어두운 방(평균 휘도 약 18): 대비가 작고 잡음이 프레임마다 다르다. 야간 모드로 fps가 내려가면 0.1초 묶음에 한 장만 들어가 평균 효과도 없다 */
+    private fun darkRoom(fps: Double, noise: Double) = Scene(contrast = 25f, noise = noise, light = { 0.15 }) to fps
+
+    private fun runAt(sc: Pair<Scene, Double>, seconds: Double, est: BreathEstimator = BreathEstimator()): Run {
+        val (scene, fps) = sc
+        val rs = ArrayList<BreathEstimator.Result>()
+        val ms = ArrayList<BreathEstimator.MotionStat>()
+        for (i in 0 until (seconds * fps).toInt()) {
+            val t = i / fps
+            rs += est.addFrame(scene.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong()) ?: continue
+            est.lastMotion?.let { ms += it }
+        }
+        return Run(rs, ms)
+    }
+
+    private val darkRooms get() = listOf(darkRoom(30.0, 8.0) to "30fps", darkRoom(10.0, 4.0) to "10fps", darkRoom(15.0, 6.0) to "15fps", darkRoom(10.0, 8.0) to "10fps n8")
+
+    /**
+     * 옛 규칙 재현(S21U 실기와 같은 모양): 어두운 방에서는 가만히 있어도 MOVING이 끝나지 않는다.
+     * 점을 다시 고른 직후 첫 비교에서 점을 한꺼번에 많이 놓쳐(300점 중 70~180) MOVING → 다시 고름 → 또 놓침을 되풀이해, 2초 조용한 구간을 한 번도 채우지 못한다
+     */
+    @Test fun darkRoomStaysMoving() {
+        for ((sc, label) in darkRooms) {
+            val r = runAt(sc, 20.0, old())
+            assertTrue("$label ${describe(r.results)}", r.results.count { it.state == State.MOVING } > r.results.size * 0.9)
+            assertTrue(label, r.stats.all { it.moved == 0 })
+            assertTrue(label, r.stats.mapNotNull { it.cause }.all { it == "lost" || it == "few_points" })
+        }
+    }
+
+    /** 지금 규칙: 같은 어두운 방에서 MOVING이 없고 숫자도 내지 않는다. 따라갈 수 없을 만큼 어두우면 too_dark */
+    @Test fun proposalDarkRoomIsNoSignalNotMoving() {
+        for ((sc, label) in darkRooms) {
+            val rs = runAt(sc, 40.0, BreathEstimator(BreathEstimator.Config(separateLost = true))).results
+            assertTrue("$label ${describe(rs)}", rs.none { it.state == State.MOVING || it.state == State.MEASURING })
+            assertEquals(label, State.NO_SIGNAL, rs.last().state)
+        }
+        val rs = runAt(darkRoom(10.0, 8.0), 10.0, BreathEstimator(BreathEstimator.Config(separateLost = true))).results
+        assertEquals("too_dark", rs.last().reason)
+    }
+
+    /**
+     * 측정 중에 이불이 가슴·배의 위쪽 20%, 40%, 70%(타원 높이 기준)를 덮는다. 이불은 가만히 있다.
+     * - 덮이지 않은 곳도 숨이 멈추면: 옛 숫자가 6초 안에 사라진다([BreathSafetyTest.oldNumberDisappearsWhenMotionStops]와 같은 기준). 합성에서는 3초
+     * - 덮이지 않은 곳에서 숨이 이어지면: 계속 잰다
+     * 놓친 점으로는 MOVING을 만들지 않으므로, 덮는 순간 MOVING이 아니라 신호가 약해져 숫자가 사라진다
+     */
+    @Test fun blanketCoversPartOfChest() {
+        for (frac in listOf(0.2, 0.4, 0.7)) {
+            val stop = { t: Double -> if (t >= 26.0) 0.0 else 0.8 * sin(2 * PI * 0.75 * t) }
+            val rs = Scene(stop, cover = { if (it >= 26.0) frac else 0.0 }).run(45.0)
+            assertTrue("$frac ${describe(rs)}", rs.any { it.state == State.MEASURING && rs.sec(it) < 26 })
+            val left = rs.sec(rs.last { it.state == State.MEASURING }) - 26
+            assertTrue("$frac: 덮은 뒤 ${left}초 남음", left <= 6.0)
+            assertEquals(State.NO_SIGNAL, rs.last().state)
+            assertNull(rs.last().bpm)
+            val keep = Scene(wave(0.75, 0.8), cover = { if (it >= 26.0) frac else 0.0 }).run(45.0)
+            assertEquals("$frac", State.MEASURING, keep.last().state)
+            assertEquals(45.0, keep.last().bpm!!, 2.0)
+        }
+    }
+
+    @Test fun rollingOverIsMovedPointsNotLost() {
+        val shift = { t: Double -> ((t - 24) / 1.0).coerceIn(0.0, 1.0) * 25 }
+        val r = run(Scene(wave(0.7, 0.8), bodyShift = shift), 26.0)
+        val first = r.stats.first { it.cause != null }
+        assertEquals("moved", first.cause)
+        assertTrue("lost ${first.lost}", first.lost <= 3)
+        assertTrue("moved ${first.moved}", first.moved >= 2 * first.limit)
+    }
+
+    /** 지금 규칙: 놓친 점의 깜빡임과 따라가지 못하는 어두운 장면은 MOVING이 아니다. 뒤척임은 그대로 잡는다 */
+    @Test fun proposalSeparatesLostFromMoved() {
+        val p = { BreathEstimator(BreathEstimator.Config(separateLost = true)) }
+        val weak = run(weakNoisy(), 30.0, p())
+        assertTrue(describe(weak.results), weak.results.none { it.state == State.MOVING })
+        assertTrue(weak.results.none { it.state == State.MEASURING })
+        val d = run(dark(), 10.0, p())
+        assertTrue(describe(d.results), d.results.none { it.state == State.MOVING })
+        assertEquals("unstable_features", d.results.last().reason)
+        val shift = { t: Double -> ((t - 24) / 1.0).coerceIn(0.0, 1.0) * 25 }
+        val roll = run(Scene(wave(0.7, 0.8), bodyShift = shift), 52.0, p()).results
+        assertTrue(roll.any { it.state == State.MOVING && roll.sec(it) in 24.0..24.6 })
+        assertEquals(State.MEASURING, roll.last().state)
+        // 안전 시험 전체([BreathSafetyTest])는 기본값(지금 규칙)으로 돈다
+        assertTrue(run(Scene(seed = 2, noise = 3.0), 40.0, p()).results.none { it.state == State.MEASURING })
+        assertTrue(run(Scene(cameraX = wave(1.0, 1.5), cameraY = wave(1.0, 0.5)), 35.0, p()).results.none { it.state == State.MEASURING })
+    }
+
+    /** 기존 움직임 감지가 움직임이라고 본 구간은 MOVING. 그 구간이 끝나면 다시 잰다 */
+    @Test fun detectorMotionStopsMeasuring() {
+        val r = run(Scene(wave(0.7, 0.8)), 50.0, external = { it in 25.0..26.0 })
+        val rs = r.results
+        assertTrue(rs.any { it.state == State.MEASURING && rs.sec(it) < 25 })
+        val mv = rs.filter { it.state == State.MOVING }
+        assertTrue(describe(rs), mv.isNotEmpty())
+        assertTrue(rs.sec(mv.first()) in 25.0..25.2)
+        assertTrue(rs.none { it.state == State.MEASURING && rs.sec(it) in 25.0..40.0 })
+        assertEquals("detector", r.stats.first { it.cause != null }.cause)
+        assertEquals(State.MEASURING, rs.last().state)
+    }
+
+    @Test fun diagSummarizesWindow() {
+        val d = BreathDiag(windowMs = 10_000)
+        d.roll(0)
+        val mv = BreathEstimator.Result(0, State.MOVING, reason = "moving")
+        val ok = BreathEstimator.Result(0, State.WARMUP, reason = "collecting")
+        d.add(mv, BreathEstimator.MotionStat(300, 288, 0, 12, 0.1f, 9, "lost"), 20f, 3)
+        d.add(ok, BreathEstimator.MotionStat(300, 296, 2, 4, 0.5f, 9, null), 18f, 3)
+        d.add(mv, BreathEstimator.MotionStat(300, 0, 0, 0, 0f, 0, "few_points"), 16f, 1)
+        d.add(mv, null, 18f, 1)
+        repeat(150) { d.onFrame() }
+        d.roll(10_000)
+        val j = d.last!!
+        assertEquals(15.0, j.getDouble("fps"), 1e-9)
+        assertEquals(2.0, j.getDouble("bucket_frames_avg"), 1e-9)
+        assertEquals(18.0, j.getDouble("luma_avg"), 1e-9)
+        assertEquals(16.0, j.getDouble("luma_min"), 1e-9)
+        assertEquals(4, j.getInt("steps"))
+        assertEquals(3, j.getInt("moving_steps"))
+        assertEquals(300.0, j.getDouble("points_avg"), 1e-9)
+        assertEquals(292.0, j.getDouble("tracked_avg"), 1e-9)
+        assertEquals(1.0, j.getDouble("moved_avg"), 1e-9)
+        assertEquals(12, j.getInt("lost_max"))
+        assertEquals(8.0, j.getDouble("lost_avg"), 1e-9)
+        assertEquals(0.5, j.getDouble("common_px_max"), 1e-9)
+        assertEquals(9, j.getInt("limit"))
+        val by = j.getJSONObject("moving_by")
+        assertEquals(1, by.getInt("lost")); assertEquals(1, by.getInt("few_points")); assertEquals(0, by.getInt("detector"))
     }
 }

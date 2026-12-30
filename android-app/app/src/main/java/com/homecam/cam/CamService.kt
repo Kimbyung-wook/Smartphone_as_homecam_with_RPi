@@ -104,6 +104,8 @@ class CamService : Service(), CamBackend {
         private const val TICK_MS = 1_000L
         /** 움직임 분석 간격(µs). 30fps에서 3장에 1장(초당 10장), 10fps에서는 모든 장. 시각 흔들림을 감안해 100ms보다 조금 짧게 */
         private const val ANALYSIS_INTERVAL_US = 90_000L
+        /** 호흡용 움직임 판정의 구역: 화면 전체 */
+        private val ALL_ZONES = BooleanArray(CamConfig.ZONE_COLS * CamConfig.ZONE_ROWS) { true }
         /** 야간 전환 뒤 움직임 감지를 쉬는 시간 */
         private const val NIGHT_MOTION_MUTE_MS = 3_000L
         private const val ORIENTATION_PERIOD_US = 200_000
@@ -124,6 +126,12 @@ class CamService : Service(), CamBackend {
     private lateinit var tracker: EventTracker
     private lateinit var call: CallManager
     private val motion = MotionDetector()
+    /**
+     * 움직임 감지를 꺼 두었을 때 호흡 측정용으로만 돌리는 움직임 판정(PM 요청). 감지 이벤트·녹화·알림은 만들지 않는다.
+     * 민감도는 설정값, 구역은 화면 전체. 배경이 섞이지 않게 [motion]과 따로 둔다
+     */
+    private val breathMotion = MotionDetector()
+    private var breathMotionActive = false
     private val sound = SoundDetector()
     private val throttle = DetectThrottle()
     private val thermal = ThermalGuard()
@@ -706,18 +714,27 @@ class CamService : Service(), CamBackend {
         // 밝기 추정은 움직임 감지를 꺼도 한다(야간 모드 판단)
         try { meterLight(img, System.currentTimeMillis()) } catch (e: Exception) { Log.w(TAG, "light meter failed", e) }
         val c = cfg
-        if (!c.motionEnabled) return
+        val forBreathOnly = !c.motionEnabled && breath.enabled
+        if (!c.motionEnabled && !forBreathOnly) { breathMotionActive = false; return }
+        if (forBreathOnly && !breathMotionActive) breathMotion.reset() // 쉬던 동안의 배경은 버린다
+        breathMotionActive = forBreathOnly
         frameCount++
-        if (motionResetPending) { motionResetPending = false; motion.reset() }
+        if (motionResetPending) { motionResetPending = false; motion.reset(); breathMotion.reset() }
         if (System.currentTimeMillis() < motionMuteUntilMs) return
         val plane = img.planes[0]
         val buf = plane.buffer
         val n = buf.remaining()
         if (yBuf.size < n) yBuf = ByteArray(n)
         buf.get(yBuf, 0, n)
-        if (motion.process(yBuf, img.width, img.height, plane.rowStride, plane.pixelStride, c.motionSensitivity, c.zoneMask())) {
-            onDetect("motion", motion.lastLevel)
+        if (forBreathOnly) {
+            // 호흡용으로만: 판정만 넘기고 감지 이벤트는 만들지 않는다
+            breath.onDetector(img.timestamp, breathMotion.process(yBuf, img.width, img.height, plane.rowStride, plane.pixelStride, c.motionSensitivity, ALL_ZONES))
+            return
         }
+        val moving = motion.process(yBuf, img.width, img.height, plane.rowStride, plane.pixelStride, c.motionSensitivity, c.zoneMask())
+        // 호흡 측정도 그때그때 판정을 따라 멈춘다(RPi의 30초 유지가 아님). 쉬는 동안(야간 전환 직후)은 알리지 않는다
+        breath.onDetector(img.timestamp, moving)
+        if (moving) onDetect("motion", motion.lastLevel)
     }
 
     private fun onPcm(pcm: ShortArray, count: Int, rate: Int) {

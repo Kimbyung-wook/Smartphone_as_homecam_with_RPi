@@ -32,6 +32,17 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val maxHz: Double = 1.5,
         /** 0.1초 사이 이보다 많이 움직인 점을 뒤척임으로 본다(px) */
         val movePx: Float = 1.5f,
+        /**
+         * 놓친 점과 움직인 점을 나눠 판정한다(기본 켬, 사용자 승인 2026-12-30). false는 옛 규칙(움직인 점 + 놓친 점을 함께 셈)으로 시험에서만 쓴다.
+         * S21U 실기에서 어두운 방을 가만히 두어도 MOVING이 끝나지 않아 바꿨다
+         * - 움직인 점만 [movePx] 문턱 수와 견준다. 놓친 점으로는 MOVING을 만들지 않는다
+         *   (어두운 방의 잡음에서는 가만히 있어도 0.1초마다 점의 25% 넘게 놓쳤다 다시 찾는다. 뒤척임은 움직인 점으로 잡힌다)
+         * - 점을 다시 고른 직후 첫 비교에서 놓친 점은 나쁜 점으로 보고 뺀다. 기준 영상이 낡았는지는 살아남은 점 수와 견준다
+         * - 점이 흔들려 기준 영상을 측정 구간을 채우기 전에 두 번 넘게 다시 잡으면 NO_SIGNAL
+         * - 점을 고른 뒤 한 번도 따라가지 못하고 점이 모자라면 MOVING이 아니라 NO_SIGNAL
+         *   (평균 휘도가 [DARK_LUMA] 미만이면 `too_dark`, 아니면 `unstable_features`)
+         */
+        val separateLost: Boolean = true,
     )
 
     enum class State { WARMUP, MEASURING, MOVING, NO_SIGNAL }
@@ -74,6 +85,30 @@ class BreathEstimator(private val cfg: Config = Config()) {
     var last = Result(0, State.WARMUP, reason = "collecting")
         private set
 
+    /**
+     * 0.1초 분석 한 번의 움직임 판정 재료(진단용, IFC-05 `breath_diag`). 추적하지 않은 단계(점 고르기, 점 부족)는 null
+     * @property points 추적 중인 점 수(놓친 점 포함), [tracked] 이번에 따라간 점 수
+     * @property moved 0.1초 사이 [Config.movePx]보다 많이 움직인 점, [lost] 0.1초 사이 새로 놓친 점
+     * @property commonPx 0.1초 사이 공통 이동(px)
+     * @property limit moved가 이 값 이상이면 움직임(옛 규칙은 moved + lost)
+     * @property cause MOVING을 새로 일으킨 까닭(moved, common, few_points, detector. 옛 규칙은 lost도). 아니면 null
+     */
+    class MotionStat(val points: Int, val tracked: Int, val moved: Int, val lost: Int, val commonPx: Float, val limit: Int, val cause: String?)
+
+    var lastMotion: MotionStat? = null
+        private set
+    /** 마지막 0.1초 묶음의 평균 휘도(0~255)와 묶은 프레임 수(진단용) */
+    var lastLuma = 0f
+        private set
+    var lastBucketFrames = 0
+        private set
+    /** 점을 다시 고른 직후 첫 비교에서 살아남은 점 수(기준 영상이 낡았는지 볼 때 씀) */
+    private var survivors = 0
+    /** 측정 구간을 채우지 못하고 점이 낡아 다시 고른 횟수(이어서) */
+    private var staleRefreshes = 0
+    /** 이번 0.1초 구간에 바깥(기존 움직임 감지)이 움직임이라고 본 프레임이 있었는지 */
+    private var bucketMotion = false
+
     private var sum = IntArray(0)
     private var w = 0
     private var h = 0
@@ -103,6 +138,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         samples.clear()
         moving = false
         streak = 0
+        staleRefreshes = 0
         nextEvalT = 0.0
         // 옛 측정값을 남기지 않는다
         last = Result(last.tsNs, State.WARMUP, reason = "collecting")
@@ -113,9 +149,10 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
     /**
      * 프레임 하나를 넣는다. 모든 프레임을 넣어야 진동을 거를 수 있다(미리 솎아내지 않는다).
+     * @param externalMotion 이 프레임에서 바깥(공기계의 기존 움직임 감지)이 움직임이라고 봤는지. 그 구간은 MOVING으로 멈춘다
      * @return 새 결과가 나왔으면 그 결과, 아니면 null
      */
-    fun addFrame(y: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int, tsNs: Long): Result? {
+    fun addFrame(y: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int, tsNs: Long, externalMotion: Boolean = false): Result? {
         if (width != w || height != h) {
             reset()
             w = width
@@ -132,7 +169,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
             bucketStart = tsNs
             bucketTs = 0
             sum.fill(0)
+            bucketMotion = false
         }
+        if (externalMotion) bucketMotion = true
         for (r in 0 until h) {
             var i = r * rowStride
             val o = r * w
@@ -149,13 +188,17 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun finishBucket(): Result {
         val img = GrayImage(w, h)
         val k = 1f / bucketN
-        for (i in 0 until w * h) img.px[i] = sum[i] * k
+        var ls = 0.0
+        for (i in 0 until w * h) { img.px[i] = sum[i] * k; if (i and 15 == 0) ls += img.px[i] }
+        lastLuma = (ls / ((w * h + 15) / 16)).toFloat()
+        lastBucketFrames = bucketN
         val ts = bucketStart + bucketTs / bucketN
         bucketN = 0
-        return step(Pyramid.build(img), ts).also { last = it }
+        lastMotion = null
+        return step(Pyramid.build(img), ts, bucketMotion).also { last = it }
     }
 
-    private fun step(pyr: Pyramid, ts: Long): Result {
+    private fun step(pyr: Pyramid, ts: Long, external: Boolean = false): Result {
         val t = ts / 1e9
         val tr = tracker
         if (tr == null) {
@@ -168,16 +211,32 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         val wasOk = tr.ok.copyOf()
         val prev = samples.lastOrNull()
+        val firstStep = samples.isEmpty()
         tr.track(pyr)
         val s = removeCommonMotion(tr, t)
-        if (s == null || moved(s, prev, wasOk, tr)) {
+        if (s == null && cfg.separateLost && firstStep) {
+            // 고른 점을 처음부터 따라가지 못함(어둡거나 무늬가 약함). 움직임이 아니라 잴 수 없음
+            lastMotion = MotionStat(tr.points.size, tr.ok.count { it }, 0, wasOk.count { it } - tr.ok.count { it }, 0f, 0, null)
+            if (t - refT >= 2) refresh(pyr, t)
+            streak = 0
+            return unstable(ts)
+        }
+        val cause = if (s == null) {
+            lastMotion = MotionStat(tr.points.size, tr.ok.count { it }, 0, 0, 0f, 0, "few_points")
+            "few_points"
+        } else {
+            moved(s, prev, wasOk, tr, firstStep) ?: if (external) "detector" else null
+        }
+        if (cause != null && lastMotion?.cause == null) lastMotion = lastMotion?.let { MotionStat(it.points, it.tracked, it.moved, it.lost, it.commonPx, it.limit, cause) }
+        if (cause != null) {
             moving = true
             lastMoveT = t
             streak = 0
             refresh(pyr, t)
             return Result(ts, State.MOVING, reason = "moving")
         }
-        samples.addLast(s)
+        samples.addLast(s!!) // cause가 null이면 s도 null이 아니다
+        if (firstStep) survivors = tr.ok.count { it }
         while (samples.size > 1 && t - samples.first().t > WINDOW_S) samples.removeFirst()
 
         if (moving) {
@@ -189,15 +248,28 @@ class BreathEstimator(private val cfg: Config = Config()) {
             refresh(pyr, t)
             return waiting(ts)
         }
-        if (tr.ok.count { it } < tr.points.size * 0.6) {
+        if (tr.ok.count { it } < (if (cfg.separateLost) survivors else tr.points.size) * 0.6) {
             // 조명이 바뀌는 등으로 기준 영상이 낡았다
+            val filled = t - samples.first().t >= MIN_WINDOW_S
             refresh(pyr, t)
+            if (cfg.separateLost) {
+                staleRefreshes = if (filled) 0 else staleRefreshes + 1
+                if (staleRefreshes >= 2) return unstable(ts)
+            }
             return waiting(ts)
         }
+        if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < MIN_WINDOW_S) return unstable(ts)
+        if (t - samples.first().t >= MIN_WINDOW_S) staleRefreshes = 0
         if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts)
         if (t < nextEvalT) return last.at(ts)
         nextEvalT = t + 1.0 - 0.01
         return evaluate(tr, ts)
+    }
+
+    /** 점을 믿고 따라갈 수 없음([Config.separateLost]). 어두우면 too_dark */
+    private fun unstable(ts: Long): Result {
+        streak = 0
+        return Result(ts, State.NO_SIGNAL, reason = if (lastLuma < DARK_LUMA) "too_dark" else "unstable_features")
     }
 
     private fun waiting(ts: Long): Result {
@@ -274,17 +346,30 @@ class BreathEstimator(private val cfg: Config = Config()) {
         return Sample(t, rx, ry, tx, ty)
     }
 
-    private fun moved(s: Sample, prev: Sample?, wasOk: BooleanArray, tr: FlowTracker): Boolean {
-        var n = 0
+    /** 뒤척임·큰 흔들림이면 그 까닭(common, lost, moved), 아니면 null. 판정 재료는 [lastMotion]에 남긴다 */
+    private fun moved(s: Sample, prev: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
+        var mv = 0
+        var lost = 0
         for (i in s.x.indices) {
-            if (!tr.ok[i]) { if (wasOk[i]) n++; continue }
+            if (!tr.ok[i]) { if (wasOk[i]) lost++; continue }
             val px = prev?.x?.get(i) ?: 0f
             val py = prev?.y?.get(i) ?: 0f
             if (px.isNaN()) continue
-            if (hypot(s.x[i] - px, s.y[i] - py) > cfg.movePx) n++
+            if (hypot(s.x[i] - px, s.y[i] - py) > cfg.movePx) mv++
         }
-        if (hypot(s.gx - (prev?.gx ?: 0f), s.gy - (prev?.gy ?: 0f)) > 3 * cfg.movePx) return true
-        return n >= max(3, (s.x.size * 0.03).roundToInt())
+        val common = hypot(s.gx - (prev?.gx ?: 0f), s.gy - (prev?.gy ?: 0f))
+        val limit = max(3, (s.x.size * 0.03).roundToInt())
+        val cause = when {
+            common > 3 * cfg.movePx -> "common"
+            cfg.separateLost -> when {
+                mv >= limit -> "moved"
+                else -> null
+            }
+            mv + lost >= limit -> if (lost > mv) "lost" else "moved"
+            else -> null
+        }
+        lastMotion = MotionStat(s.x.size, tr.ok.count { it }, mv, lost, common, limit, cause)
+        return cause
     }
 
     // ---- 주기 판정 ----
@@ -569,6 +654,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         private const val CONFIRM = 3
         /** 결과에 싣는 점 수 */
         const val MAX_SHOWN = 40
+        /** "어두움"(too_dark)으로 볼 평균 휘도(0~255) */
+        private const val DARK_LUMA = 40f
         /** [Wave]에 싣는 최근 신호 길이(초) */
         const val WAVE_S = 3.0
         /** 부호 잇기에서 같은 점으로 볼 거리(0~1 좌표) */

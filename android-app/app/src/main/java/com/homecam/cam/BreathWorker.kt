@@ -7,6 +7,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.homecam.cam.core.BreathEstimator
+import com.homecam.cam.core.BreathDiag
 import com.homecam.cam.core.BreathLoad
 import com.homecam.cam.core.BreathReport
 import org.json.JSONObject
@@ -35,6 +36,9 @@ class BreathWorker(
     @Volatile var state = BreathReport.OFF
         private set
     val load = BreathLoad()
+    val diag = BreathDiag()
+    /** 기존 움직임 감지가 마지막으로 움직임이라고 본 프레임의 카메라 시각(ns). 없으면 MIN_VALUE */
+    @Volatile private var detectorMotionNs = Long.MIN_VALUE
 
     /** 켤 때마다 새로 만든다. 끈 뒤 남은 일이 다음에 켠 것과 섞이지 않게 한다. est·gate는 자기 스레드에서만 쓴다 */
     private class Session(val thread: HandlerThread, val handler: Handler) {
@@ -57,6 +61,7 @@ class BreathWorker(
             val t = HandlerThread("breath", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
             while (free.size < POOL) free.offer(Frame(ByteArray(0), 0, 0, 0, 0, 0, 0))
             load.clear()
+            diag.clear()
             resetWhy = null
             state = "WARMUP"
             session = Session(t, Handler(t.looper))
@@ -78,6 +83,15 @@ class BreathWorker(
     /** 줌, 렌즈, 초점, 회전, 야간 모드가 바뀌면 부른다. 다음 프레임 전에 처음부터 다시 잰다 */
     fun requestReset(why: String) {
         if (enabled) resetWhy = why
+    }
+
+    /**
+     * 기존 움직임 감지(분석 스레드, 약 0.1초마다)의 그때그때 판정을 알린다. 움직임이면 그 프레임 시각부터 다음 판정까지
+     * 호흡 측정을 MOVING으로 멈춘다. 감지가 꺼져 있거나 쉬는 동안은 부르지 않는다
+     */
+    fun onDetector(tsNs: Long, moving: Boolean) {
+        if (!enabled) return
+        detectorMotionNs = if (moving) tsNs else Long.MIN_VALUE
     }
 
     /** 분석 스레드에서 프레임마다 부른다(솎아내기 전). 휘도 평면만 복사한다 */
@@ -123,9 +137,13 @@ class BreathWorker(
                 resetWhy = null
                 Log.i(TAG, "breath reset ($why)")
             }
-            val res = est.addFrame(f.data, f.w, f.h, f.rowStride, f.pixelStride, f.tsNs)
+            // 감지 판정은 프레임을 넘긴 뒤 나오므로, 판정한 프레임부터 0.2초 안의 프레임에 반영한다
+            val dm = detectorMotionNs
+            val ext = dm != Long.MIN_VALUE && f.tsNs >= dm - DETECTOR_LEAD_NS && f.tsNs - dm < DETECTOR_HOLD_NS
+            val res = est.addFrame(f.data, f.w, f.h, f.rowStride, f.pixelStride, f.tsNs, ext)
             if (res != null) {
                 load.onStep((System.nanoTime() - t0) / 1e6)
+                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames)
                 if (s.live) state = res.state.name
                 val now = System.currentTimeMillis()
                 if (s.live && s.gate.shouldSend(now, res.state.name)) {
@@ -139,7 +157,9 @@ class BreathWorker(
             s.est = null
         } finally {
             load.onFrame((System.nanoTime() - t0) / 1e6)
+            if (s.live) diag.onFrame()
             load.roll(SystemClock.elapsedRealtime())
+            diag.roll(SystemClock.elapsedRealtime())
             free.offer(f)
         }
     }
@@ -156,6 +176,7 @@ class BreathWorker(
         o.put("breath_skipped", s?.skipped ?: JSONObject.NULL)
         o.put("breath_skipped_total", load.skippedTotal)
         o.put("breath_stabilization_off", org.json.JSONArray(stabilizationOff))
+        o.put("breath_diag", diag.last ?: JSONObject.NULL)
     }
 
     fun shutdown() {
@@ -170,5 +191,8 @@ class BreathWorker(
         const val TAG = "HomecamCam"
         /** 복사 버퍼 수. 평가(1초에 한 번)가 몇 프레임 걸려도 버티게 한다 */
         const val POOL = 4
+        /** 감지가 움직임이라고 본 프레임 앞뒤로 호흡 쪽 프레임에 반영할 범위 */
+        const val DETECTOR_LEAD_NS = 100_000_000L
+        const val DETECTOR_HOLD_NS = 200_000_000L
     }
 }
