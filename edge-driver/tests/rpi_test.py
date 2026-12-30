@@ -43,7 +43,7 @@ if APP_MODE and not CAM_TOKEN:
     sys.exit("공기계 토큰이 없습니다: 설정 파일 [camera] token 또는 HOMECAM_CAM_TOKEN")
 CAMSIM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "rpi-server", "sim", "camsim.py")
 
-from stub_env import lua, g, D, T, set_transport, requests, logs, failures, check, events, poll, cmd, sign, HUB_KEY  # noqa: E402
+from stub_env import lua, g, D, T, set_transport, requests, logs, failures, check, events, poll, cmd, sign, HUB_KEY, mkcam, set_devices  # noqa: E402
 HUB_KEY["value"] = HUB_TOKEN  # 드라이버 POST 서명 확인(sig_ok)에 씀
 
 skipped = []
@@ -366,6 +366,49 @@ try:
     T.lifecycle_handlers.init(D, dev2)
     poll(dev2)  # 시작 뒤 첫 조회
     check("허브 재시작 중 만료 → 첫 조회에서 off", only(events(dev2), "switch"), [("switch", "off", False)])
+
+    # 공기계 배터리 → 카메라 기기 battery (rtsp.cams[].battery)
+    cams = (rpi_status().get("rtsp") or {}).get("cams") or []
+    if not cam.controllable:
+        skip("배터리", "실제 앱 모드: 배터리 값을 바꿀 수 없음")
+    elif not cams or "battery" not in cams[0]:
+        skip("배터리", "RPi가 rtsp.cams[].battery를 보내지 않음(옛 서버)")
+    else:
+        cid = cams[0]["id"]
+        camdev = mkcam(cid)
+        set_devices(dev, camdev)
+        T.lifecycle_handlers.init(D, camdev)
+        events(camdev)
+
+        def set_battery(pct, plugged=True):
+            conn = http.client.HTTPConnection(urllib.parse.urlsplit(CFG["camera"]["base_url"]).netloc, timeout=5)
+            b = json.dumps({"pct": pct, "plugged": plugged})
+            conn.request("POST", "/sim/battery", body=b, headers={"X-Cam-Token": CAM_TOKEN, "Content-Type": "application/json"})
+            assert conn.getresponse().status == 200, "camsim 배터리 바꾸기 실패"
+            conn.close()
+
+        def bat_now():
+            return next(c.get("battery") for c in rpi_status()["rtsp"]["cams"] if c["id"] == cid)
+
+        def bats():
+            return [e[1] for e in only(events(camdev), "battery")]
+
+        set_battery(80)
+        assert wait_until(lambda s: bat_now() == 80, 10), "RPi 배터리 80 안 됨"
+        poll(dev)
+        check("배터리: RPi 값 → 카메라 기기 battery", bats(), [80])
+        poll(dev)
+        check("배터리: 같은 값 → 다시 내지 않음", bats(), [])
+        set_battery(42, False)
+        assert wait_until(lambda s: bat_now() == 42, 10), "RPi 배터리 42 안 됨"
+        poll(dev)
+        check("배터리: 바뀐 값 → 냄", bats(), [42])
+        set_battery(-1)
+        assert wait_until(lambda s: bat_now() is None, 10), "RPi 배터리 null 안 됨"
+        poll(dev)
+        check("배터리: 앱이 모름(-1) → RPi null → 내지 않음, 마지막 값 유지", (bats(), camdev.fields.sent_battery), ([], 42))
+        set_battery(80)
+        set_devices(dev)
 
     # 공기계 소식 끊김 → 열림, 회복 → 닫힘
     if cam.controllable:

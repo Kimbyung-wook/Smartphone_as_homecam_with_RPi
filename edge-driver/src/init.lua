@@ -28,7 +28,7 @@ end
 
 -- 버전과 빌드 일자. 패키징 전에 tools/set-version.ps1이 저장소 루트 VERSION과 오늘 날짜로 바꾼다.
 -- 이 두 줄의 모양(local 이름 = "값")을 바꾸지 않는다.
-local DRIVER_VERSION = "0.3.29"
+local DRIVER_VERSION = "0.3.31"
 local BUILD_DATE = "2026-12-30"
 local VERSION_TEXT = DRIVER_VERSION .. " (" .. BUILD_DATE .. ")"
 local MODEL = "homecam-rpi"
@@ -468,7 +468,11 @@ local function parse_rtsp(r)
     if type(name) ~= "string" or name == "" or #name > MAX_CAM_NAME_BYTES or name:find("%c") then
       name = nil
     end
-    out.cams[id] = { ok = c.ok, name = name }
+    -- 배터리 잔량: 정수 0~100만 쓴다. null·없음(옛 RPi)·형식 틀림은 값 없음으로 보고 내지 않는다(응답은 버리지 않음)
+    local battery = c.battery
+    local battery_bad = battery ~= nil and not int_in(battery, 0, 100)
+    if battery_bad or battery == nil then battery = nil else battery = math.tointeger(battery) end
+    out.cams[id] = { ok = c.ok, name = name, battery = battery, battery_bad = battery_bad or nil }
     table.insert(out.order, id)
   end
   return out
@@ -498,6 +502,32 @@ local function create_camera(id, name)
   if not ok then log.error("카메라 기기 " .. id .. " 만들기 요청 실패: " .. tostring(err)) end
 end
 
+-- 카메라 기기의 배터리 잔량(battery). 값이 바뀔 때만 낸다. 값이 없으면 내지 않아 앱에는 마지막 값이 남는다.
+-- 프로필에 battery가 아직 없는 기기(프로필 갱신 전)에는 내지 않고 한 번만 로그를 남긴다.
+local function update_battery(cam, id, c)
+  if c.battery_bad and not cam:get_field("battery_bad_logged") then
+    log.warn("카메라 " .. id .. ": RPi의 battery 값 형식 오류(정수 0~100 아님), 무시함")
+    cam:set_field("battery_bad_logged", true)
+  elseif not c.battery_bad then
+    cam:set_field("battery_bad_logged", nil)
+  end
+  local pct = c.battery
+  if pct == nil or cam:get_field("sent_battery") == pct then return end
+  if not cam:supports_capability_by_id(capabilities.battery.ID) then
+    if not cam:get_field("battery_unsupported_logged") then
+      log.warn("카메라 " .. id .. ": 기기 프로필에 battery가 없어 잔량을 내지 않음(프로필 갱신 전). 같은 프로필을 다시 붙여 봄")
+      cam:set_field("battery_unsupported_logged", true)
+      -- 같은 이름의 프로필을 고친 패키지는 기존 기기도 따라간다고 알려져 있다(공식 문서 미확인).
+      -- 따라가지 않았을 때를 위해 드라이버가 시작된 뒤 한 번만 같은 프로필을 다시 붙인다(기기는 그대로, 공식 지원 방식)
+      local ok, err = pcall(function() cam:try_update_metadata({ profile = CAMERA_PROFILE }) end)
+      if not ok then log.warn("카메라 " .. id .. ": 프로필 다시 붙이기 요청 실패: " .. tostring(err)) end
+    end
+    return
+  end
+  cam:emit_event(capabilities.battery.battery(pct))
+  cam:set_field("sent_battery", pct, PERSIST)
+end
+
 -- 조회가 끝날 때마다 카메라 기기를 RPi 값에 맞춘다.
 -- - RTSP가 켜져 있고 처음 보는 id면 카메라 기기를 만든다. 만든 id와 이미 있는 기기의 id는 기억해 두고(cams_known),
 --   사용자가 지운 카메라 기기는 다시 만들지 않는다(홈캠 기기 새로 고침이나 주변 기기 검색 때만 다시 만든다).
@@ -519,6 +549,11 @@ local function sync_cameras(parent, rtsp)
       if d:get_field("stream_set") and not (rtsp.enabled and rtsp.cams[id]) then
         log.info("카메라 " .. id .. ": RPi에서 영상을 낼 수 없게 되어 주소를 지움")
         emit_stream(d, "")
+      end
+      local c = rtsp.cams[id]
+      if c then
+        local ok_b, err_b = pcall(update_battery, d, id, c)
+        if not ok_b then log.error("카메라 " .. id .. " 배터리 내기 실패: " .. tostring(err_b)) end
       end
     end
   end

@@ -253,8 +253,11 @@ class App:
         def short(name: str) -> str:
             raw = name.encode("utf-8")[:64]
             return raw.decode("utf-8", "ignore")
+        # battery(0~100)·plugged: 공기계 배터리(Edge 담당과 맞춤). RTSP 를 꺼도 보낸다. 긴 조회 tag 에는 넣지 않는다
+        # (잔량이 바뀔 때마다 조회가 깨지지 않게, 다른 까닭으로 답할 때 같이 감). 끊겼거나 모르면 둘 다 null
         return {"enabled": on, "port": self.cfg.rtsp_port if on else 0,
-                "cams": [{"id": u.id, "name": short(u.name), "ok": bool(on and u.state.camera.ok())}
+                "cams": [{"id": u.id, "name": short(u.name), "ok": bool(on and u.state.camera.ok()),
+                          **dict(zip(("battery", "plugged"), u.state.camera.battery()))}
                          for u in list(self.units.values())[:8]]}
 
     def unit(self, cid: str | None) -> CameraUnit | None:
@@ -744,6 +747,7 @@ class Handler(BaseHTTPRequestHandler):
         # rot: 실제로 돌려 보일 각도, flip_h·flip_v: 좌우·상하 반전(격자 보기 칸마다 씀)
         # rec: 고화질 이벤트 녹화 중(격자 칸의 붉은 점). 감지 상황을 드러내므로 손님에게는 뺀다(GUEST_CAMS_KEYS 에 없음)
         # motion·sound: 이 공기계가 지금 감지 중인지(true/false, 유지 시간 hold_s). 영상 위 감지 배지용. 손님도 본다(GUEST_CAMS_KEYS)
+        # battery·plugged: 영상 옆 배터리 표시(관리자만, GUEST_CAMS_KEYS 에 없음). 끊겼거나 모르면 null
         out = []
         for u in self.app.units.values():
             v = u.view.get(u.state.camera.info.get("upright_rotation"))
@@ -751,7 +755,8 @@ class Handler(BaseHTTPRequestHandler):
             out.append({"id": u.id, "name": u.name, "ok": u.state.camera.ok(), "call_accept": call_accepts(u.state.camera),
                         "rot": v["effective"], "flip_h": v["flip_h"], "flip_v": v["flip_v"],
                         "rec": u.state.camera.info.get("hq_recording") is True,
-                        "motion": det["motion"], "sound": det["sound"]})
+                        "motion": det["motion"], "sound": det["sound"],
+                        **dict(zip(("battery", "plugged"), u.state.camera.battery()))})
         return out
 
     @property

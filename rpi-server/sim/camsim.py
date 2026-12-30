@@ -154,6 +154,7 @@ def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]
     return x["w"], x["h"]
 
 
+BATTERY = [80, True]   # 배터리 잔량·전원 연결(/sim/battery 로 바꿈)
 UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rotation 이 null 일 때 flat
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
@@ -435,7 +436,7 @@ class FakeCamera:
     def status(self) -> dict:
         lq_used = sum(s["bytes"] for s in self.lq_list(self.start_ms, now_ms()))
         return {"ok": True, "uptime_s": int(time.time() - self.started),
-                "battery_temp_c": round(36 + random.random() * 3, 1), "battery_pct": 80, "plugged": True,
+                "battery_temp_c": round(36 + random.random() * 3, 1), "battery_pct": BATTERY[0], "plugged": BATTERY[1],
                 "thermal_status": 0, "storage_free_bytes": 120 * 1024**3, "quota_bytes": 64 * 1024**3,
                 "lq_used_bytes": lq_used, "hq_used_bytes": sum(e["bytes"] for e in self.hq.values()),
                 "lq_oldest_ms": self.start_ms, "hq_recording": self.current is not None, "hq_enabled": True,
@@ -926,6 +927,12 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/call/hangup":
                 cam.call_active = False
                 return self.send_json(200, {"ok": True})
+            if path == "/sim/battery" and isinstance(body, dict):
+                # 시험용 배터리 값(앱처럼 모르면 -1). 그대로 보내 RPi 검사를 시험한다
+                BATTERY[0], BATTERY[1] = body.get("pct", 80), body.get("plugged", True)
+                print(f"[sim] 배터리: {BATTERY[0]}%, 전원 연결 {BATTERY[1]}")
+                cam.publish("status", cam.status())
+                return self.send_json(200, {"pct": BATTERY[0], "plugged": BATTERY[1]})
             if path == "/sim/orientation" and isinstance(body, dict) and body.get("rotation") in (0, 90, 180, 270, None):
                 global UPRIGHT, ORIENT_STATE, ORIENT_SOURCE
                 UPRIGHT = body["rotation"]

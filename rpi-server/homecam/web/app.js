@@ -65,6 +65,7 @@ const camSel = {
     try { if (id) localStorage.setItem("homecam.cam", id); else localStorage.removeItem("homecam.cam"); } catch (_) { /* 기억 못 해도 동작 */ }
     lastState = null;
     detBadge.clear();   // 옛 공기계의 감지 배지를 바로 숨긴다
+    batBadge.clear();
     breathView.clear();
     timeline.reset();
     renderEventList();
@@ -1075,6 +1076,34 @@ const detBadge = {
     $("det-badges").hidden = !(m || so);
   },
 };
+// ---------------- 배터리(영상 위, 격자 칸) ----------------
+// 공기계 배터리 잔량과 전원 연결(cams[].battery·plugged, 관리자 상태에만 있음. 끊겼거나 모르면 null → 숨김).
+// 20% 이하이고 전원이 연결되지 않았으면(모름 포함) "낮음" 글자와 경고 표시로 눈에 띄게 한다(색만으로 구분하지 않음).
+// 격자 보기 칸에는 낮을 때만 보인다
+const BATTERY_LOW = 20;
+function batteryInfo(c) {
+  if (!c || !Number.isInteger(c.battery) || c.battery < 0 || c.battery > 100) return null;
+  const low = c.battery <= BATTERY_LOW && c.plugged !== true;
+  const plug = c.plugged === true ? "전원 연결" : c.plugged === false ? "전원 연결 안 됨" : "";
+  return { low, text: `${low ? "배터리 낮음 " : "배터리 "}${c.battery}%${plug ? ` · ${plug}` : ""}` };
+}
+const batBadge = {
+  key: "",
+  set(s, sel) {
+    const c = Array.isArray(s.cams) ? s.cams.find((x) => x.id === s.cam) : null;
+    this.show(sel === camSel.id ? batteryInfo(c) : null);
+  },
+  clear() { this.show(null); },
+  show(b) {
+    const key = b ? `${b.low}|${b.text}` : "";
+    if (key === this.key) return;
+    this.key = key;
+    const el = $("bat-badge");
+    el.hidden = !b;
+    el.classList.toggle("low", !!b && b.low);
+    setText(el, b ? b.text : "");
+  },
+};
 async function pollState() {
   if (pollBusy || document.hidden) return;
   pollBusy = true;
@@ -1087,6 +1116,7 @@ async function pollState() {
     grid.sync(camSel.list);
     lastState = s;
     detBadge.set(s, want);
+    batBadge.set(s, want);
     breathView.set(s.breath, want);
     role.apply(s);
     recMute.update();
@@ -1105,6 +1135,7 @@ async function pollState() {
   } catch (_) {
     setDot("dot-cam", "");
     detBadge.clear();   // 못 읽으면 옛 감지 값을 남기지 않는다
+    batBadge.clear();   // 옛 잔량을 지금 값처럼 두지 않는다
     grid.clearDet();
   } finally {
     pollBusy = false;
@@ -3284,7 +3315,9 @@ class LiveCell {
     this.det.setAttribute("aria-hidden", "true");
     this.detM = Object.assign(document.createElement("span"), { className: "det-badge motion", textContent: "움직임", hidden: true });
     this.detS = Object.assign(document.createElement("span"), { className: "det-badge sound", textContent: "소리", hidden: true });
-    this.det.append(this.detM, this.detS);
+    // 배터리 낮음(낮을 때만, 관리자). 감지 배지 줄 끝에 붙인다
+    this.bat = Object.assign(document.createElement("span"), { className: "bat-badge low", hidden: true });
+    this.det.append(this.detM, this.detS, this.bat);
     // 칸마다 같은 규칙의 작은 점(녹화 중 = cams[].rec, 관리자에게만 있음). 글자는 칸 이름 뒤에 짧게 붙인다
     this.watch = new FrameWatch(this.video, () => { this.paint(); if (this.state === "ok" || this.state === "rec") beatDot(this.dot, this.state === "rec"); });
     this.state = "wait";
@@ -3307,9 +3340,11 @@ class LiveCell {
     const extra = this.cam.ok === false ? " (끊김)" : s === "stall" ? " · 영상 멈춤" : s === "rec" ? " · 녹화 중" : "";
     setText(this.name, `${this.cam.name}${extra}`);
     const m = this.cam.motion === true, so = this.cam.sound === true;
-    this.detM.hidden = !m; this.detS.hidden = !so; this.det.hidden = !(m || so);
+    const b = batteryInfo(this.cam), low = !!b && b.low;
+    this.detM.hidden = !m; this.detS.hidden = !so; this.bat.hidden = !low; this.det.hidden = !(m || so || low);
+    if (low) setText(this.bat, `배터리 ${this.cam.battery}%`);
     const det = [m && "움직임", so && "소리"].filter(Boolean).join("·");
-    const al = `${this.cam.name} 크게 보기${det ? ` (${det} 감지)` : ""}`;
+    const al = `${this.cam.name} 크게 보기${det ? ` (${det} 감지)` : ""}${low ? ` (${b.text})` : ""}`;
     if (this.el.getAttribute("aria-label") !== al) this.el.setAttribute("aria-label", al);
   }
   fit() {   // 칸 가운데에 프레임 비율 그대로 가장 크게(fitSize), 돌리고 뒤집는다. 반전은 돌린 뒤 보이는 화면 기준(scale 이 rotate 앞)
@@ -3412,7 +3447,7 @@ class LiveCell {
 const grid = {
   on: false, cells: new Map(),
   clearDet() {   // 상태를 못 읽음: 칸의 감지 배지를 숨긴다
-    for (const c of this.cells.values()) if (c.cam.motion || c.cam.sound) { c.cam = { ...c.cam, motion: false, sound: false }; c.paint(); }
+    for (const c of this.cells.values()) if (c.cam.motion || c.cam.sound || c.cam.battery != null) { c.cam = { ...c.cam, motion: false, sound: false, battery: null, plugged: null }; c.paint(); }
   },
   want() { try { return localStorage.getItem("homecam.grid") === "1"; } catch (_) { return false; } },
   remember(on) { try { localStorage.setItem("homecam.grid", on ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ } },

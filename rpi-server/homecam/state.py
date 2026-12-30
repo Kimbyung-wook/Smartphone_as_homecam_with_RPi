@@ -94,6 +94,16 @@ class CameraLink:
             return None if now - self.started < self.offline_after_s else False
         return now - self.last_seen <= self.offline_after_s
 
+    def battery(self) -> tuple[int | None, bool | None]:
+        """지금의 배터리 잔량(0~100)과 전원 연결 여부. 연결이 끊겼거나(옛 값을 지금 값처럼 보내지 않음),
+        앱이 잔량을 모르거나(-1) 범위를 벗어나면 둘 다 None. 허브(rtsp.cams[])와 관리자 웹(cams[])이 같이 쓴다"""
+        if self.ok() is not True:
+            return None, None
+        pct, plugged = self.info.get("battery_pct"), self.info.get("plugged")
+        if type(pct) is not int or not 0 <= pct <= 100:
+            return None, None
+        return pct, plugged if type(plugged) is bool else None
+
 
 # 공기계 GET /status 와 SSE status 의 필드(안드로이드 앱 담당 제안안)
 CAMERA_INFO_KEYS = (

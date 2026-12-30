@@ -121,7 +121,50 @@ class ServerTest(unittest.TestCase):
         # RTSP(ST-04): 꺼져 있으면 enabled false·port null, 카메라 목록은 늘 있다(드라이버가 카메라 기기를 맞춤)
         self.assertEqual((j["rtsp"]["enabled"], j["rtsp"]["port"]), (False, 0))
         self.assertEqual([(c["id"], c["ok"]) for c in j["rtsp"]["cams"]], [("cam1", False)])
-        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok"})   # 경로는 넣지 않는다(드라이버가 id 로 만듦)
+        # 경로는 넣지 않는다(드라이버가 id 로 만듦). battery·plugged: 공기계 배터리(RTSP 를 꺼도 감)
+        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "battery", "plugged"})
+
+    def test_battery(self):
+        """공기계 배터리: 허브 rtsp.cams[]·관리자 cams[] 에만. 손님에게 없음. 잔량은 긴 조회 tag 를 바꾸지 않는다"""
+        cam = self.app.state.camera
+        info0 = dict(cam.info)
+        def back():   # 같은 서버를 쓰는 다른 시험에 남기지 않는다
+            cam.info = info0
+            cam.seen()
+        self.addCleanup(back)
+        def put(**kv):
+            cam.update({**cam.info, **kv})
+        put(battery_pct=82, plugged=False)
+        hub0 = self.hub()
+        c = hub0["rtsp"]["cams"][0]
+        self.assertEqual((c["battery"], c["plugged"]), (82, False))
+        self.assertFalse(hub0["rtsp"]["enabled"])                   # RTSP 꺼져 있어도 값이 간다
+        ck = self.login()
+        a = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertEqual([(x["battery"], x["plugged"]) for x in a["cams"]], [(82, False)])
+        self.assertEqual(self.req("GET", "/api/cams", headers=ck)[1]["cams"][0]["battery"], 82)
+        # 잔량·전원이 바뀌어도 tag 그대로(긴 조회를 깨지 않음). 값은 다음 응답에 실린다
+        put(battery_pct=15, plugged=True)
+        hub1 = self.hub()
+        self.assertEqual(hub1["tag"], hub0["tag"])
+        self.assertEqual((hub1["rtsp"]["cams"][0]["battery"], hub1["rtsp"]["cams"][0]["plugged"]), (15, True))
+        # 앱이 모름(-1)·범위 밖: 둘 다 null
+        for pct in (-1, 101):
+            put(battery_pct=pct, plugged=True)
+            c = self.hub()["rtsp"]["cams"][0]
+            self.assertEqual((c["battery"], c["plugged"]), (None, None), pct)
+        # 손님: 상태·목록 어디에도 배터리가 없다
+        put(battery_pct=50, plugged=False)
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertFalse([k for c in g["cams"] for k in c if k in ("battery", "plugged")])
+        self.assertFalse([k for k in g["camera"] if "battery" in k or k == "plugged"])
+        gc = self.req("GET", "/api/cams", headers=self.login_guest())[1]["cams"]
+        self.assertFalse([k for c in gc for k in c if k in ("battery", "plugged")])
+        # 끊김: 옛 값을 보내지 않는다
+        cam.last_seen = cam.clock() - cam.offline_after_s - 1
+        c = self.hub()["rtsp"]["cams"][0]
+        self.assertEqual((c["battery"], c["plugged"]), (None, None))
+        self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["cams"][0]["battery"], None)
 
     @staticmethod
     def hub_sig(what, nonce, body: bytes) -> str:

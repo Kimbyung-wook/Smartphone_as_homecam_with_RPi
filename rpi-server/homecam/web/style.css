@@ -34,7 +34,7 @@ header.top {
 header.top h1 { font-size: 17px; margin: 0; flex: 1; white-space: nowrap; }
 header.top { flex-wrap: wrap; row-gap: 6px; }   /* 좁은 화면에서 공기계 고르기가 있으면 상태 표시를 다음 줄로 */
 .pill { white-space: nowrap; }
-.pills { display: flex; gap: 6px; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; row-gap: 4px; }   /* 배터리까지 붙으면 좁은 화면에서 다음 줄로 */
 /* 공기계 고르기(두 대 이상일 때만) */
 .cam-pick { min-height: 32px; max-width: 42vw; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 14px; }
 .cam-pick[hidden] { display: none; }
@@ -44,6 +44,11 @@ header.top { flex-wrap: wrap; row-gap: 6px; }   /* 좁은 화면에서 공기계
 }
 .pill.pill-call { color: var(--accent); border-color: var(--accent); font-variant-numeric: tabular-nums; }
 .pill[hidden] { display: none; }
+.pill.bat-pill { font-variant-numeric: tabular-nums; }
+/* 배터리 낮음(20% 이하, 전원 없음): "낮음" 글자 + ! 표시 + 굵은 테두리(색만으로 구분하지 않음) */
+.pill.bat-pill.low { color: var(--bad); border: 2px solid var(--bad); font-weight: 700; padding: 1px 8px 1px 4px; }
+.pill.bat-pill.low::before { content: "!"; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--bad); color: #fff; font-size: 11px; font-weight: 800; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--unknown); }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
 .dot.motion { background: var(--event); } .dot.sound { background: var(--sound); }
@@ -144,6 +149,14 @@ body.pseudo-full-on { overflow: hidden; }
 .breath-ref { font-size: 11.5px; font-weight: 500; color: #ffd25a; }
 .breath-line { white-space: normal; }
 .det-badges[hidden], .det-badge[hidden], .grid .cell-det[hidden] { display: none; }
+/* 격자 칸의 배터리 낮음(낮을 때만): ! 표시 + 굵은 테두리(색만으로 구분하지 않음) */
+.bat-badge[hidden] { display: none; }
+.bat-badge.low { display: inline-flex; font-variant-numeric: tabular-nums; line-height: 1.35; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; color: #fff;
+  background: rgba(0,0,0,.72); border: 2px solid #ff8a3d; padding: 1px 7px 1px 5px; }
+.bat-badge.low::before { content: "!"; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px;
+  border-radius: 3px; background: #ff8a3d; color: #000; font-size: 11px; font-weight: 800; }
+.grid .cell-det .bat-badge.low { font-size: 11px; border-width: 1.5px; padding: 0 5px 0 3px; }
+.grid .cell-det .bat-badge.low::before { width: 11px; height: 11px; font-size: 9px; }
 .det-badge {
   display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: #fff;
   background: rgba(0,0,0,.6); padding: 3px 9px 3px 7px; border-radius: 6px; border-left: 4px solid;

@@ -170,6 +170,7 @@ local caps = {
              commands = { on = { NAME = "on" }, off = { NAME = "off" } } },
   contactSensor = { ID = "contactSensor", contact = attr("contactSensor", "contact", {"open", "closed"}) },
   refresh = { ID = "refresh", commands = { refresh = { NAME = "refresh" } } },
+  battery = { ID = "battery", battery = function(v) return { cap = "battery", attr = "battery", value = v, state_change = false } end },
   videoStream = { ID = "videoStream",
                   stream = function(value, extra) return { cap = "videoStream", attr = "stream", value = value, extra = extra } end,
                   commands = { startStream = { NAME = "startStream" }, stopStream = { NAME = "stopStream" } } },
@@ -247,6 +248,9 @@ function new_device(prefs, dni)
     if opt and opt.persist then self.persisted[k] = true end
   end
   function dev:emit_event(e) table.insert(self.events, e) end
+  -- 프로필에 없는 capability: dev.no_caps[ID] = true (프로필 갱신 전 기기 흉내)
+  dev.no_caps = {}
+  function dev:supports_capability_by_id(id) return not self.no_caps[id] end
   dev.metadata_updates = {}
   function dev:try_update_metadata(m) table.insert(self.metadata_updates, m) end
   dev.thread = {

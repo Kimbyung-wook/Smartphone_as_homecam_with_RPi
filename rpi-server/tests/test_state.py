@@ -2,7 +2,7 @@ import threading
 import time
 import unittest
 
-from homecam.state import CamState, State
+from homecam.state import CameraLink, CamState, State
 
 
 class Clock:
@@ -11,6 +11,31 @@ class Clock:
 
     def __call__(self):
         return self.t
+
+
+class BatteryTest(unittest.TestCase):
+    """공기계 배터리(허브 rtsp.cams[]·관리자 cams[]): 끊겼거나 모르거나 범위 밖이면 둘 다 None"""
+
+    def test_null_conditions(self):
+        clk = Clock()
+        cam = CameraLink(15, clk)
+        cam.update({"battery_pct": 82, "plugged": False})
+        self.assertEqual(cam.battery(), (None, None))          # 아직 연결 소식 없음
+        cam.seen()
+        self.assertEqual(cam.battery(), (82, False))
+        for pct in (-1, 101, 82.5, True, "82", None):
+            cam.update({"battery_pct": pct, "plugged": True})
+            self.assertEqual(cam.battery(), (None, None), pct)
+        for pct in (0, 100):
+            cam.update({"battery_pct": pct, "plugged": True})
+            self.assertEqual(cam.battery(), (pct, True))
+        cam.update({"battery_pct": 50, "plugged": "yes"})
+        self.assertEqual(cam.battery(), (50, None))             # 전원 연결 여부만 모름
+        cam.update({"battery_pct": 50})
+        self.assertEqual(cam.battery(), (50, None))             # 옛 앱(plugged 없음)
+        cam.update({"battery_pct": 30, "plugged": False})
+        clk.t += 16
+        self.assertEqual(cam.battery(), (None, None))           # 끊김: 옛 값을 지금 값처럼 보내지 않는다
 
 
 class DetectionTest(unittest.TestCase):

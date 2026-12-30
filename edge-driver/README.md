@@ -24,9 +24,16 @@ Aeotec SmartThings 허브 v3에 설치하는 LAN Edge 드라이버다. 허브가
 | 항목 | capability | 값 |
 |---|---|---|
 | 영상 | `videoStream` | 카메라 그룹이 보기 시작하면(startStream) RPi RTSP 주소를 `InHomeURL`로 낸다. 집 밖 주소(`OutHomeURL`)는 빈 값 |
+| 배터리 | `battery` | 공기계 배터리 잔량 0~100%. RPi `rtsp.cams[].battery`가 바뀔 때만 낸다 |
 
 - 공기계마다 하나. 이름은 "홈캠 <공기계 이름>"(RPi `[[camera]] name`). 처음 만들 때만 정하고, 그 뒤에는 사용자가 바꾼다.
 - 감지·소리·영상통화 허용·연결 이상은 카메라 기기에 없다. 모두 "홈캠" 기기 하나가 맡는다.
+- 배터리(`battery`)
+  - RPi가 `rtsp.cams[].battery`(정수 0~100)를 주면 카메라 기기마다 낸다. RTSP가 꺼져 있어도 낸다
+  - 값이 바뀔 때만 낸다. 보낸 값은 persist로 저장한다
+  - null이거나 필드가 없으면(옛 RPi) 내지 않는다. 앱에는 마지막 값이 남는다
+  - 정수 0~100이 아니면(실수, 문자열, 범위 밖) 그 값만 무시하고 카메라마다 경고를 한 번 남긴다. 응답의 다른 값은 그대로 반영한다
+  - 프로필에 battery가 아직 없는 기기에는 내지 않고 경고를 한 번 남긴다
 - 1단계 시험(`prototypes/st-video-test`)에서 카메라 그룹 재생이 확인된 구성(LAN 기기, `videoStream`, 범주 Camera)을 따른다.
 
 ## 동작
@@ -372,9 +379,9 @@ powershell -ExecutionPolicy Bypass -File edge-driver/tools/set-version.ps1
 | `src/hmac_sha256.lua` | 순수 Lua 5.3 SHA-256·HMAC-SHA256(허브에 해시 모듈이 없어 넣음) |
 | `tests/stub_env.py` | SmartThings 라이브러리 스텁. 아래 두 시험이 함께 씀 |
 | `tools/set-version.ps1` | 패키징 전에 `init.lua`의 버전·빌드 일자를 루트 `VERSION`과 날짜로 갱신 |
-| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(196개, 카메라 기기 73개, 기다리는 조회 45개 포함) |
+| `tests/stub_test.py` | 가짜 HTTP로 `init.lua`를 돌려 보는 시험(211개, 카메라 기기 73개, 기다리는 조회 45개, 배터리 15개 포함) |
 | `tests/hmac_test.py` | `hmac_sha256.lua`를 Python `hashlib`·`hmac`과 맞춰 보는 시험(RFC 4231 시험 벡터 포함) |
-| `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 18개) |
+| `tests/rpi_test.py` | 실제 RPi 서버(`rpi-server/`)와 camsim 또는 실제 공기계 앱에 붙여 보는 시험(camsim 모드 22개) |
 
 ### PC 시험
 
@@ -414,6 +421,7 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:8080 --config <설
 - 확인하는 것
   - 감지: 새 감지, 같은 event_id 재보고, 소리, 유지 시간 종료, 조회 사이 짧은 감지
   - 영상통화 허용: 켜기와 RPi 반영, 만료 타이머, 다시 켜기(연장), 만료 뒤 꺼짐, 허브 재시작 중 만료, 틀린 토큰(401) 재시도와 되돌림, 끄기, RPi 쪽 변경에 맞추기
+  - 배터리: RPi `rtsp.cams[].battery`를 카메라 기기 battery로 냄, 같은 값 반복 안 냄, 앱이 모름(-1)이면 내지 않음(camsim `/sim/battery`)
   - 연결 이상: 공기계 끊김(`camera_ok: false`)과 회복
 - camsim 감지가 안 될 때는 `--no-detect`로 감지 부분만 건너뛴다.
 - 토큰과 시간 값은 `--config`로 준 개발 설정 파일(`rpi-server/config.dev*.toml`, 커밋 안 함)에서 읽는다. 환경 변수(`HOMECAM_HUB_TOKEN`, `HOMECAM_CAM_TOKEN`)가 있으면 그것을 먼저 쓴다. 토큰은 출력하지 않는다.
@@ -471,6 +479,12 @@ python -X utf8 edge-driver/tests/rpi_test.py --addr 127.0.0.1:<허브 포트> --
   - 카메라 그룹을 여닫을 때 startStream·stopStream이 오는 때. 앱이 다시 붙을 때 startStream을 새로 보내는지
   - RTS-09(실기 시험): 재생을 끝낼 때 앱이 stopStream을 실제로 보내는지. 오지 않으면 startStream 뒤 짧은 시간(예: 2분)에 빈 값으로 지우는 타이머를 검토하고, 지운 뒤에도 재생이 이어지는지 본다
   - PC 연동 시험으로 확인한 것: 실제 RPi 서버의 `rtsp` 값으로 카메라 기기를 만들고, 드라이버가 낸 주소의 계정·암호로 RPi RTSP Digest 인증을 통과함
+- 카메라 기기 배터리
+  - 같은 이름(`homecam-camera.v1`)의 프로필에 `battery`를 더한 패키지를 설치하면 이미 있는 카메라 기기도 따라가는지. 커뮤니티 보고로는 따라가지만 공식 문서로는 미확인. 앱에 늦게 보이면 앱을 껐다 켜 본다
+  - 따라가지 않으면 드라이버가 기기마다 한 번 `try_update_metadata({profile = "homecam-camera.v1"})`로 같은 프로필을 다시 붙인다(공식 문서: LAN 기기도 profile 변경 지원). 같은 프로필 다시 붙이기가 실제로 갱신을 일으키는지는 미확인
+  - 배터리가 더해진 뒤에도 카메라 카드, 카메라 그룹 재생, 기존 루틴이 그대로인지(범주와 ocfDeviceType은 그대로 둠)
+  - `battery`를 루틴 조건으로 고를 수 있는지(배터리가 낮으면 알림)
+  - 전원 연결(`plugged`)은 `powerSource`(battery/dc/mains/unknown)로 낼 수 있으나, 앱 표시와 루틴 조건 지원을 문서로 확인하지 못해 넣지 않았다. 확인 방법: `smartthings capabilities:presentation powerSource 1`의 automation.conditions
 - 기다리는 조회
   - `cosock.spawn` 작업 안에서 낸 이벤트·`set_field`·`try_create_device`가 기기 스레드에서 한 것과 같이 동작하는지
   - 잡힌 요청이 도는 동안 스위치 명령·새로고침·startStream이 바로 처리되는지(logcat 시각으로 본다)

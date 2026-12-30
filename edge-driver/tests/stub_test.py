@@ -914,5 +914,62 @@ check("tag: 대문자·15자·32자·hex 아님 → 응답 값 오류(실패)", 
 responses.append(lp("0123456789abcdef", wait_s=0)); poll(lpc)
 check("tag: 소문자 hex 16자 → 받음", (lpc.fields.fails, lpc.fields.lp_tag), (0, "0123456789abcdef"))
 
+# 공기계 배터리 잔량 (카메라 기기 battery)
+print("\n# 배터리")
+bpar = mkdev(rpiAddress="10.0.0.2:8081", rtspPassword=PW)
+b1, b2, b3 = mkcam("cam1"), mkcam("cam2"), mkcam("cam3")
+set_devices(bpar, b1, b2, b3)
+T.lifecycle_handlers.init(D, bpar)
+for c in (b1, b2, b3):
+    events(c)
+def brtsp(*bats, enabled=True):
+    r = rtsp(enabled=enabled)
+    for c, b in zip(r["cams"], bats):
+        if b != "absent":
+            c["battery"] = b
+    return r
+def bat(c):
+    return [e[1] for e in events(c) if e[0] == "battery"]
+n_created = len(D.created)
+responses.append(status(rtsp=brtsp(80, 55, None))); poll(bpar)
+check("배터리 값 → 카메라마다 battery 이벤트, null이면 안 냄", (bat(b1), bat(b2), bat(b3)), ([80], [55], []))
+check("배터리: 기존 카메라 기기를 새로 만들지 않음", len(D.created), n_created)
+responses.append(status(rtsp=brtsp(80, 55, None))); poll(bpar)
+check("같은 값 반복 → 내지 않음", (bat(b1), bat(b2), bat(b3)), ([], [], []))
+responses.append(status(rtsp=brtsp(79, None, "absent"))); poll(bpar)
+check("값이 바뀐 것만 냄, null·없음 → 마지막 값 유지(안 냄)", (bat(b1), bat(b2), bat(b3)), ([79], [], []))
+logs.clear()
+responses.append(status(rtsp=brtsp(101, -1, 50.5))); poll(bpar)
+check("범위 밖(101, -1)·정수 아님(50.5) → 무시, 카메라마다 경고 한 번", (bat(b1), bat(b2), bat(b3), len(warns("battery 값 형식 오류"))),
+      ([], [], [], 3))
+check("배터리 값이 틀려도 응답은 받음(감지·카메라 영향 없음)", bpar.fields.fails, 0)
+responses.append(status(rtsp=brtsp("80", True, 0))); poll(bpar)
+check("문자열·불리언 → 무시, 0은 냄, 같은 경고 다시 안 남김", (bat(b1), bat(b2), bat(b3), len(warns("battery 값 형식 오류"))),
+      ([], [], [0], 3))
+responses.append(status(rtsp=brtsp(79.0, 55, 0))); poll(bpar)
+check("79.0(정수 값의 실수) → 79로 같은 값, 안 냄. 형식이 돌아오면 경고 표시 풀림",
+      (bat(b1), bat(b2), b1.fields.battery_bad_logged), ([], [], None))
+responses.append(status(rtsp=brtsp(78, 54, 1, enabled=False))); poll(bpar)
+check("RTSP가 꺼져 있어도 배터리는 냄", (bat(b1), bat(b2), bat(b3)), ([78], [54], [1]))
+check("보낸 배터리 값 persist", (b1.fields.sent_battery, "sent_battery" in [k for k in b1.persisted.keys()]), (78, True))
+responses.append(status()); poll(bpar)
+check("옛 RPi(rtsp 없음) → 배터리 안 냄, 오류 없음", ([bat(c) for c in (b1, b2, b3)], bpar.fields.fails), ([[], [], []], 0))
+responses.append(status(rtsp=rtsp())); poll(bpar)
+check("옛 RPi(cams에 battery 없음) → 안 냄", [bat(c) for c in (b1, b2, b3)], [[], [], []])
+# 프로필에 battery가 아직 없는 기기
+b3.no_caps = lua.table_from({"battery": True})
+logs.clear()
+responses.append(status(rtsp=brtsp(78, 54, 9))); poll(bpar)
+responses.append(status(rtsp=brtsp(78, 54, 8))); poll(bpar)
+check("프로필에 battery 없는 기기 → 내지 않고 경고 한 번, 다른 기기는 그대로",
+      (bat(b3), len(warns("기기 프로필에 battery가 없어")), b3.fields.sent_battery), ([], 1, 1))
+check("프로필에 battery 없는 기기 → 같은 프로필 다시 붙이기를 한 번만 요청(기기는 새로 만들지 않음)",
+      ([m.profile for m in b3.metadata_updates.values()], [m.profile for m in b1.metadata_updates.values()], len(D.created)),
+      (["homecam-camera.v1"], [], n_created))
+b3.no_caps = lua.table()
+responses.append(status(rtsp=brtsp(78, 54, 8))); poll(bpar)
+check("프로필 갱신 뒤 → 지금 값을 냄", bat(b3), [8])
+check("배터리 시험: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
+
 print("\n실패:", failures if failures else "없음")
 sys.exit(1 if failures else 0)
