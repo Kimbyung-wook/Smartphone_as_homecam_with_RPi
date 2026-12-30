@@ -16,28 +16,59 @@ object BreathReport {
      * @param wallMs 입력 프레임 시계(ns)를 벽시계(ms)로 바꾼다
      * @param frameW 분석 영상 크기(회전·반전 전)
      */
+    /**
+     * 보낼 상태. MEASURING인데 bpm이 없거나 유한하지 않으면(계산 오류) 숫자를 내지 않고 NO_SIGNAL(`invalid_value`)로 낸다
+     */
+    fun state(r: BreathEstimator.Result): Pair<BreathEstimator.State, String?> =
+        if (r.state == BreathEstimator.State.MEASURING && (r.bpm == null || !r.bpm.isFinite())) BreathEstimator.State.NO_SIGNAL to INVALID
+        else r.state to r.reason
+
+    /**
+     * 유한하지 않은 값(NaN, 무한대)은 보내지 않는다: bpm이 그러면 [state]대로 NO_SIGNAL, 점 목록은 그 항목을 빼고,
+     * region·wave·roi는 null, tracks의 표본은 null, confidence는 0
+     */
     fun json(
         r: BreathEstimator.Result, tsMs: Long, wallMs: (Long) -> Long, frameW: Int, frameH: Int,
-        lqOriginUs: Long? = null, hqOriginUs: Long? = null,
+        lqOriginUs: Long? = null, hqOriginUs: Long? = null, roi: List<Double>? = null,
     ): JSONObject {
-        val measuring = r.state == BreathEstimator.State.MEASURING
+        val (state, reason) = state(r)
+        val measuring = state == BreathEstimator.State.MEASURING
         return JSONObject().apply {
             put("ts_ms", tsMs)
-            put("state", r.state.name)
-            put("bpm", if (measuring && r.bpm != null) round(r.bpm, 10.0) else JSONObject.NULL)
-            put("confidence", round(r.confidence, 100.0))
-            put("reason", if (measuring) JSONObject.NULL else r.reason ?: JSONObject.NULL)
-            val left = if (r.state == BreathEstimator.State.WARMUP && r.reason == "collecting") r.warmupLeftS else null
+            put("state", state.name)
+            put("bpm", if (measuring) round(r.bpm!!, 10.0) else JSONObject.NULL)
+            put("confidence", if (r.confidence.isFinite()) round(r.confidence, 100.0) else 0.0)
+            put("reason", if (measuring) JSONObject.NULL else reason ?: JSONObject.NULL)
+            val left = if (state == BreathEstimator.State.WARMUP && reason == "collecting") r.warmupLeftS?.takeIf { it.isFinite() } else null
             put("warmup_left_s", left?.let { round(it, 10.0) } ?: JSONObject.NULL)
-            put("region", r.region?.let { arr(it, 10_000.0) } ?: JSONObject.NULL)
-            put("points", JSONArray().also { a -> r.points.forEach { a.put(arr(it, 10_000.0)) } })
-            put("vectors", JSONArray().also { a -> if (measuring) r.vectors.forEach { a.put(arr(it, 1000.0)) } })
-            val w = if (measuring) r.wave else null
+            put("region", r.region?.takeIf { finite(it) }?.let { arr(it, 10_000.0) } ?: JSONObject.NULL)
+            put("points", JSONArray().also { a -> r.points.filter { finite(it) }.forEach { a.put(arr(it, 10_000.0)) } })
+            // vectors는 points와 같은 순서라 하나라도 유한하지 않으면 통째로 뺀다
+            val vec = if (measuring && r.vectors.all { finite(it) } && r.points.all { finite(it) }) r.vectors else emptyList()
+            put("vectors", JSONArray().also { a -> vec.forEach { a.put(arr(it, 1000.0)) } })
+            val w = if (measuring) r.wave?.takeIf { finite(it.v) } else null
             put("wave", w?.let {
                 JSONObject().put("end_ts_ms", wallMs(it.endTsNs)).put("dt_ms", it.dtMs).put("v", arr(it.v, 1000.0)).apply {
                     // 실시간 fMP4 시각(tfdt를 µs로 바꾼 값)과 같은 기준. 인코더 pts는 카메라 시각(img.timestamp)과 같다
                     lqOriginUs?.let { o -> put("end_media_us", it.endTsNs / 1000 - o) }
                     hqOriginUs?.let { o -> put("end_media_us_hq", it.endTsNs / 1000 - o) }
+                }
+            } ?: JSONObject.NULL)
+            // 지금 적용 중인 측정 영역(분석 좌표 0~1). 없으면 null
+            put("roi", roi?.takeIf { l -> l.all { it.isFinite() } }?.let { JSONArray().also { a -> it.forEach { v -> a.put(round(v, 10_000.0)) } } } ?: JSONObject.NULL)
+            // 지금 따라가고 있는 점(제자리 표시용). MEASURING에서는 points·tracks를 쓴다
+            put("watch", JSONArray().also { a -> if (!measuring) r.watch.filter { finite(it) }.forEach { a.put(arr(it, 10_000.0)) } })
+            // tracks의 번호는 points의 번호라, points에서 뺀 항목이 있으면 보내지 않는다
+            val tk = if (measuring && r.points.all { finite(it) }) r.tracks else null
+            put("tracks", tk?.let {
+                JSONObject().put("end_ts_ms", wallMs(it.endTsNs)).put("dt_ms", it.dtMs).apply {
+                    lqOriginUs?.let { o -> put("end_media_us", it.endTsNs / 1000 - o) }
+                    hqOriginUs?.let { o -> put("end_media_us_hq", it.endTsNs / 1000 - o) }
+                    put("idx", JSONArray().also { a -> it.idx.forEach { i -> a.put(i) } })
+                    // 0~1 좌표의 변위라 작다. 확대하지 않고 1e-5 단위로 보낸다. 놓친 표본은 null
+                    put("xy", JSONArray().also { a -> it.xy.forEach { p ->
+                        a.put(JSONArray().also { q -> p.forEach { v -> q.put(if (!v.isFinite()) JSONObject.NULL else round(v.toDouble(), 100_000.0)) } })
+                    } })
                 }
             } ?: JSONObject.NULL)
             put("frame", JSONArray().put(frameW).put(frameH))
@@ -46,6 +77,11 @@ object BreathReport {
 
     /** 끄는 순간 한 번 보낸다 */
     fun off(tsMs: Long): JSONObject = JSONObject().put("ts_ms", tsMs).put("state", OFF)
+
+    /** 측정 결과가 계산 오류로 유효하지 않을 때의 reason */
+    const val INVALID = "invalid_value"
+
+    private fun finite(v: FloatArray) = v.all { it.isFinite() }
 
     private fun round(v: Double, k: Double) = (v * k).roundToLong() / k
 

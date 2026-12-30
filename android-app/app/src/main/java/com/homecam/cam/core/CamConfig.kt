@@ -120,6 +120,21 @@ data class CamConfig(
 
     fun zoneMask(): BooleanArray = BooleanArray(ZONE_COLS * ZONE_ROWS) { motionZones[it] == '1' }
 
+    /**
+     * 호흡용 움직임 판정의 구역: [breathRoi]에 조금이라도 겹치는 칸. 영역이 없으면 화면 전체.
+     * 감지 이벤트에 쓰는 [motionZones]와는 관계없다
+     */
+    fun breathZoneMask(): BooleanArray {
+        val r = breathRoi ?: return BooleanArray(ZONE_COLS * ZONE_ROWS) { true }
+        return BooleanArray(ZONE_COLS * ZONE_ROWS) { i ->
+            val c = i % ZONE_COLS
+            val row = i / ZONE_COLS
+            val x0 = c.toDouble() / ZONE_COLS; val x1 = (c + 1).toDouble() / ZONE_COLS
+            val y0 = row.toDouble() / ZONE_ROWS; val y1 = (row + 1).toDouble() / ZONE_ROWS
+            r[0] < x1 && r[0] + r[2] > x0 && r[1] < y1 && r[1] + r[3] > y0
+        }
+    }
+
     companion object {
         const val ZONE_COLS = 8
         const val ZONE_ROWS = 6

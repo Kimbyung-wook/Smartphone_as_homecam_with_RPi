@@ -144,12 +144,18 @@ class BreathWorker(
             if (res != null) {
                 load.onStep((System.nanoTime() - t0) / 1e6)
                 diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames)
-                if (s.live) state = res.state.name
+                val st = BreathReport.state(res).first.name
+                if (s.live) state = st
                 val now = System.currentTimeMillis()
-                if (s.live && s.gate.shouldSend(now, res.state.name)) {
-                    val off = f.wallOffsetMs
-                    val (lqO, hqO) = mediaOrigin()
-                    publish(BreathReport.json(res, now, { ns -> ns / 1_000_000 + off }, f.w, f.h, lqO, hqO))
+                if (s.live && s.gate.shouldSend(now, st)) {
+                    // 이벤트 하나를 만들거나 보내다 실패해도 그 회만 건너뛴다(측정은 이어 간다). 녹화·실시간·감지는 다른 스레드라 영향이 없다
+                    try {
+                        val off = f.wallOffsetMs
+                        val (lqO, hqO) = mediaOrigin()
+                        publish(BreathReport.json(res, now, { ns -> ns / 1_000_000 + off }, f.w, f.h, lqO, hqO, s.estRoi))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "breath event skipped", e)
+                    }
                 }
             }
         } catch (e: Exception) {

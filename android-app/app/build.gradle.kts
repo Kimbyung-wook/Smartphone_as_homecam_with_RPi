@@ -80,6 +80,8 @@ android {
     testOptions {
         // 순수 로직 단위 시험에서 android.util.Log 같은 호출이 예외를 내지 않게 한다.
         unitTests.isReturnDefaultValues = true
+        // 호흡 합성 영상 시험이 길어서 시험 묶음(class)을 4개 프로세스에 나눠 돌린다. 합성 무늬를 프로세스마다 들고 있어 힙을 늘린다
+        unitTests.all { it.maxParallelForks = 4; it.maxHeapSize = "1g" }
     }
 }
 
