@@ -1503,6 +1503,7 @@ function renderStatus(s, sys) {
       opt("인코더(저화질 / 고화질)", encText(c)),
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       opt("호흡수 추정 처리", breathLoadText(c)),
+      opt("호흡 움직임 진단", breathDiagText(c)),
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
@@ -1601,6 +1602,18 @@ function breathLoadText(c) {
              Array.isArray(c.breath_stabilization_off) && c.breath_stabilization_off.length
                ? `손떨림 보정 끔: ${c.breath_stabilization_off.map((k) => ({ video: "영상", optical: "광학" }[k] || k)).join("·")}` : null];
   return t.filter(Boolean).join(" · ") || "재는 중";
+}
+// 호흡 MOVING 까닭(IFC-05 breath_diag, 앞 10초): 숫자만 그대로. 숫자가 아닌 값은 보이지 않는다
+function breathDiagText(c) {
+  const d = c.breath_diag;
+  if (c.breath_enabled !== true || !d || typeof d !== "object" || Array.isArray(d)) return null;
+  const n = (k) => (typeof d[k] === "number" && Number.isFinite(d[k]) ? +d[k].toFixed(2) : "-");
+  const by = d.moving_by && typeof d.moving_by === "object" ? d.moving_by : {};
+  const b = (k) => (typeof by[k] === "number" && Number.isFinite(by[k]) ? by[k] : "-");
+  return `분석 ${n("steps")}회 중 MOVING ${n("moving_steps")} · 점 ${n("points_avg")} (따라감 ${n("tracked_avg")}) · `
+    + `움직인 점 평균 ${n("moved_avg")} 최대 ${n("moved_max")} · 놓친 점 평균 ${n("lost_avg")} 최대 ${n("lost_max")} · `
+    + `공통 이동 최대 ${n("common_px_max")}px · 기준 ${n("limit")} · `
+    + `까닭: 움직임 ${b("moved")} · 놓침 ${b("lost")} · 공통 ${b("common")} · 점 부족 ${b("few_points")} · 움직임 감지 ${b("detector")}`;
 }
 function hubPollText(s) {
   if (s == null) return "아직 없음";
@@ -2757,12 +2770,15 @@ document.addEventListener("keydown", (e) => {
 // 점·영역만 제자리에 두고 화살표와 움직이는 점을 숨긴다. 화면에서 움직이는 것은 모두 실제로 잰 표본이다(PM 결정)
 // 맞춘 비율(값은 빼고 비율만)은 웹 진단(/api/diag, stage "breath")으로 10분마다·화면을 떠날 때 남긴다
 const BREATH_STALE_MS = 5000, BREATH_PIPE_S = 0.4, BREATH_ARROW_PX = 22;
-const BREATH_TEXT = { WARMUP: "측정 준비 중", MOVING: "움직임 감지, 측정 멈춤", NO_SIGNAL: "측정 불가, 직접 확인",
-                      OFFLINE: "연결 끊김, 직접 확인" };
+// 왼쪽 위 배지 문구. 초록색·안심 문구는 쓰지 않는다
+const BREATH_TEXT = { WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
+                      OFFLINE: "호흡 연결 끊김, 직접 확인" };
 const breathView = {
   b: null, sel: null, at: 0, raf: 0, drawing: null, sync: "none",
   stat: { ok: 0, miss: 0, t0: performance.now() },   // 물결을 그리려던 프레임 중 보이는 시각의 표본이 있던(ok)·없던(miss) 수
   show: (() => { try { return localStorage.getItem("homecam.breathShow") !== "0"; } catch (_) { return true; } })(),
+  // 호흡 설정 패널 접기: 보는 기기마다 기억. 고른 적이 없으면 접힘("호흡 설정" 버튼 하나)
+  fold: (() => { try { return localStorage.getItem("homecam.breathFold") !== "0"; } catch (_) { return true; } })(),
   set(b, sel) {
     if (b === undefined) { this.clear(); return; }   // 손님(값 없음)
     this.b = b; this.sel = sel; this.at = performance.now();
@@ -2779,14 +2795,23 @@ const breathView = {
   tick() {
     const c = this.cur(), panel = $("breath-panel");
     panel.hidden = !c;
-    $("breath-roi").hidden = !c || !!this.drawing;
+    const folded = this.fold && !this.drawing;   // 그리는 중에는 "그리기 취소" 버튼이 보이게 편다
+    panel.classList.toggle("folded", folded);
+    setText($("breath-fold"), folded ? "호흡 설정" : "호흡 설정 닫기");
+    $("breath-fold").setAttribute("aria-expanded", String(!folded));
+    // 확인 문구: 펼쳤을 때, 또는 점 표시가 켜져 있고 측정 중이면 접혀 있어도
+    $("breath-check").hidden = !c || !(!folded || (this.show && c.state === "MEASURING"));
+    // 그리는 중에는 같은 버튼이 "그리기 취소"(터치에는 Esc 가 없음)
+    $("breath-roi").hidden = !c;
+    setText($("breath-roi"), this.drawing ? "그리기 취소" : "영역 그리기");
     $("breath-roi-clear").hidden = !c || !!this.drawing;
     $("breath-show").setAttribute("aria-pressed", String(this.show));
     if (!c && this.drawing) this.stopDraw();
-    if (c) {
-      const t = c.state === "MEASURING" && typeof c.bpm === "number" ? `추정 분당 ${Math.round(c.bpm)}회` : BREATH_TEXT[c.state] || "";
-      setText($("breath-text"), `호흡 · ${t}`);
-    }
+    // 왼쪽 위 배지: 숫자는 MEASURING 일 때만. 숫자가 있으면 "참고용, 의료기기 아님"을 바로 아래에 늘 보인다
+    const num = !!c && c.state === "MEASURING" && typeof c.bpm === "number";
+    $("breath-badge").hidden = !c;
+    $("breath-ref").hidden = !num;
+    if (c) setText($("breath-text"), num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : BREATH_TEXT[c.state] || "");
     const anim = !!c && (this.drawing || (this.show && Array.isArray(c.points) && c.points.length));
     if (anim && !this.raf) this.raf = requestAnimationFrame(() => this.frame());
     if (!anim) this.wipe();
@@ -2947,9 +2972,9 @@ const breathView = {
   // 영역 그리기: 버튼을 누른 뒤 영상 위를 끌어 사각형을 정한다. 놓으면 공기계 설정 breath_roi 로 보낸다
   startDraw() {
     if (!this.cur()) return;
-    this.drawing = { a: null, b: null };
-    playerEl.classList.add("breath-draw");
-    focusPick.hint("측정할 곳(가슴·배)을 영상에서 끌어 사각형으로 그리세요 (Esc 취소)");
+    this.drawing = { a: null, b: null, id: null };   // id: 그리는 손가락(pointerId). 다른 손가락은 무시
+    playerEl.classList.add("breath-draw");   // 그리는 중에는 touch-action: none(끌기를 스크롤로 가져가지 않게)
+    focusPick.hint("측정할 곳(가슴·배)을 영상에서 끌어 사각형으로 그리세요");
     this.tick();
   },
   stopDraw() {
@@ -2971,34 +2996,58 @@ const breathView = {
     }
   },
 };
+// 영역 그리기 입력. 한 손가락(처음 누른 pointerId)만 따른다. 끌기가 취소되거나(pointercancel) 너무 작으면
+// 그리기 상태는 그대로 두고 시작점만 지워 바로 다시 그릴 수 있게 한다. 끝내려면 "그리기 취소"(또는 Esc)
 playerEl.addEventListener("pointerdown", (e) => {
   const d = breathView.drawing;
   if (!d || e.target.closest("button")) return;
   e.preventDefault(); e.stopPropagation();
+  if (d.id !== null) return;   // 두 번째 손가락
+  d.id = e.pointerId;
   d.a = { x: e.clientX, y: e.clientY }; d.b = { ...d.a };
-  playerEl.setPointerCapture?.(e.pointerId);
+  try { playerEl.setPointerCapture(e.pointerId); } catch (_) { /* 이미 떨어진 손가락 */ }
 }, true);
-playerEl.addEventListener("pointermove", (e) => { const d = breathView.drawing; if (d && d.a) d.b = { x: e.clientX, y: e.clientY }; }, true);
+playerEl.addEventListener("pointermove", (e) => {
+  const d = breathView.drawing;
+  if (!d || e.pointerId !== d.id || !d.a) return;
+  e.preventDefault();
+  d.b = { x: e.clientX, y: e.clientY };
+}, true);
+const breathDrawReset = (e) => {
+  const d = breathView.drawing;
+  if (!d || e.pointerId !== d.id) return;
+  d.a = d.b = null; d.id = null;
+  focusPick.hint("그리기가 끊겼습니다. 다시 끌어 그리세요");
+};
+playerEl.addEventListener("pointercancel", breathDrawReset, true);
 playerEl.addEventListener("pointerup", (e) => {
   const d = breathView.drawing;
-  if (!d || !d.a) return;
+  if (!d || e.pointerId !== d.id || !d.a) return;
   e.preventDefault(); e.stopPropagation();
-  const g = breathView.geo();
-  breathView.stopDraw(); focusPick.hint("");
+  const a = d.a, g = breathView.geo();
+  d.a = d.b = null; d.id = null;
   if (!g) return;
-  const p = breathView.fromScreen(d.a.x, d.a.y, g), q = breathView.fromScreen(e.clientX, e.clientY, g);
+  const p = breathView.fromScreen(a.x, a.y, g), q = breathView.fromScreen(e.clientX, e.clientY, g);
   const r4 = (t) => Math.round(t * 10000) / 10000;
   const x0 = Math.min(p.x, q.x), y0 = Math.min(p.y, q.y), w = Math.abs(q.x - p.x), h = Math.abs(q.y - p.y);
-  if (w < 0.05 || h < 0.05) { focusPick.hint("영역이 너무 작습니다. 다시 그리세요", 3000); return; }
+  if (w < 0.05 || h < 0.05) { focusPick.hint("영역이 너무 작습니다. 손가락을 떼지 말고 더 크게 끌어 다시 그리세요"); return; }
+  breathView.stopDraw(); focusPick.hint("");
   breathView.sendRoi([r4(x0), r4(y0), r4(Math.min(w, 1 - x0)), r4(Math.min(h, 1 - y0))]);
 }, true);
 playerEl.addEventListener("click", (e) => { if (breathView.drawing && !e.target.closest("button")) { e.preventDefault(); e.stopPropagation(); } }, true);
 playerEl.addEventListener("dblclick", (e) => { if (breathView.drawing) { e.preventDefault(); e.stopPropagation(); } }, true);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && breathView.drawing) { breathView.stopDraw(); focusPick.hint(""); } });
 $("breath-show").addEventListener("click", () => breathView.toggleShow());
+$("breath-fold").addEventListener("click", () => {
+  breathView.fold = !breathView.fold;
+  try { localStorage.setItem("homecam.breathFold", breathView.fold ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ }
+  breathView.tick();
+});
 setInterval(() => breathView.report("interval"), 10 * 60 * 1000);
 document.addEventListener("visibilitychange", () => { if (document.hidden) breathView.report("leave"); });
-$("breath-roi").addEventListener("click", () => (breathView.drawing ? breathView.stopDraw() : breathView.startDraw()));
+$("breath-roi").addEventListener("click", () => {
+  if (breathView.drawing) { breathView.stopDraw(); focusPick.hint(""); } else breathView.startDraw();
+});
 $("breath-roi-clear").addEventListener("click", () => breathView.sendRoi(null));
 // 시네마 뷰 높이 계산에 쓰는 위 막대·아래 탭 높이(영상이 그 사이에 다 보이게)
 function measureTop() {

@@ -1324,6 +1324,7 @@ class BreathTest(unittest.TestCase):
         self.assertIs(cam["breath_enabled"], True)
         self.assertIn(cam["breath_state"], ("WARMUP", "MEASURING"))   # 상태(status)는 켤 때와 10초마다 오므로 켤 때 값일 수 있음
         self.assertIn("analysis", cam["stream_fov"])
+        self.assertEqual(set(cam["breath_diag"]["moving_by"]), {"moved", "lost", "common", "few_points", "detector"})
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
         self.assertNotIn("breath", g)
         self.assertFalse([k for k in g["camera"] if k.startswith("breath") or k == "stream_fov"])

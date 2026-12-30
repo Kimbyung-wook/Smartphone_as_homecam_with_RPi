@@ -134,7 +134,14 @@ body.pseudo-full-on { overflow: hidden; }
 .label.stall .beat, .cell.stall .beat, .label.wait .beat, .cell.wait .beat { background: #9a9a9a; }
 .grid .cell-name .beat { display: inline-block; width: 7px; height: 7px; margin-right: 5px; }
 /* 감지 배지: 왼쪽 위 표시 밑. 영상과 함께 돌리거나 뒤집지 않는다(틀에 붙어 늘 바로 읽힘). 색만으로 구분하지 않게 글자를 같이 쓴다 */
-.det-badges { position: absolute; left: 10px; top: 38px; z-index: 1; display: flex; gap: 6px; pointer-events: none; }
+/* 왼쪽 위 배지 묶음: 감지 배지 줄 + 호흡 배지 줄(세로로 쌓아 겹치지 않게) */
+.tl-badges { position: absolute; left: 10px; top: 38px; z-index: 1; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 4px; pointer-events: none; max-width: calc(100% - 20px); }
+.det-badges { display: flex; gap: 6px; }
+.breath-badge { display: flex; flex-direction: column; gap: 1px; background: rgba(0,0,0,.62); color: #fff; border-left: 4px solid #ffd25a;
+  border-radius: 6px; padding: 2px 8px 3px 6px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
+.breath-badge[hidden], .breath-ref[hidden], .breath-check[hidden] { display: none; }
+.breath-ref { font-size: 11.5px; font-weight: 500; color: #ffd25a; }
 .det-badges[hidden], .det-badge[hidden], .grid .cell-det[hidden] { display: none; }
 .det-badge {
   display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: #fff;
@@ -151,16 +158,29 @@ body.pseudo-full-on { overflow: hidden; }
 .player .breath-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
 .player.breath-draw { cursor: crosshair; outline: 2px dashed #ffd25a; outline-offset: -2px; }
 .player.breath-draw .breath-layer { pointer-events: none; }
+/* 그리는 동안 손가락 끌기를 스크롤·확대로 가져가지 않게(가져가면 pointercancel 로 끌기가 사라짐) */
+.player.breath-draw, .player.breath-draw * { touch-action: none; }
 .breath-panel {
   position: absolute; left: 10px; bottom: 54px; z-index: 2; max-width: min(320px, calc(100% - 20px));
   background: rgba(0,0,0,.62); color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 12px;
 }
 .breath-panel[hidden], .breath-wave-row[hidden], .breath-btns button[hidden] { display: none; }
-.breath-text { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.breath-note { margin: 3px 0 0; color: #ffd25a; font-size: 11.5px; line-height: 1.35; }
-.breath-wave-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; color: #ddd; font-size: 11px; }
+.breath-fold { min-height: 28px; padding: 1px 10px; font-size: 12px; background: rgba(0,0,0,.55); color: #fff; border-color: rgba(255,255,255,.35); }
+/* 펼친 패널: 확인 문구 한 줄 + (물결·버튼) + 닫기 버튼을 버튼 줄 끝에. 낮게 만들어 왼쪽 위 배지를 가리지 않게 */
+/* 1줄: 확인 문구 + 호흡 설정(닫기) 버튼, 2줄(펼쳤을 때): 작은 물결 + 버튼들 */
+.breath-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.breath-panel[hidden] { display: none; }
+.breath-check { flex: 1 1 0; min-width: 0; order: 0; }
+.breath-fold { order: 1; flex: none; margin-left: auto; }
+.breath-body { flex-basis: 100%; order: 2; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.breath-body .breath-btns { margin: 0; }
+.breath-panel.folded { background: none; padding: 0; }
+.breath-panel.folded .breath-body { display: none; }
+.breath-check { margin: 0; color: #ffd25a; font-size: 11.5px; line-height: 1.35; }
+.breath-panel.folded .breath-check { background: rgba(0,0,0,.62); border-radius: 6px; padding: 2px 7px; }
+.breath-wave-row { display: flex; flex-direction: column; align-items: flex-start; gap: 0; color: #ddd; font-size: 10px; }
 .breath-wave-row canvas { width: 120px; height: 26px; background: rgba(255,255,255,.08); border-radius: 3px; }
-.breath-btns { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
+.breath-btns { display: flex; gap: 6px; margin: 3px 0 0; flex-wrap: wrap; }
 .breath-btns button { min-height: 28px; padding: 2px 8px; font-size: 12px; background: rgba(255,255,255,.14); color: #fff; border-color: transparent; }
 .breath-btns button[aria-pressed="true"] { background: rgba(255,255,255,.85); color: #000; }
 .grid .cell-det { position: absolute; left: 6px; top: 30px; display: flex; gap: 4px; pointer-events: none; }
@@ -339,3 +359,11 @@ body.grid-on .guest-bar { display: none; }
 .admin-pill button { min-height: 28px; padding: 2px 8px; font-size: 12px; }
 #elevate-pw { width: 100%; min-height: 40px; font-size: 16px; }
 .elevate-msg { min-height: 1.2em; color: var(--bad); }
+@media (max-width: 514px) {
+  .breath-panel { left: 6px; bottom: 46px; max-width: calc(100% - 12px); font-size: 11px; padding: 4px 7px; }
+  .breath-btns button { min-height: 26px; padding: 1px 6px; font-size: 11px; }
+  .breath-badge { font-size: 12px; } .breath-ref { font-size: 11px; }
+  /* 좁은 화면에서 펼치면 아래 끝까지 내려 배지와 겹치지 않게(그동안 화질·소리 버튼은 가려짐) */
+  .breath-panel:not(.folded) { bottom: 6px; }
+  .breath-wave-row canvas { width: 72px; height: 20px; }
+}

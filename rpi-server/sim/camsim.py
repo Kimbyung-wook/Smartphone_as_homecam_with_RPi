@@ -365,6 +365,11 @@ class FakeCamera:
                 "breath_ms_avg": 6.5 if on else None, "breath_ms_max": 14.0 if on else None,
                 "breath_busy_pct": 4.2 if on else None, "breath_frames": 300 if on else 0,
                 "breath_skipped": 0, "breath_skipped_total": 0, "breath_stabilization_off": ["video"] if on else [],
+                "breath_diag": {"steps": 100, "moving_steps": 100 if st == "MOVING" else 0, "points_avg": 300.0,
+                                "tracked_avg": 289.4, "moved_avg": 0.0, "moved_max": 0, "lost_avg": 9.8, "lost_max": 16,
+                                "common_px_max": 0.05, "limit": 9,
+                                "moving_by": {"moved": 0, "lost": 0, "common": 0, "few_points": 0,
+                                              "detector": 5 if st == "MOVING" else 0}} if on else None,
                 "breath_view": {"lq": [0, -0.0625, 1, 1.125], "hq": [0, -0.1667, 1, 1.3333]},
                 "stream_fov": {"analysis": [0, 0, 1, 1], "lq": [0, 0.0556, 1, 0.8889], "hq": [0, 0.125, 1, 0.75]}}
 
