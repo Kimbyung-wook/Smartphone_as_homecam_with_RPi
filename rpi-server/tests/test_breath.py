@@ -44,6 +44,19 @@ class ValidateTest(unittest.TestCase):
             self.assertEqual(len(v["points"]), 2)   # 점·영역은 둔다(어디를 보는지 확인용)
         self.assertEqual(validate({"ts_ms": 1, "state": "OFF"}), {"ts_ms": 1, "state": "OFF"})
 
+    def test_warmup_left(self):
+        """준비 남은 시간: WARMUP 일 때만 0~60. 틀리면 이 필드만 버리고 이벤트는 살린다"""
+        w = lambda v, st="WARMUP": validate(ev(state=st, bpm=None, vectors=[], wave=None, reason="collecting", warmup_left_s=v))
+        self.assertEqual(w(12.34)["warmup_left_s"], 12.3)
+        self.assertEqual(w(0)["warmup_left_s"], 0.0)
+        for bad in (61, -1, "12", True, float("nan"), None):
+            v = w(bad)
+            self.assertIsNotNone(v, bad)
+            self.assertNotIn("warmup_left_s", v, bad)
+        for st in ("MEASURING", "MOVING", "NO_SIGNAL"):
+            self.assertNotIn("warmup_left_s", validate(ev(state=st, warmup_left_s=5)), st)
+        self.assertNotIn("warmup_left_s", validate(ev(state="MEASURING", warmup_left_s=5)) or {})
+
     def test_rejects(self):
         bad = [
             None, [], {"state": "MEASURING"}, ev(state="SLEEP"), ev(ts_ms="1"), ev(ts_ms=True),

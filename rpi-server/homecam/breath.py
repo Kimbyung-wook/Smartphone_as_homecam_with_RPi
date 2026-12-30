@@ -16,6 +16,7 @@ STALE_S = 5.0          # 이만큼 새 값이 없으면 OFFLINE
 MAX_POINTS = 40
 MAX_WAVE = 60          # 3초 ÷ 0.1초 = 30 예상. 넉넉히
 MAX_REASON = 64
+MAX_WARMUP_LEFT_S = 60.0
 RECT_EPS = 1e-3        # 앱이 좌표를 소수 4자리로 반올림해 x+w 가 1을 조금 넘을 수 있음
 
 
@@ -69,6 +70,11 @@ def validate(obj) -> dict | None:
                                   and all(isinstance(x, int) and not isinstance(x, bool) and 0 < x <= 8192 for x in frame)):
         return None
     out["frame"] = frame
+    if st == "WARMUP":
+        # 측정 구간이 찰 때까지 남은 초(앱 0~15). 틀린 값은 이 필드만 버리고 이벤트는 살린다. 옛 앱은 없음
+        left = obj.get("warmup_left_s")
+        if _num(left, 0.0, MAX_WARMUP_LEFT_S):
+            out["warmup_left_s"] = round(float(left), 1)
     if st == "MEASURING":
         bpm = obj.get("bpm")
         if not _num(bpm, 1.0, 200.0):

@@ -142,6 +142,7 @@ body.pseudo-full-on { overflow: hidden; }
   border-radius: 6px; padding: 2px 8px 3px 6px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
 .breath-badge[hidden], .breath-ref[hidden], .breath-check[hidden] { display: none; }
 .breath-ref { font-size: 11.5px; font-weight: 500; color: #ffd25a; }
+.breath-line { white-space: normal; }
 .det-badges[hidden], .det-badge[hidden], .grid .cell-det[hidden] { display: none; }
 .det-badge {
   display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: #fff;

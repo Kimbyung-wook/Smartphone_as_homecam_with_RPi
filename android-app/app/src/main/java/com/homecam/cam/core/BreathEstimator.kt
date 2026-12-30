@@ -67,9 +67,14 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val points: List<FloatArray> = emptyList(),
         val vectors: List<FloatArray> = emptyList(),
         val wave: Wave? = null,
+        /**
+         * [State.WARMUP]·`collecting`일 때만: 이대로 가만히 있으면 측정 구간([MIN_WINDOW_S])이 찰 때까지 남은 초(0~15).
+         * 모아 둔 첫 표본의 시각으로 센다. 점을 막 다시 골라 표본이 없으면 15. 그 밖에는 null
+         */
+        val warmupLeftS: Double? = null,
     ) {
         /** 같은 내용에 시각만 바꾼다(평가 사이 0.1초마다 앞 결과를 이어 낼 때) */
-        fun at(ts: Long) = Result(ts, state, bpm, confidence, reason, region, points, vectors, wave)
+        fun at(ts: Long) = Result(ts, state, bpm, confidence, reason, region, points, vectors, wave, warmupLeftS)
     }
 
     /**
@@ -260,7 +265,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < MIN_WINDOW_S) return unstable(ts)
         if (t - samples.first().t >= MIN_WINDOW_S) staleRefreshes = 0
-        if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts)
+        if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts, t)
         if (t < nextEvalT) return last.at(ts)
         nextEvalT = t + 1.0 - 0.01
         return evaluate(tr, ts)
@@ -272,9 +277,13 @@ class BreathEstimator(private val cfg: Config = Config()) {
         return Result(ts, State.NO_SIGNAL, reason = if (lastLuma < DARK_LUMA) "too_dark" else "unstable_features")
     }
 
-    private fun waiting(ts: Long): Result {
+    /** @param t 지금 시각(초). 모아 둔 표본이 있으면 남은 준비 시간을 셀 때 쓴다 */
+    private fun waiting(ts: Long, t: Double? = null): Result {
         val few = (tracker?.points?.size ?: 0) < MIN_POINTS
-        return if (few) Result(ts, State.NO_SIGNAL, reason = "few_features") else Result(ts, State.WARMUP, reason = "collecting")
+        if (few) return Result(ts, State.NO_SIGNAL, reason = "few_features")
+        val first = samples.firstOrNull()?.t
+        val left = if (first == null || t == null) MIN_WINDOW_S else (MIN_WINDOW_S - (t - first)).coerceIn(0.0, MIN_WINDOW_S)
+        return Result(ts, State.WARMUP, reason = "collecting", warmupLeftS = left)
     }
 
     /** 지금 영상을 새 기준으로 삼고 특징점을 다시 고른다. 모아 둔 신호는 버린다. */

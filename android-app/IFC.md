@@ -133,7 +133,7 @@ flowchart LR
   - 고화질 녹화 시작·종료는 공기계가 정한다(TBD-03). RPi가 꺼져 있어도 녹화는 된다.
 - 호흡 메시지(시험판, **참고용이며 의료기기도 무호흡 경보기도 아님**)
   ```json
-  {"ts_ms": 1733300000000, "state": "MEASURING", "bpm": 42.0, "confidence": 0.8, "reason": null,
+  {"ts_ms": 1733300000000, "state": "MEASURING", "bpm": 42.0, "confidence": 0.8, "reason": null, "warmup_left_s": null,
    "region": [0.4, 0.3, 0.2, 0.2], "points": [[0.45, 0.35], [0.47, 0.36]], "vectors": [[0.02, 1.0], [0.05, 0.71]],
    "wave": {"end_ts_ms": 1733299999950, "end_media_us": 81234567, "end_media_us_hq": 81200000, "dt_ms": 100, "v": [0.12, 0.35, 0.61]}, "frame": [640, 480]}
   ```
@@ -144,6 +144,7 @@ flowchart LR
   | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null |
   | `confidence` | 0~1. 주기가 얼마나 뚜렷한지이며 호흡이 맞을 확률이 아니다 |
   | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`, `unstable_features`(점이 잡음에 흔들려 믿고 따라갈 수 없음), `too_dark`(같은 까닭인데 평균 휘도가 40 미만). `MEASURING`이면 null |
+  | `warmup_left_s` | `WARMUP`·`collecting`일 때만: 이대로 가만히 있으면 측정 구간(15초)이 찰 때까지 남은 초(0~15, 소수 1자리). 모아 둔 첫 표본의 시각으로 센다. 움직임이나 점 다시 고르기로 구간이 처음부터 시작하면 15로 돌아간다. 구간이 차도 숫자는 확인(`confirming`)을 거친 뒤에 나온다. 그 밖의 상태, `confirming`, 아직 점을 고르기 전에는 null |
   | `region` | 고른 점을 감싼 영역 [x, y, w, h]. 없으면 null |
   | `points` | 고른 특징점 [x, y]. 점수가 높은 순으로 최대 40개. `WARMUP`(`confirming`)에도 올 수 있다. 없으면 빈 배열 |
   | `vectors` | `points`와 같은 순서의 [dx, dy]. 고른 점이 함께 오르내리는 방향과 상대 크기(가장 큰 점이 길이 1). `MEASURING`에서만 있고 다른 상태에서는 빈 배열 |
@@ -639,6 +640,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-30 | 호흡 메시지에 `warmup_left_s`(측정 구간이 찰 때까지 남은 초) 추가(사용자 요청) |
 | 2026-12-30 | 호흡: 움직임 감지가 꺼져 있어도 호흡 측정이 켜져 있으면 기존 움직임 판정을 호흡용으로만 돌림(이벤트·녹화·알림 없음, 구역은 화면 전체) |
 | 2026-12-30 | 호흡 움직임 판정: 놓친 점으로는 `MOVING`을 만들지 않고, 점을 다시 고른 직후 놓친 점은 뺌. 점을 믿고 따라갈 수 없으면 `NO_SIGNAL`(`unstable_features`, `too_dark`). IFC-05 `breath_diag`에 `fps`·`bucket_frames_avg`·`luma_avg`·`luma_min` 추가(S21U 어두운 방에서 MOVING이 끝나지 않음, 사용자 승인) |
 | 2026-12-30 | 호흡: 기존 움직임 감지가 움직임으로 보는 동안 `MOVING`(사용자 요청), IFC-05 `breath_diag`(MOVING 까닭 진단, PM 요청) |

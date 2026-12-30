@@ -1314,8 +1314,13 @@ class BreathTest(unittest.TestCase):
         self.assertEqual((s, cfg["breath_enabled"]), (200, True))
         self.assertTrue(wait_for(lambda: b().get("state") == "WARMUP", 4))
         self.assertNotIn("bpm", b())
+        self.assertTrue(0 <= b().get("warmup_left_s", -1) <= camsim.BREATH_WARMUP_S)   # 준비 남은 시간(관리자만)
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertNotIn("breath", g)
+        self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "warmup" in k or "breath" in k])
         self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
         m = b()
+        self.assertNotIn("warmup_left_s", m)
         self.assertEqual((m["bpm"], len(m["wave"]["v"]), len(m["vectors"]), len(m["points"]), m["frame"]),
                          (30.0, 30, 12, 12, [640, 480]))
         self.assertTrue(wait_for(lambda: isinstance(st()["camera"].get("breath_ms_avg"), (int, float)), 3))

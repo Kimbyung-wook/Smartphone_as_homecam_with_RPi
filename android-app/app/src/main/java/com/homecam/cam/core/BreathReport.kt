@@ -27,6 +27,8 @@ object BreathReport {
             put("bpm", if (measuring && r.bpm != null) round(r.bpm, 10.0) else JSONObject.NULL)
             put("confidence", round(r.confidence, 100.0))
             put("reason", if (measuring) JSONObject.NULL else r.reason ?: JSONObject.NULL)
+            val left = if (r.state == BreathEstimator.State.WARMUP && r.reason == "collecting") r.warmupLeftS else null
+            put("warmup_left_s", left?.let { round(it, 10.0) } ?: JSONObject.NULL)
             put("region", r.region?.let { arr(it, 10_000.0) } ?: JSONObject.NULL)
             put("points", JSONArray().also { a -> r.points.forEach { a.put(arr(it, 10_000.0)) } })
             put("vectors", JSONArray().also { a -> if (measuring) r.vectors.forEach { a.put(arr(it, 1000.0)) } })

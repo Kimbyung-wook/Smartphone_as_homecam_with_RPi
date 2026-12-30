@@ -2816,7 +2816,17 @@ const breathView = {
     $("breath-badge").hidden = !c;
     $("breath-ref").hidden = !num;
     const why = c && c.state === "NO_SIGNAL" && Object.prototype.hasOwnProperty.call(BREATH_NO_SIGNAL, c.reason) ? BREATH_NO_SIGNAL[c.reason] : null;
-    if (c) setText($("breath-text"), num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : why || BREATH_TEXT[c.state] || "");
+    // 준비 남은 시간: 받은 값에서 그 뒤 지난 시간을 빼 1초마다 줄인다(새 이벤트가 오면 그 값에 맞춤, 다시 시작하면 늘어남).
+    // 0이 되었거나 reason 이 confirming 이면 "호흡 신호 확인 중". 결과를 약속하는 문구는 쓰지 않는다.
+    // 초는 aria-hidden 칸에 따로 두어 화면 읽기 프로그램은 상태가 바뀔 때만 읽는다
+    let main = num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : why || (c && BREATH_TEXT[c.state]) || "", left = "";
+    if (c && c.state === "WARMUP") {
+      const rest = typeof c.warmup_left_s === "number"
+        ? Math.ceil(c.warmup_left_s - ((c.age_ms || 0) + (performance.now() - this.at)) / 1000) : null;
+      if (c.reason === "confirming" || (rest !== null && rest <= 0)) main = "호흡 신호 확인 중";
+      else if (rest !== null) left = ` · 약 ${rest}초`;
+    }
+    if (c) { setText($("breath-text"), main); setText($("breath-left"), left); }
     const anim = !!c && (this.drawing || (this.show && Array.isArray(c.points) && c.points.length));
     if (anim && !this.raf) this.raf = requestAnimationFrame(() => this.frame());
     if (!anim) this.wipe();

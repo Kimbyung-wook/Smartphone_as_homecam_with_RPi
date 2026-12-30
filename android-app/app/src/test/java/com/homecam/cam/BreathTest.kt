@@ -744,3 +744,70 @@ class BreathMotionTest {
         assertEquals(1, by.getInt("lost")); assertEquals(1, by.getInt("few_points")); assertEquals(0, by.getInt("detector"))
     }
 }
+
+
+/** 준비 중 남은 시간(warmup_left_s) */
+class BreathWarmupLeftTest {
+    private val scene = Scene(wave(0.75, 0.8))
+
+    private fun run(seconds: Double, external: (Double) -> Boolean = { false }): List<BreathEstimator.Result> {
+        val est = BreathEstimator()
+        val out = ArrayList<BreathEstimator.Result>()
+        for (i in 0 until (seconds * 30).toInt()) {
+            val t = i / 30.0
+            est.addFrame(scene.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong(), external(t))?.let { out += it }
+        }
+        return out
+    }
+
+    private fun collecting(r: BreathEstimator.Result) = r.state == State.WARMUP && r.reason == "collecting"
+
+    /** 처음 모으는 동안 15초에서 0 가까이까지 줄고, 지난 시각만큼 정확히 준다. 그 뒤 confirming과 MEASURING에서는 null */
+    @Test fun countsDownToWindowFull() {
+        val rs = run(30.0)
+        val first = rs.takeWhile { it.state == State.WARMUP && it.reason != "confirming" }
+        val left = first.filter { it.warmupLeftS != null }
+        assertTrue(describe(rs), left.size > 100)
+        assertEquals(15.0, left.first().warmupLeftS!!, 0.2)
+        assertTrue(left.last().warmupLeftS!! <= 0.2)
+        // 점을 막 고른 직후(표본 없음)는 15. 그 뒤로는 첫 표본 시각 기준
+        for ((a, b) in left.drop(1).zipWithNext()) {
+            assertTrue(b.warmupLeftS!! <= a.warmupLeftS!!)
+            // 남은 시간 + 지난 시각이 그대로다(별도 타이머가 아니라 첫 표본 시각 기준)
+            assertEquals(a.warmupLeftS!! + rs.sec(a), b.warmupLeftS!! + rs.sec(b), 1e-6)
+        }
+        assertTrue(rs.filter { !collecting(it) }.all { it.warmupLeftS == null })
+        assertTrue(rs.any { it.reason == "confirming" })
+        assertTrue(rs.any { it.state == State.MEASURING })
+        // 구간이 찬 뒤 처음 나온 결과는 collecting이 아니다
+        val after = rs[rs.indexOf(first.last()) + 1]
+        assertTrue(after.reason == "confirming" || after.state == State.MEASURING)
+    }
+
+    /** 움직임이 나면 null, 움직임이 끝나고 다시 모으기 시작하면 15초부터 다시 센다 */
+    @Test fun restartsAfterMoving() {
+        val rs = run(20.0) { it in 8.0..8.5 }
+        val moving = rs.filter { it.state == State.MOVING }
+        assertTrue(describe(rs), moving.isNotEmpty())
+        assertTrue(moving.all { it.warmupLeftS == null })
+        val before = rs.last { collecting(it) && rs.sec(it) < 8.0 }
+        val again = rs.first { collecting(it) && rs.sec(it) > rs.sec(moving.last()) }
+        assertTrue(before.warmupLeftS!! < 8.0)
+        assertEquals(15.0, again.warmupLeftS!!, 0.2)
+        val later = rs.filter { collecting(it) && rs.sec(it) > rs.sec(again) }
+        assertTrue(later.isNotEmpty())
+        for ((a, b) in later.zipWithNext()) assertTrue(b.warmupLeftS!! <= a.warmupLeftS!!)
+        assertTrue(later.last().warmupLeftS!! < before.warmupLeftS!!)
+    }
+
+    /** 이벤트: collecting에서만 소수 1자리로, 그 밖에는 null */
+    @Test fun eventField() {
+        fun ev(state: State, reason: String?, left: Double?) = BreathReport.json(
+            BreathEstimator.Result(2_000_000_000L, state, reason = reason, warmupLeftS = left), 5000, { it / 1_000_000 }, 640, 480)
+        assertEquals(7.3, ev(State.WARMUP, "collecting", 7.26).getDouble("warmup_left_s"), 1e-9)
+        assertTrue(ev(State.WARMUP, "confirming", 3.0).isNull("warmup_left_s"))
+        assertTrue(ev(State.MOVING, "moving", 3.0).isNull("warmup_left_s"))
+        assertTrue(ev(State.WARMUP, "collecting", null).isNull("warmup_left_s"))
+        assertTrue(BreathReport.json(BreathEstimator.Result(2_000_000_000L, State.MEASURING, bpm = 42.0), 5000, { it / 1_000_000 }, 640, 480).isNull("warmup_left_s"))
+    }
+}

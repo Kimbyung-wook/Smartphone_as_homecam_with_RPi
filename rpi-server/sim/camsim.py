@@ -36,6 +36,7 @@
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
   (허용 IP 밖 403 ip_not_allowed, 실패 누적 429 too_many_failures). null 이면 풀림
 - POST /sim/breath {"state"?: "MEASURING"|"MOVING"|"NO_SIGNAL"|"WARMUP"|null, "bpm"?: 숫자, "pause"?: bool, "reason"?: 문자열|null}
+  (WARMUP·collecting 이면 warmup_left_s 를 보냄. "warmup_s"?: 숫자 로 준비 시간을 바꾸고 처음부터)
   시뮬레이터 전용: 호흡수 추정 흉내. 설정 breath_enabled 가 켜져 있으면 SSE "breath" 를 1초마다 보낸다
   (켠 뒤 BREATH_WARMUP_S 동안 WARMUP, 그 뒤 MEASURING). state 로 상태를 고정(null 이면 풀림), pause 면 보내지 않음(끊김 흉내)
 - 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
@@ -303,7 +304,7 @@ class FakeCamera:
         self.breath_force: str | None = None
         self.breath_pause = False
         self.breath_bpm = 30.0
-        self.breath_reason: str | None = None   # NO_SIGNAL 까닭을 고정(예: too_dark). None 이면 no_periodic_motion
+        self.breath_reason: str | None = None   # NO_SIGNAL·WARMUP 까닭을 고정(예: too_dark, confirming)
         self.media_offset = False   # 켜면 실시간 fMP4 시각을 이 흉내를 켠 뒤 시간으로(실제 앱처럼 연결마다 같은 기준)
         threading.Thread(target=self._breath_loop, name="sim-breath", daemon=True).start()
 
@@ -335,8 +336,10 @@ class FakeCamera:
             ev["reason"] = "moving"
         elif st == "NO_SIGNAL":
             ev["reason"] = self.breath_reason or "no_periodic_motion"
-        else:
-            ev["reason"] = "collecting"
+        else:   # WARMUP: 측정 구간이 찰 때까지 남은 초(warmup_left_s). reason 을 confirming 으로 고정하면 확인 단계 흉내
+            ev["reason"] = self.breath_reason or "collecting"
+            if ev["reason"] == "collecting":
+                ev["warmup_left_s"] = round(max(0.0, BREATH_WARMUP_S - (now - self.breath_since)), 1)
         return ev
 
     def _breath_loop(self):
@@ -965,6 +968,10 @@ def make_handler(cam: FakeCamera, token: str):
                     cam.breath_bpm = float(body["bpm"])
                 if isinstance(body.get("pause"), bool):
                     cam.breath_pause = body["pause"]
+                if isinstance(body.get("warmup_s"), (int, float)) and 1 <= body["warmup_s"] <= 60:
+                    global BREATH_WARMUP_S
+                    BREATH_WARMUP_S = float(body["warmup_s"])
+                    cam.breath_since = None
                 if "reason" in body:
                     r = body["reason"]
                     if r is not None and not (isinstance(r, str) and re.fullmatch(r"[a-z_]{1,32}", r)):
