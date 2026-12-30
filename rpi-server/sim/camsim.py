@@ -321,7 +321,13 @@ class FakeCamera:
         x, y, w, h = roi if roi else (0.35, 0.35, 0.3, 0.3)
         pts = [[round(x + w * (i + 0.5) / 4, 4), round(y + h * (j + 0.5) / 3, 4)] for j in range(3) for i in range(4)]
         ev = {"ts_ms": int(now * 1000), "state": st, "bpm": None, "confidence": 0.0, "reason": None,
-              "region": list(roi) if roi else None, "points": pts, "vectors": [], "wave": None, "frame": [640, 480]}
+              "region": list(roi) if roi else None, "points": pts, "vectors": [], "wave": None, "frame": [640, 480],
+              "roi": list(roi) if roi else None}   # roi: 적용 중인 측정 영역(OFF 를 뺀 모든 상태)
+        # watch: 따라가는 점(영역, 없으면 화면 전체의 격자 5×4). MEASURING 에서는 빈 배열. tracks: MEASURING 이 아니면 null
+        wx, wy, ww, wh = roi if roi else (0.0, 0.0, 1.0, 1.0)
+        ev["watch"] = [] if st == "MEASURING" else [[round(wx + ww * (i + 0.5) / 5, 4), round(wy + wh * (j + 0.5) / 4, 4)]
+                                                    for j in range(4) for i in range(5)]
+        ev["tracks"] = None
         if st == "MEASURING":
             f = self.breath_bpm / 60.0
             end = int(now * 1000) // 100 * 100
@@ -329,9 +335,23 @@ class FakeCamera:
             wave = {"end_ts_ms": end, "dt_ms": 100, "v": v}
             if self.media_offset:   # 실시간 fMP4 와 같은 기준(camsim 은 저화질·고화질 모두 켠 뒤 시간이라 같은 값)
                 wave["end_media_us"] = wave["end_media_us_hq"] = int((end / 1000 - self.started) * 1e6)
-            ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave,
-                      vectors=[[round(0.15 * ((i % 4) - 1.5) / 1.5, 3), round(-0.4 - 0.6 * (j / 2), 3)]
-                               for j in range(3) for i in range(4)])
+            vectors = [[round(0.15 * ((i % 4) - 1.5) / 1.5, 3), round(-0.4 - 0.6 * (j / 2), 3)]
+                       for j in range(3) for i in range(4)]
+            # tracks: 점마다 최근 3초(0.2초 간격 16표본)의 실제 변위(0~1, 확대 안 함, 소수 5자리). 크기는 점마다 다르고(아래 줄일수록 큼)
+            # 1번 점은 표본 하나를 놓친 것(null)으로 흉내 낸다. 끝 시각은 wave 와 최대 0.1초 다를 수 있다(앱과 같음)
+            tend = int(now * 1000) // 200 * 200
+            xy = []
+            for k, (vx, vy) in enumerate(vectors):
+                amp = 0.002 + 0.001 * (k // 4)
+                t = []
+                for i in range(16):
+                    s = math.sin(2 * math.pi * f * (tend - (15 - i) * 200) / 1000)
+                    t += [None, None] if (k == 1 and i == 10) else [round(amp * vx * s, 5), round(amp * vy * s, 5)]
+                xy.append(t)
+            tracks = {"end_ts_ms": tend, "dt_ms": 200, "idx": list(range(12)), "xy": xy}
+            if self.media_offset:
+                tracks["end_media_us"] = tracks["end_media_us_hq"] = int((tend / 1000 - self.started) * 1e6)
+            ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave, vectors=vectors, tracks=tracks)
         elif st == "MOVING":
             ev["reason"] = "moving"
         elif st == "NO_SIGNAL":

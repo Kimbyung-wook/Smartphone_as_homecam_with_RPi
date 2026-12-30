@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import sysinfo, version
 from .audit import AuditLog, session_id
+from .breath import guest_view as breath_guest_view, guest_view_rect as breath_guest_rect
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from .live import LiveRelay
@@ -54,8 +55,19 @@ GUEST_API = frozenset({
 ADMIN_S = 30 * 60          # 관리자로 올린 뒤 유지 시간(절대). 지나면 손님으로 내려간다
 ADMIN_SESSION_FAILS = 1    # 한 세션에서 관리자 암호를 이만큼 틀리면 그 세션을 끊는다(사용자 결정: 한 번)
 # 손님용 /api/state 에 남기는 공기계 값(실시간 보기에 필요한 것만). 배터리·앱·기종·OTA·감지 이력 등은 뺀다
-GUEST_CAMERA_KEYS = ("ok", "record_audio", "upright_rotation", "orientation_state")
-GUEST_CAMS_KEYS = ("id", "name", "ok", "rot", "flip_h", "flip_v")
+# breath_view: 호흡 점을 보는 영상 위에 맞춰 그리는 보정값(분석 영상이 저화질·고화질 영상 안의 어디인지). 사용자 결정 2026-12-30
+GUEST_CAMERA_KEYS = ("ok", "record_audio", "upright_rotation", "orientation_state", "breath_view")
+# motion·sound: 지금 감지 중인지(영상 위 배지). 사용자 결정 2026-12-30 으로 손님도 본다.
+# 녹화 중(rec)·통화 받기(call_accept)·감지 기록·민감도·구역·수치는 계속 뺀다
+GUEST_CAMS_KEYS = ("id", "name", "ok", "rot", "flip_h", "flip_v", "motion", "sound")
+
+
+def guest_camera(cam: dict) -> dict:
+    """손님용 공기계 값: GUEST_CAMERA_KEYS 만. breath_view 는 모양을 다시 검사해 숫자만 남긴다."""
+    out = {k: cam[k] for k in GUEST_CAMERA_KEYS if k in cam}
+    if "breath_view" in out:
+        out["breath_view"] = breath_guest_rect(out["breath_view"])
+    return out
 MEDIA_ID = re.compile(r"^(lq|hq)_\d{1,16}_\d{1,16}(_(m|s|ms)_\d{1,16})?$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
@@ -731,7 +743,7 @@ class Handler(BaseHTTPRequestHandler):
         """공기계 목록(웹 고르기·상태용). name 은 RPi 설정 파일 값(없으면 id)."""
         # rot: 실제로 돌려 보일 각도, flip_h·flip_v: 좌우·상하 반전(격자 보기 칸마다 씀)
         # rec: 고화질 이벤트 녹화 중(격자 칸의 붉은 점). 감지 상황을 드러내므로 손님에게는 뺀다(GUEST_CAMS_KEYS 에 없음)
-        # motion·sound: 이 공기계가 지금 감지 중인지(true/false, 유지 시간 hold_s). 영상 위 감지 배지용. 손님에게는 뺀다
+        # motion·sound: 이 공기계가 지금 감지 중인지(true/false, 유지 시간 hold_s). 영상 위 감지 배지용. 손님도 본다(GUEST_CAMS_KEYS)
         out = []
         for u in self.app.units.values():
             v = u.view.get(u.state.camera.info.get("upright_rotation"))
@@ -802,7 +814,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.unit is None:
             return self.send_json(404, {"ok": False, "error": "unknown_cam"})
         if path == "/api/cams" and method == "GET":
-            return self.send_json(200, {"cams": self.cams()})
+            cams = self.cams() if self.role == "admin" else [{k: c[k] for k in GUEST_CAMS_KEYS} for c in self.cams()]
+            return self.send_json(200, {"cams": cams})
         if path == "/api/logout" and method == "POST":
             self.audit("logout", sid=self.sid)
             app.sessions.revoke(self.session_token())
@@ -837,12 +850,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.role != "admin":
                 role["admin_lock_s"] = app.admin_limiter.remaining(self.client_ip)   # 관리자 시도 잠김(화면 표시)
             if self.role != "admin":
-                # 손님: 실시간 보기에 필요한 값만. 감지(재실 추정)·배터리·앱·기종·OTA·허브·통화 허용·거절 정보는 뺀다
+                # 손님: 실시간 보기에 필요한 값만. 감지 기록(재실 추정)·배터리·앱·기종·OTA·허브·통화 허용·거절 정보는 뺀다.
+                # 지금의 움직임·소리(cams[].motion·sound)와 호흡 표시(breath, 손님용 필드만)는 보인다(사용자 결정 2026-12-30)
                 return self.send_json(200, {
                     **role, "cam": u.id, "view": view, "web_build": app.web_build, "camera_ok": st["camera_ok"],
                     "cams": [{k: c[k] for k in GUEST_CAMS_KEYS} for c in self.cams()],
-                    "camera": {k: st["camera"][k] for k in GUEST_CAMERA_KEYS if k in st["camera"]}})
-            # breath: 호흡수 추정(참고용, 관리자만). 앱이 보낸 적 없으면 null. 5초 넘게 새 값이 없으면 OFFLINE
+                    "breath": breath_guest_view(u.state.camera.breath.view()),
+                    "camera": guest_camera(st["camera"])})
+            # breath: 호흡수 추정(참고용). 앱이 보낸 적 없으면 null. 5초 넘게 새 값이 없으면 OFFLINE
             return self.send_json(200, {**st, **role, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
                                         "breath": u.state.camera.breath.view(),
                                         "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,

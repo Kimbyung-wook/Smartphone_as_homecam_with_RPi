@@ -38,15 +38,14 @@
       </div>
       <!-- 호흡수 추정(참고용, 관리자): 고른 점·영역·오르내림 화살표를 영상 위에 그린다. 영상과 함께 돌리지 않고 좌표를 맞춰 그린다 -->
       <canvas class="breath-layer" id="breath-layer" aria-hidden="true"></canvas>
-      <!-- 호흡 설정(관리자, 실시간): 평소에는 "호흡 설정" 버튼 하나. 상태·숫자는 왼쪽 위 배지(#breath-badge) -->
+      <!-- 호흡 패널(실시간): 평소에는 버튼 하나(관리자 "호흡 설정", 손님 "호흡 표시"). 상태·숫자는 왼쪽 위 배지(#breath-badge).
+           "영역 그리기"·"영역 지우기"는 관리자일 때만 app.js 가 만든다(손님 화면에는 없음) -->
       <div class="breath-panel folded" id="breath-panel" hidden>
         <p class="breath-check" id="breath-check" hidden>표시된 점이 가슴·배에 있는지 확인하세요</p>
         <div class="breath-body">
           <div class="breath-wave-row" id="breath-wave-row" hidden><canvas id="breath-wave" width="120" height="26" aria-hidden="true"></canvas><span>오르내림(확대 표시)</span></div>
           <div class="breath-btns">
             <button type="button" id="breath-show" aria-pressed="true">점 표시</button>
-            <button type="button" id="breath-roi">영역 그리기</button>
-            <button type="button" id="breath-roi-clear" hidden>영역 지우기</button>
           </div>
         </div>
         <button type="button" class="breath-fold" id="breath-fold" aria-expanded="false">호흡 설정</button>

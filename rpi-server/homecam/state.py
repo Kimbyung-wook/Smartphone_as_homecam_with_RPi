@@ -122,7 +122,8 @@ CAMERA_INFO_KEYS = (
     # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
     "focus_af", "focus_diag", "record_audio",
     # 호흡수 추정 처리 부담(앱 담당과 맞춤, 켜져 있을 때만): 프레임 하나 평균·최대 ms, 넣은 프레임/초, 넘긴 프레임 수,
-    # 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq":[x,y,w,h], "hq":[...]}
+    # 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq":[x,y,w,h], "hq":[...]}.
+    # 이 가운데 breath_view 만 손님에게도 간다(점을 영상 위에 맞춰 그리는 데 필요, server.GUEST_CAMERA_KEYS)
     "breath_enabled", "breath_state", "breath_ms_avg", "breath_ms_max", "breath_busy_pct",
     "breath_frames", "breath_skipped", "breath_skipped_total", "breath_stabilization_off", "breath_diag", "breath_view", "stream_fov",
     # 노이즈 제거(IFC-07 noise_mode): 실제로 쓰는 값 auto/off/high, 지금 렌즈가 지원하는 값 목록. 없으면(옛 앱) 웹에 칸을 숨긴다

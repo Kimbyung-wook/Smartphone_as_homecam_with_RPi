@@ -1006,9 +1006,15 @@ class GuestModeTest(unittest.TestCase):
         for k in ("recent", "ota", "cam_reject", "hub_reject", "call_ok", "call_enabled", "call_allow_remaining_s",
                   "motion", "sound", "motion_seq", "hub_last_poll_s"):
             self.assertNotIn(k, j)
-        self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state"})
+        # 손님 응답의 키를 고정한다(더 늘면 실패). breath·cams[].motion·sound·camera.breath_view 는 사용자 결정(2026-12-30)으로
+        # 손님도 영상 위 감지·호흡 표시를 보게 되어 더했다
+        self.assertEqual(set(j), {"role", "admin_left_s", "admin_set", "admin_lock_s", "cam", "view", "web_build",
+                                  "camera_ok", "cams", "breath", "camera"})
+        self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state", "breath_view"})
         self.assertNotIn("capture_diag", j["camera"])                                      # 촬영 진단은 관리자만
-        self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot", "flip_h", "flip_v"})   # 반전도 같이 보여야 함
+        guest_cams = {"id", "name", "ok", "rot", "flip_h", "flip_v", "motion", "sound"}   # 반전도 같이 보여야 함
+        self.assertEqual(set(j["cams"][0]), guest_cams)
+        self.assertEqual(set(self.req("GET", "/api/cams", headers=ck)[1]["cams"][0]), guest_cams)   # 녹화 중(rec)·통화 받기는 빠짐
         self.assertNotIn("hq_recording", j["camera"])                                      # 녹화 중(붉은 점)은 관리자만
         full = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual(full["role"], "admin")
@@ -1244,7 +1250,7 @@ class PasswordChangeAuditTest(unittest.TestCase):
 
 
 class BreathTest(unittest.TestCase):
-    """호흡수 추정(참고용): 관리자 상태에만, 손님·허브·긴 조회 tag 에는 없음. camsim breath 이벤트로 끝까지"""
+    """호흡수 추정(참고용): 관리자 상태와 손님 상태(표시용 필드만), 허브·긴 조회 tag 에는 없음. camsim breath 이벤트로 끝까지"""
 
     @classmethod
     def setUpClass(cls):
@@ -1285,7 +1291,7 @@ class BreathTest(unittest.TestCase):
         self.assertIs(j["camera"].get("breath_enabled"), False)   # 새 앱은 꺼져 있어도 키를 보냄(값은 거짓·null)
         self.assertIsNone(j["camera"].get("breath_ms_avg"))
 
-    def test_admin_only_not_guest_or_hub(self):
+    def test_guest_display_only_not_hub(self):
         hub0 = self.req("GET", "/hub/status")[1]
         self.app.events.handle("breath", json.dumps({
             "ts_ms": int(time.time() * 1000), "state": "MEASURING", "bpm": 33.0, "confidence": 0.7, "reason": None,
@@ -1293,11 +1299,24 @@ class BreathTest(unittest.TestCase):
             "wave": {"end_ts_ms": int(time.time() * 1000), "dt_ms": 100, "v": [0.1, 0.2]}, "frame": [640, 480]}))
         j = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual((j["breath"]["state"], j["breath"]["bpm"]), ("MEASURING", 33.0))
-        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
-        self.assertNotIn("breath", g)
-        self.assertFalse([k for k in g["camera"] if k.startswith("breath") or k == "stream_fov"])
+        # 손님: 사용자 결정(2026-12-30)으로 호흡 표시를 본다. 표시용 필드만, 키를 고정(더 늘면 실패)
+        gck = self.login_guest()
+        g = self.req("GET", "/api/state", headers=gck)[1]
+        self.assertEqual(set(g["breath"]), {"state", "ts_ms", "age_ms", "confidence", "reason", "region", "points",
+                                            "frame", "bpm", "vectors", "wave"})
+        self.assertEqual((g["breath"]["bpm"], g["breath"]["points"]), (33.0, [[0.45, 0.35]]))
+        self.assertEqual(set(g["breath"]["wave"]), {"end_ts_ms", "dt_ms", "v"})
+        # 진단·처리 부담·설정값(breath_enabled 등)·stream_fov 는 계속 손님에게 없다. breath_view(그리기 보정값)만 간다
+        self.assertFalse([k for k in g["camera"] if (k.startswith("breath") and k != "breath_view") or k == "stream_fov"])
         for c in g["cams"]:
             self.assertFalse([k for k in c if "breath" in k])
+        # 손님은 호흡 설정을 바꾸지 못한다(관리자 전용 경로, 값 그대로)
+        before = self.req("GET", "/api/config", headers=self.login())[1]
+        for body in ({"breath_enabled": True}, {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, {"breath_roi": None}):
+            self.assertEqual(self.req("PUT", "/api/config", body, headers=gck)[0], 403, body)
+        after = self.req("GET", "/api/config", headers=self.login())[1]
+        self.assertEqual((after["breath_enabled"], after["breath_roi"]), (before["breath_enabled"], before["breath_roi"]))
+        self.assertEqual(self.req("GET", "/api/config", headers=gck)[0], 403)
         hub = self.req("GET", "/hub/status")[1]
         self.assertFalse([k for k in hub if "breath" in k])
         self.assertEqual(hub["tag"], hub0["tag"])        # 호흡 값은 긴 조회 tag 를 바꾸지 않는다
@@ -1314,13 +1333,18 @@ class BreathTest(unittest.TestCase):
         self.assertEqual((s, cfg["breath_enabled"]), (200, True))
         self.assertTrue(wait_for(lambda: b().get("state") == "WARMUP", 4))
         self.assertNotIn("bpm", b())
-        self.assertTrue(0 <= b().get("warmup_left_s", -1) <= camsim.BREATH_WARMUP_S)   # 준비 남은 시간(관리자만)
+        self.assertTrue(0 <= b().get("warmup_left_s", -1) <= camsim.BREATH_WARMUP_S)   # 준비 남은 시간
+        w = b()
+        self.assertEqual((w["roi"], len(w["watch"]), "tracks" in w), (None, 20, False))   # 측정 영역(없음)·따라가는 점
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
-        self.assertNotIn("breath", g)
+        self.assertIn(g["breath"]["state"], ("WARMUP", "MEASURING"))   # 손님도 준비 상태를 본다(사용자 결정 2026-12-30)
         self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "warmup" in k or "breath" in k])
         self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
         m = b()
         self.assertNotIn("warmup_left_s", m)
+        self.assertNotIn("watch", m)
+        self.assertEqual((m["tracks"]["idx"], m["tracks"]["dt_ms"], len(m["tracks"]["xy"][0])), (list(range(12)), 200, 32))   # 16표본
+        self.assertEqual(m["tracks"]["xy"][1][20:22], [None, None])   # 놓친 표본
         self.assertEqual((m["bpm"], len(m["wave"]["v"]), len(m["vectors"]), len(m["points"]), m["frame"]),
                          (30.0, 30, 12, 12, [640, 480]))
         self.assertTrue(wait_for(lambda: isinstance(st()["camera"].get("breath_ms_avg"), (int, float)), 3))
@@ -1331,12 +1355,18 @@ class BreathTest(unittest.TestCase):
         self.assertIn("analysis", cam["stream_fov"])
         self.assertEqual(set(cam["breath_diag"]["moving_by"]), {"moved", "lost", "common", "few_points", "detector"})
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
-        self.assertNotIn("breath", g)
-        self.assertFalse([k for k in g["camera"] if k.startswith("breath") or k == "stream_fov"])
+        self.assertEqual(g["breath"]["state"], "MEASURING")
+        self.assertEqual(set(g["breath"]["tracks"]), {"end_ts_ms", "dt_ms", "idx", "xy"})   # 손님도 궤적(표시용)
+        self.assertIn("roi", g["breath"])
+        self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if k in ("roi", "watch", "tracks") or "breath" in k])
+        self.assertEqual(g["camera"]["breath_view"], {q: [float(x) for x in cam["breath_view"][q]] for q in ("lq", "hq") if q in cam["breath_view"]})
+        # 진단(breath_diag)·처리 부담·설정값·stream_fov 는 손님에게 없다(breath_view 만 감)
+        self.assertFalse([k for k in g["camera"] if (k.startswith("breath") and k != "breath_view") or k == "stream_fov"])
         # 영역을 정하면 그 안에서 고른다
         s, _, _ = self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, headers=ck)
         self.assertEqual(s, 200)
         self.assertTrue(wait_for(lambda: b().get("region") == [0.1, 0.1, 0.3, 0.3], 3))
+        self.assertEqual(b()["roi"], [0.1, 0.1, 0.3, 0.3])
         self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.9, 0.1, 0.3, 0.3]}, headers=ck)[0], 400)
         self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.04, 0.3]}, headers=ck)[0], 400)
         # 상태를 바꾸면 숫자가 바로 빠진다
@@ -1661,7 +1691,7 @@ class MultiCamTest(unittest.TestCase):
         self.assertEqual(self.req("GET", "/hub/status")[1]["motion_seq"], n + 1)
 
     def test_detection_per_camera(self):
-        """영상 위 감지 배지: cams[].motion·sound 는 감지한 공기계에만(관리자). 손님 cams 에는 없고, 허브 응답 모양은 그대로"""
+        """영상 위 감지 배지: cams[].motion·sound 는 감지한 공기계에만. 손님도 같은 값(사용자 결정 2026-12-30), 허브 응답 모양은 그대로"""
         with self.app.state.lock:
             self.app.state.cam_det.clear()   # 다른 시험의 감지(유지 시간 30초)를 지운다
         ck = self.login()
@@ -1678,8 +1708,10 @@ class MultiCamTest(unittest.TestCase):
                                     "call_allow_remaining_s", "camera_ok", "rtsp", "nonce", "tag", "wait_s"})
         self.assertEqual((hub["sound"], hub["motion"] in ("active", "inactive")), ("detected", True))   # 합친 값, 뜻 그대로
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        # 손님: 지금의 움직임·소리(배지)만 본다(사용자 결정 2026-12-30). 녹화 중(rec)·감지 기록·합친 감지 값은 계속 없음
         for c in g["cams"]:
-            self.assertEqual(set(c), {"id", "name", "ok", "rot", "flip_h", "flip_v"})       # 손님: 감지 값 없음
+            self.assertEqual(set(c), {"id", "name", "ok", "rot", "flip_h", "flip_v", "motion", "sound"})
+        self.assertEqual({c["id"]: c["sound"] for c in g["cams"]}, {"living": False, "door": True})
         for k in ("motion", "sound", "motion_seq", "sound_seq", "recent"):
             self.assertNotIn(k, g)
 

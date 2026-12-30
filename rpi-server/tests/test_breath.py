@@ -44,6 +44,58 @@ class ValidateTest(unittest.TestCase):
             self.assertEqual(len(v["points"]), 2)   # 점·영역은 둔다(어디를 보는지 확인용)
         self.assertEqual(validate({"ts_ms": 1, "state": "OFF"}), {"ts_ms": 1, "state": "OFF"})
 
+    def test_roi_watch_tracks(self):
+        """측정 영역(roi)·따라가는 점(watch)·궤적(tracks): 틀리면 그 필드만 버리고 이벤트는 살린다"""
+        tr = lambda **kw: {"end_ts_ms": 5, "dt_ms": 200, "end_media_us": 10, "idx": [0, 1],
+                           "xy": [[0.0, 0.001, None, None, -0.002, 0.0], [0.01, -0.01]], **kw}
+        v = validate(ev(roi=[0.1, 0.1, 0.5, 0.5], tracks=tr()))
+        self.assertEqual((v["roi"], v["tracks"]["idx"], v["tracks"]["xy"][0][2]), ([0.1, 0.1, 0.5, 0.5], [0, 1], None))
+        self.assertNotIn("watch", validate(ev(watch=[])))                     # MEASURING 의 watch(빈 배열)는 쓰지 않음
+        self.assertNotIn("tracks", validate(ev(state="WARMUP", reason="collecting", tracks=None)))
+        self.assertNotIn("roi", validate(ev()))                               # 옛 앱: 키 없음
+        self.assertIsNone(validate(ev(roi=None))["roi"])
+        bad_tracks = (tr(idx=[0, 2]), tr(idx=[0, 0]), tr(idx=[0]), tr(xy=[[0.0], [0.0, 0.0]]),
+                      tr(xy=[[0.0, None], [0.0, 0.0]]), tr(xy=[[float("nan"), 0.0], [0.0, 0.0]]),
+                      tr(xy=[[2.0, 0.0], [0.0, 0.0]]), tr(xy=[[0.0, 0.0] * 31, [0.0, 0.0]]), tr(dt_ms=0),
+                      tr(end_media_us=-1), tr(end_ts_ms=True), "x", [])
+        for bad in bad_tracks:
+            v = validate(ev(tracks=bad))
+            self.assertIsNotNone(v, bad)
+            self.assertNotIn("tracks", v, bad)
+        self.assertEqual(len(validate(ev(tracks=tr(xy=[[0.0, 0.0] * 30, [0.0, 0.0] * 16])))["tracks"]["xy"][0]), 60)   # 30표본까지
+        self.assertEqual(len(validate(ev(points=[[0.5, 0.5]] * 12, vectors=[], tracks=tr(idx=list(range(12)), xy=[[0.0, 0.0]] * 12)))["tracks"]["idx"]), 12)
+        for bad in ([0.9, 0.1, 0.3, 0.3], [0, 0, 0, 0.5], "x", [0.1, 0.1, 0.5]):
+            v = validate(ev(state="NO_SIGNAL", reason="too_dark", roi=bad))
+            self.assertIsNotNone(v, bad)
+            self.assertNotIn("roi", v, bad)
+        w = validate(ev(state="WARMUP", reason="collecting", roi=None, watch=[[0.2, 0.3]] * 40, tracks=tr()))
+        self.assertEqual((len(w["watch"]), "tracks" in w, w["roi"]), (40, False, None))   # tracks 는 MEASURING 만
+        for bad in ([[0.2, 0.3]] * 41, [[1.2, 0.3]], [[0.2]], "x"):
+            v = validate(ev(state="MOVING", reason="moving", watch=bad))
+            self.assertIsNotNone(v)
+            self.assertNotIn("watch", v)
+        self.assertEqual(validate({"ts_ms": 1, "state": "OFF", "roi": [0, 0, 1, 1]}), {"ts_ms": 1, "state": "OFF"})
+
+    def test_guest_view(self):
+        """손님용: 정해 둔 필드만 새로 만든다(관리자 값에 다른 키가 있어도 따라가지 않음). breath_view 는 숫자 4개만"""
+        from homecam.breath import guest_view, guest_view_rect
+        v = {**validate(ev()), "age_ms": 5, "extra": 1}
+        v["wave"] = {**v["wave"], "extra": 2}
+        v["tracks"] = {"end_ts_ms": 5, "dt_ms": 200, "idx": [0], "xy": [[0.0, 0.0]], "extra": 3}
+        v["roi"], v["watch"] = [0, 0, 1, 1], []
+        g = guest_view(v)
+        self.assertNotIn("extra", g)
+        self.assertNotIn("extra", g["wave"])
+        self.assertEqual(g["tracks"], {"end_ts_ms": 5, "dt_ms": 200, "idx": [0], "xy": [[0.0, 0.0]]})
+        self.assertEqual((g["roi"], g["watch"]), ([0, 0, 1, 1], []))
+        self.assertEqual(g["bpm"], v["bpm"])
+        self.assertIsNone(guest_view(None))
+        self.assertEqual(guest_view_rect({"lq": [0, 0, 1, 1], "hq": [0.1, 0, 0.8, 1], "x": [1, 2, 3, 4]}),
+                         {"lq": [0.0, 0.0, 1.0, 1.0], "hq": [0.1, 0.0, 0.8, 1.0]})
+        self.assertEqual(guest_view_rect({"lq": [0, 0, 1], "hq": [0, 0, "1", 1]}), {})
+        self.assertEqual(guest_view_rect({"lq": [0, 0, float("inf"), 1], "hq": [0, True, 1, 1]}), {})
+        self.assertIsNone(guest_view_rect("x"))
+
     def test_warmup_left(self):
         """준비 남은 시간: WARMUP 일 때만 0~60. 틀리면 이 필드만 버리고 이벤트는 살린다"""
         w = lambda v, st="WARMUP": validate(ev(state=st, bpm=None, vectors=[], wave=None, reason="collecting", warmup_left_s=v))

@@ -118,6 +118,7 @@ const role = {
     if (was && !this.admin) this.dropped();
   },
   dropped() {   // 관리자 → 손님(시간 끝, 손님으로). 녹화 재생·설정·상태에서 실시간 보기로 돌아온다
+    if (breathView.drawing) { breathView.stopDraw(); focusPick.hint("관리자 시간이 끝나 영역 그리기를 취소했습니다", 4000); }
     const view = document.querySelector('nav.tabs button[data-tab="view"]');
     if (!$("tab-view").classList.contains("on")) view.click();
     if (player.mode !== "live" && player.mode !== "grid" && !grid.on) player.live();
@@ -1052,8 +1053,8 @@ const recMute = {
 // 1초마다(화면 회전·감지 표시 반응, 평균 0.5초). 앞 요청이 아직 안 끝났거나 화면이 숨겨져 있으면 건너뛴다(RPi 부하)
 let pollBusy = false;
 // ---------------- 감지 배지(영상 위, 격자 칸) ----------------
-// 보고 있는 공기계가 감지 중일 때만 "움직임"·"소리"를 글자와 색으로 보인다(cams[].motion·sound, 관리자 상태에만 있음).
-// 실시간일 때만 보이고, 녹화 재생·상태를 못 읽음·공기계를 바꿈이면 숨긴다. 손님 상태에는 값이 없어 늘 숨김.
+// 보고 있는 공기계가 감지 중일 때만 "움직임"·"소리"를 글자와 색으로 보인다(cams[].motion·sound, 손님 상태에도 있음).
+// 실시간일 때만 보이고, 녹화 재생·상태를 못 읽음·공기계를 바꿈이면 숨긴다. 옛 RPi 의 손님 상태에는 값이 없어 숨김.
 // 화면 읽기 프로그램(aria-live)이 매초 읽지 않게, 보일 배지가 바뀔 때만 고친다
 const detBadge = {
   det: null,   // {sel, motion, sound}: sel = 읽을 때 고른 공기계(camSel.id)
@@ -2771,20 +2772,31 @@ document.addEventListener("keydown", (e) => {
 // 점·영역만 제자리에 두고 화살표와 움직이는 점을 숨긴다. 화면에서 움직이는 것은 모두 실제로 잰 표본이다(PM 결정)
 // 맞춘 비율(값은 빼고 비율만)은 웹 진단(/api/diag, stage "breath")으로 10분마다·화면을 떠날 때 남긴다
 const BREATH_STALE_MS = 5000, BREATH_PIPE_S = 0.4, BREATH_ARROW_PX = 22;
+// 궤적(tracks): 가장 크게 움직인 점의 변위가 화면에서 이 정도(px)가 되게 모든 점에 같은 배율을 쓴다(1·2·5 단위로 내림)
+const BREATH_TRACK_PX = 16, BREATH_GAIN_MAX = 500, BREATH_ROI_HOLD_MS = 8000, BREATH_FRAME_MS = 33;
+// 영역이 분석 화면 넓이의 이만큼보다 작으면 저장은 하되 작다고 알린다(합성 시험: 15% 이하는 못 잼, 20% 이상은 잼. 앱이 고치는 중이라 상수)
+const BREATH_ROI_SMALL = 0.2;
+function breathNiceGain(v) {   // v 이하의 가장 큰 1·2·5×10^k(1~BREATH_GAIN_MAX)
+  if (!(v >= 1)) return 1;
+  v = Math.min(v, BREATH_GAIN_MAX);
+  const p = 10 ** Math.floor(Math.log10(v)), m = v / p;
+  return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * p;
+}
 // 왼쪽 위 배지 문구. 초록색·안심 문구는 쓰지 않는다
 const BREATH_TEXT = { WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
 // NO_SIGNAL 까닭별 문구. 목록에 없는 reason 은 위 기본 문구(원문은 화면에 내지 않음)
 const BREATH_NO_SIGNAL = { too_dark: "호흡 측정 불가(너무 어두움), 직접 확인",
-                           unstable_features: "호흡 측정 불가(화면 노이즈), 직접 확인" };
+                           unstable_features: "호흡 측정 불가(화면 노이즈), 직접 확인",
+                           no_reference: "호흡 측정 불가(흔들림 기준 부족), 직접 확인" };
 const breathView = {
   b: null, sel: null, at: 0, raf: 0, drawing: null, sync: "none",
   stat: { ok: 0, miss: 0, t0: performance.now() },   // 물결을 그리려던 프레임 중 보이는 시각의 표본이 있던(ok)·없던(miss) 수
   show: (() => { try { return localStorage.getItem("homecam.breathShow") !== "0"; } catch (_) { return true; } })(),
-  // 호흡 설정 패널 접기: 보는 기기마다 기억. 고른 적이 없으면 접힘("호흡 설정" 버튼 하나)
+  // 호흡 패널 접기: 보는 기기마다 기억. 고른 적이 없으면 접힘(버튼 하나). 손님도 "점 표시"·물결을 보려고 편다
   fold: (() => { try { return localStorage.getItem("homecam.breathFold") !== "0"; } catch (_) { return true; } })(),
   set(b, sel) {
-    if (b === undefined) { this.clear(); return; }   // 손님(값 없음)
+    if (b === undefined) { this.clear(); return; }   // 옛 RPi 의 손님(값 없음)
     this.b = b; this.sel = sel; this.at = performance.now();
     this.tick();
   },
@@ -2797,18 +2809,24 @@ const breathView = {
     return b;
   },
   tick() {
-    const c = this.cur(), panel = $("breath-panel");
+    const c = this.cur(), panel = $("breath-panel"), adm = role.admin;
+    if (!adm && this.drawing) { this.stopDraw(); return; }   // 손님은 영역을 그리지 않는다(stopDraw 가 다시 tick)
     panel.hidden = !c;
     const folded = this.fold && !this.drawing;   // 그리는 중에는 "그리기 취소" 버튼이 보이게 편다
     panel.classList.toggle("folded", folded);
-    setText($("breath-fold"), folded ? "호흡 설정" : "호흡 설정 닫기");
+    // 손님은 설정을 바꾸지 못하므로 "호흡 설정"이 아니라 "호흡 표시"(점 표시는 이 기기에만 저장되는 화면 표시)
+    const name = adm ? "호흡 설정" : "호흡 표시";
+    setText($("breath-fold"), folded ? name : `${name} 닫기`);
     $("breath-fold").setAttribute("aria-expanded", String(!folded));
     // 확인 문구: 펼쳤을 때, 또는 점 표시가 켜져 있고 측정 중이면 접혀 있어도
     $("breath-check").hidden = !c || !(!folded || (this.show && c.state === "MEASURING"));
     // 그리는 중에는 같은 버튼이 "그리기 취소"(터치에는 Esc 가 없음)
-    $("breath-roi").hidden = !c;
-    setText($("breath-roi"), this.drawing ? "그리기 취소" : "영역 그리기");
-    $("breath-roi-clear").hidden = !c || !!this.drawing;
+    const roi = this.roiBtns(adm);
+    if (roi) {
+      roi.hidden = !c;
+      setText(roi, this.drawing ? "그리기 취소" : "영역 그리기");
+      $("breath-roi-clear").hidden = !c || !!this.drawing;
+    }
     $("breath-show").setAttribute("aria-pressed", String(this.show));
     if (!c && this.drawing) this.stopDraw();
     // 왼쪽 위 배지: 숫자는 MEASURING 일 때만. 숫자가 있으면 "참고용, 의료기기 아님"을 바로 아래에 늘 보인다
@@ -2827,9 +2845,14 @@ const breathView = {
       else if (rest !== null) left = ` · 약 ${rest}초`;
     }
     if (c) { setText($("breath-text"), main); setText($("breath-left"), left); }
-    const anim = !!c && (this.drawing || (this.show && Array.isArray(c.points) && c.points.length));
-    if (anim && !this.raf) this.raf = requestAnimationFrame(() => this.frame());
-    if (!anim) this.wipe();
+    // 움직이는 그림(그리는 중, 측정 중의 궤적·화살표)만 매 프레임 그린다. 영역·제자리 점은 이 tick(0.25초)마다 한 번
+    const moving = !!c && c.state === "MEASURING" && (!!c.tracks || (Array.isArray(c.vectors) && c.vectors.length > 0));
+    this.anim = !!c && (!!this.drawing || (this.show && moving));
+    const still = !!c && this.show && c.state !== "OFFLINE"
+      && (Array.isArray(c.points) && c.points.length || Array.isArray(c.watch) && c.watch.length || !!this.roiNow(c));
+    if (this.anim) { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); }
+    else if (still) this.frame();
+    else this.wipe();
     $("breath-wave-row").hidden = !(c && c.state === "MEASURING" && c.wave && c.wave.v?.length);
   },
   wipe() {
@@ -2860,6 +2883,82 @@ const breathView = {
     const d = frameToView(sx, sy, g);
     return { x: g.cx + d.dx - pr.left, y: g.cy + d.dy - pr.top };
   },
+  // 분석 좌표 → 틀 안 px(잘림 검사 없음). 궤적처럼 점에서 조금 벗어난 자리용
+  toPxRaw(x, y, g, pr) {
+    const v = this.viewRect(), d = frameToView(v[0] + x * v[2], v[1] + y * v[3], g);
+    return { x: g.cx + d.dx - pr.left, y: g.cy + d.dy - pr.top };
+  },
+  // 지금 보일 측정 영역: 저장한 직후에는 앱이 새 영역을 알려 줄 때까지(최대 8초) 저장한 값을 보인다
+  roiNow(c) {
+    const l = this.roiLocal;
+    if (l && performance.now() - l.t < BREATH_ROI_HOLD_MS) {
+      if (!("roi" in c) || JSON.stringify(c.roi) !== JSON.stringify(l.roi)) return l.roi;
+    }
+    this.roiLocal = null;
+    return Array.isArray(c.roi) ? c.roi : null;
+  },
+  // 궤적(tracks, MEASURING): 점마다 최근 3초의 실제 변위를 꼬리로(오래될수록 흐리게), 보이는 프레임 시각의 자리에 밝은 점.
+  // 모든 점에 같은 배율(gain). 보이는 시각의 표본이 없으면 그 점은 제자리 점만. 놓친 표본(null)에서는 선을 끊는다.
+  // 앞으로의 표본(보이는 시각보다 뒤)은 그리지 않고, 예측하거나 반복해 잇지 않는다. 그린 점이 하나라도 있으면 true
+  drawTracks(x, c, g, pr) {
+    const t = c.tracks, dt = (t.dt_ms || 200) / 1000, lag = this.lagOf(t);
+    let maxD = 0;
+    for (const xy of t.xy) for (let s = 0; s + 1 < xy.length; s += 2) if (xy[s] !== null) maxD = Math.max(maxD, Math.hypot(xy[s], xy[s + 1]));
+    const o = this.toPxRaw(0.5, 0.5, g, pr), ex = this.toPxRaw(0.51, 0.5, g, pr), ey = this.toPxRaw(0.5, 0.51, g, pr);
+    const ppu = (Math.hypot(ex.x - o.x, ex.y - o.y) + Math.hypot(ey.x - o.x, ey.y - o.y)) / 0.02;   // 분석 좌표 1 = 화면 px
+    const N = maxD > 0 && ppu > 0 ? breathNiceGain(BREATH_TRACK_PX / (maxD * ppu)) : 1;
+    this.gain = N;
+    let any = false;
+    t.idx.forEach((pi, j) => {
+      const pt = c.points[pi], xy = t.xy[j];
+      const p0 = pt && this.toPx(pt[0], pt[1], g, pr);
+      if (!p0) return;
+      const n = xy.length / 2, i = n - 1 + lag / dt;
+      const at = (s) => (s < 0 || s >= n || xy[2 * s] === null ? null : this.toPxRaw(pt[0] + xy[2 * s] * N, pt[1] + xy[2 * s + 1] * N, g, pr));
+      let cur = null;
+      if (n && i >= -0.5 && i <= n - 0.5) {
+        const k = Math.min(n - 1, Math.max(0, i)), a = Math.floor(k), f = k - a, A = at(a), B = at(a + 1);
+        cur = A && (f < 1e-6 || a + 1 >= n) ? A : A && B ? { x: A.x + (B.x - A.x) * f, y: A.y + (B.y - A.y) * f } : null;
+        if (cur) {
+          x.lineWidth = 1.5;
+          for (let s = 1; s <= a; s++) {   // 꼬리: 보이는 시각까지의 표본만
+            const P = at(s - 1), Q = at(s);
+            if (!P || !Q) continue;   // 놓친 표본: 끊는다
+            x.strokeStyle = `rgba(255,210,90,${(0.12 + 0.6 * (s / Math.max(1, a))).toFixed(2)})`;
+            x.beginPath(); x.moveTo(P.x, P.y); x.lineTo(Q.x, Q.y); x.stroke();
+          }
+          if (f > 1e-6 && B) { x.strokeStyle = "rgba(255,210,90,.75)"; x.beginPath(); x.moveTo(A.x, A.y); x.lineTo(cur.x, cur.y); x.stroke(); }
+        }
+      }
+      if (cur) {
+        any = true;
+        x.fillStyle = "#fff"; x.strokeStyle = "#ffd25a"; x.lineWidth = 1.5;
+        x.beginPath(); x.arc(cur.x, cur.y, 3, 0, Math.PI * 2); x.fill(); x.stroke();
+      } else {
+        x.fillStyle = "rgba(255,255,255,.7)"; x.beginPath(); x.arc(p0.x, p0.y, 2, 0, Math.PI * 2); x.fill();
+      }
+    });
+    return any;
+  },
+  // 작은 글자 줄들(어두운 바탕). 자리 후보를 차례로 보고, 틀 안이면서 왼쪽 위 배지·호흡 패널·영상 버튼을 가리지 않는 첫 자리에 둔다
+  labels(x, lines, cands, pr) {
+    x.font = "11px system-ui, sans-serif";
+    const w = Math.max(...lines.map((t) => x.measureText(t).width)) + 8, h = 16 * lines.length;
+    if (!this.obs || performance.now() - this.obs.t > 250) {   // 가릴 것들의 자리(0.25초마다 다시 잼, 매 프레임 레이아웃을 읽지 않게)
+      this.obs = { t: performance.now(), r: ["#det-badges", "#breath-badge", "#breath-panel", ".vbtn", "#label", "#quality", "#unmute"]
+        .flatMap((s) => [...playerEl.querySelectorAll(s)]).filter((e) => !e.hidden && e.offsetParent).map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width && r.height).map((r) => [r.left - pr.left, r.top - pr.top, r.right - pr.left, r.bottom - pr.top]) };
+    }
+    const obs = this.obs.r;
+    // 후보 {x, y} 또는 {r, y}(r: 오른쪽 끝). 안 가리는 첫 자리, 없으면 가장 적게 가리는 자리
+    const fit = (p) => [Math.max(2, Math.min(p.r !== undefined ? p.r - w : p.x, pr.width - w - 2)), Math.max(2, Math.min(p.y, pr.height - h - 2))];
+    const hid = ([lx, ly]) => obs.reduce((s, o) => s + Math.max(0, Math.min(lx + w, o[2]) - Math.max(lx, o[0])) * Math.max(0, Math.min(ly + h, o[3]) - Math.max(ly, o[1])), 0);
+    const at = cands.map(fit).map((p) => [p, hid(p)]).reduce((m, q) => (q[1] < m[1] ? q : m))[0];
+    lines.forEach((t, i) => {
+      x.fillStyle = "rgba(0,0,0,.55)"; x.fillRect(at[0], at[1] + 16 * i, w, 16);
+      x.fillStyle = "#fff"; x.fillText(t, at[0] + 4, at[1] + 16 * i + 12);
+    });
+  },
   // 화면 점 → 분석 좌표(0~1로 자름). 영역 그리기용
   fromScreen(cx, cy, g) {
     const a = (-g.rot * Math.PI) / 180, x0 = (cx - g.cx) * g.fx, y0 = (cy - g.cy) * g.fy;
@@ -2869,24 +2968,27 @@ const breathView = {
     const clip = (t) => Math.min(1, Math.max(0, t));
     return { x: clip((sx - v[0]) / v[2]), y: clip((sy - v[1]) / v[3]) };
   },
+  // 표본 묶음(wave·tracks: end_ts_ms, end_media_us(_hq))의 끝에서 지금 보이는 프레임까지 지난 초(+면 끝보다 뒤)
+  lagOf(s) {
+    const c = this.cur();
+    const t0 = typeof diag.info.tsStart === "number" ? diag.info.tsStart : 0;
+    // 저화질·고화질 실시간은 시각 기준점이 달라(스트림마다 첫 키프레임이 0) 보는 화질의 값을 쓴다
+    const media = player.liveQ === "hq" ? s.end_media_us_hq : s.end_media_us;
+    if (typeof media === "number" && video.readyState >= 2) {
+      this.sync = "media";
+      return video.currentTime + t0 - media / 1e6;
+    }
+    this.sync = "estimate";
+    const b = video.buffered, ahead = b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0;
+    const camNow = c.ts_ms + (c.age_ms || 0) + (performance.now() - this.at);
+    return (camNow - s.end_ts_ms) / 1000 - ahead - BREATH_PIPE_S;
+  },
   // 지금 보이는 프레임 시각의 물결 값(-1~1). 시각을 맞출 수 없으면 null
   waveAt() {
     const c = this.cur(), w = c && c.wave;
     if (!w || !Array.isArray(w.v) || !w.v.length) return null;
     const n = w.v.length, dt = (w.dt_ms || 100) / 1000;
-    let lagS;   // wave 끝에서 지금 보이는 프레임까지(초, +면 끝보다 뒤)
-    const t0 = typeof diag.info.tsStart === "number" ? diag.info.tsStart : 0;
-    // 저화질·고화질 실시간은 시각 기준점이 달라(스트림마다 첫 키프레임이 0) 보는 화질의 값을 쓴다
-    const media = player.liveQ === "hq" ? w.end_media_us_hq : w.end_media_us;
-    if (typeof media === "number" && video.readyState >= 2) {
-      this.sync = "media";
-      lagS = video.currentTime + t0 - media / 1e6;
-    } else {
-      this.sync = "estimate";
-      const b = video.buffered, ahead = b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0;
-      const camNow = c.ts_ms + (c.age_ms || 0) + (performance.now() - this.at);
-      lagS = (camNow - w.end_ts_ms) / 1000 - ahead - BREATH_PIPE_S;
-    }
+    const lagS = this.lagOf(w);   // wave 끝에서 지금 보이는 프레임까지
     const i = n - 1 + lagS / dt;
     this.offS = i < 0 ? i * dt : i > n - 1 ? (i - n + 1) * dt : 0;   // 물결 범위 밖으로 어긋난 정도(초)
     if (i < -0.5 || i > n - 0.5) return null;   // 표본 반 칸(0.05초) 넘게 범위 밖: 그 시각의 표본이 없음
@@ -2896,6 +2998,12 @@ const breathView = {
   },
   frame() {
     this.raf = 0;
+    const tNow = performance.now();
+    if (this.anim && tNow - (this.lastDraw || 0) < BREATH_FRAME_MS) {   // 움직이는 그림도 초당 30번까지만(보는 스마트폰 부담)
+      this.raf = requestAnimationFrame(() => this.frame());
+      return;
+    }
+    this.lastDraw = tNow;
     const c = this.cur(), l = $("breath-layer"), pr = playerEl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
     const W = Math.round(pr.width * dpr), H = Math.round(pr.height * dpr);
     if (l.width !== W) l.width = W;
@@ -2910,7 +3018,31 @@ const breathView = {
       x.strokeStyle = "#ffd25a"; x.lineWidth = 2; x.setLineDash([6, 4]);
       x.strokeRect(Math.min(d.a.x, d.b.x) - pr.left, Math.min(d.a.y, d.b.y) - pr.top, Math.abs(d.b.x - d.a.x), Math.abs(d.b.y - d.a.y));
     }
-    if (live && this.show && !this.drawing) {
+    let labelAt = null;   // 글자("측정 영역", 확대 배율) 자리 후보. 점·궤적을 다 그린 뒤 맨 위에 쓴다
+    if (live && this.show && !this.drawing && c.state !== "OFFLINE") {
+      // 측정 영역(roi): 얇은 점선과 "측정 영역". 상태와 관계없이(앱이 알려 준 값, 저장 직후에는 저장한 값)
+      const roi = this.roiNow(c);
+      if (roi) {
+        const [rx, ry, rw, rh] = roi;
+        const q = [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(([a, b]) => this.toPxRaw(a, b, g, pr));
+        x.strokeStyle = "rgba(255,255,255,.85)"; x.lineWidth = 1; x.setLineDash([3, 3]);
+        x.beginPath(); q.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.closePath(); x.stroke();
+        x.setLineDash([]);
+        // 글자 자리 후보: 영역 안 왼쪽 위 → 안 왼쪽 아래 → 영역 바로 위 → 바로 아래(화면 기준)
+        const xs = q.map((p) => p.x), ys = q.map((p) => p.y), L = Math.min(...xs), R = Math.max(...xs), T = Math.min(...ys), B = Math.max(...ys);
+        labelAt = [{ x: L + 3, y: T + 3 }, { r: R - 3, y: T + 3 }, { x: L + 3, y: B - 37 }, { r: R - 3, y: B - 37 },
+                   { x: L + 3, y: (T + B) / 2 - 16 }, { x: L, y: T - 36 }, { x: L, y: B + 3 }];
+      }
+      // 따라가는 점(watch): 작고 흐린 회색 점, 제자리에만
+      if (c.state !== "MEASURING" && Array.isArray(c.watch)) {
+        x.fillStyle = "rgba(190,190,190,.55)";
+        for (const w of c.watch) {
+          const p = this.toPx(w[0], w[1], g, pr);
+          if (p) { x.beginPath(); x.arc(p.x, p.y, 1.6, 0, Math.PI * 2); x.fill(); }
+        }
+      }
+    }
+    if (live && this.show && !this.drawing && c.state !== "OFFLINE") {
       if (Array.isArray(c.region)) {   // 영역: 네 모서리를 이어 그린다(돌리면 사각형도 돈다)
         const [rx, ry, rw, rh] = c.region;
         const q = [[rx, ry], [rx + rw, ry], [rx + rw, ry + rh], [rx, ry + rh]].map(([a, b]) => this.toPx(a, b, g, pr));
@@ -2920,6 +3052,31 @@ const breathView = {
         }
       }
       x.setLineDash([]);
+      if (c.state === "MEASURING" && c.tracks && Array.isArray(c.tracks.idx)) {   // 실제 궤적(새 앱): 화살표·물결 점 대신
+        const ok = this.drawTracks(x, c, g, pr);
+        this.stat[ok ? "ok" : "miss"]++;
+        const tracked = new Set(c.tracks.idx);
+        c.points.forEach((pt, i) => {   // 궤적이 없는 점은 제자리 점
+          if (tracked.has(i)) return;
+          const p = this.toPx(pt[0], pt[1], g, pr);
+          if (p) { x.fillStyle = "rgba(255,255,255,.7)"; x.beginPath(); x.arc(p.x, p.y, 2, 0, Math.PI * 2); x.fill(); }
+        });
+        const gainText = `움직임 약 ${this.gain}배 확대`;
+        if (labelAt) this.labels(x, ["측정 영역", gainText], labelAt, pr);
+        else {   // 영역이 없으면 점들의 위·아래
+          const ps = c.points.map((pt) => this.toPx(pt[0], pt[1], g, pr)).filter(Boolean);
+          if (ps.length) {
+            const L = Math.min(...ps.map((p) => p.x)), R = Math.max(...ps.map((p) => p.x));
+            const T = Math.min(...ps.map((p) => p.y)), B = Math.max(...ps.map((p) => p.y));
+            this.labels(x, [gainText], [{ x: L, y: T - 24 }, { r: R, y: T - 24 }, { x: L, y: B + 8 }, { r: R, y: B + 8 },
+                                        { x: L, y: (T + B) / 2 - 8 }], pr);
+          }
+        }
+        labelAt = null;
+        this.drawWave(c);
+        if (this.anim) this.raf = requestAnimationFrame(() => this.frame());
+        return;
+      }
       const m = c.state === "MEASURING" ? this.waveAt() : null;
       // 보이는 시각의 표본이 없으면 화살표·움직이는 점을 그리지 않는다(점만 제자리에)
       const want = c.state === "MEASURING" && Array.isArray(c.vectors) && c.vectors.length > 0 && !!c.wave;
@@ -2949,8 +3106,9 @@ const breathView = {
         x.beginPath(); x.arc(p.x, p.y, 2.5, 0, Math.PI * 2); x.fill(); x.stroke();
       });
     }
+    if (labelAt) this.labels(x, ["측정 영역"], labelAt, pr);
     this.drawWave(c);
-    if (c && (this.drawing || (this.show && c.points?.length))) this.raf = requestAnimationFrame(() => this.frame());
+    if (this.anim) this.raf = requestAnimationFrame(() => this.frame());
   },
   drawWave(c) {   // 작은 물결 그래프(최근 3초)와 지금 보이는 프레임 자리
     const cv = $("breath-wave"), w = c && c.state === "MEASURING" ? c.wave : null;
@@ -2985,11 +3143,30 @@ const breathView = {
     this.tick();
   },
   // 영역 그리기: 버튼을 누른 뒤 영상 위를 끌어 사각형을 정한다. 놓으면 공기계 설정 breath_roi 로 보낸다
+  // "영역 그리기"·"영역 지우기" 버튼은 관리자일 때만 만들고, 손님이 되면 없앤다(손님 화면에는 버튼이 없음). 관리자면 그리기 버튼을 돌려준다
+  roiBtns(on) {
+    let a = $("breath-roi");
+    if (!on) { if (a) { a.remove(); $("breath-roi-clear")?.remove(); } return null; }
+    if (!a) {
+      const mk = (id, text, fn) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", id, textContent: text });
+        b.addEventListener("click", fn);
+        return b;
+      };
+      a = mk("breath-roi", "영역 그리기", () => {
+        if (this.drawing) { this.stopDraw(); focusPick.hint(""); } else this.startDraw();
+      });
+      const c = mk("breath-roi-clear", "영역 지우기", () => this.sendRoi(null));
+      c.hidden = true;
+      document.querySelector("#breath-panel .breath-btns").append(a, c);
+    }
+    return a;
+  },
   startDraw() {
-    if (!this.cur()) return;
+    if (!this.cur() || !role.admin) return;
     this.drawing = { a: null, b: null, id: null };   // id: 그리는 손가락(pointerId). 다른 손가락은 무시
     playerEl.classList.add("breath-draw");   // 그리는 중에는 touch-action: none(끌기를 스크롤로 가져가지 않게)
-    focusPick.hint("측정할 곳(가슴·배)을 영상에서 끌어 사각형으로 그리세요");
+    focusPick.hint("가슴·배와 둘레의 침구까지 넉넉하게 끌어 그리세요");
     this.tick();
   },
   stopDraw() {
@@ -3004,7 +3181,10 @@ const breathView = {
     };
     try {
       try { await send(); } catch (err) { if (err.status !== 409) throw err; await send(); }
-      focusPick.hint(roi ? "측정 영역을 정했습니다. 다시 재기 시작합니다" : "측정 영역을 지웠습니다(화면 전체에서 고름)", 3000);
+      this.roiLocal = { roi: roi || null, t: performance.now() };   // 앱이 새 영역을 알려 주기 전에도 바로 보인다
+      const small = roi && roi[2] * roi[3] < BREATH_ROI_SMALL;
+      focusPick.hint(small ? "영역이 작아 측정이 안 될 수 있습니다. 둘레까지 넉넉히 그리세요"
+        : roi ? "측정 영역을 정했습니다. 다시 재기 시작합니다" : "측정 영역을 지웠습니다(화면 전체에서 고름)", small ? 5000 : 3000);
       pollState();
     } catch (err) {
       if (err.message !== "login") focusPick.hint(`바꾸지 못했습니다: ${err.code || err.message}`, 5000);
@@ -3060,10 +3240,6 @@ $("breath-fold").addEventListener("click", () => {
 });
 setInterval(() => breathView.report("interval"), 10 * 60 * 1000);
 document.addEventListener("visibilitychange", () => { if (document.hidden) breathView.report("leave"); });
-$("breath-roi").addEventListener("click", () => {
-  if (breathView.drawing) { breathView.stopDraw(); focusPick.hint(""); } else breathView.startDraw();
-});
-$("breath-roi-clear").addEventListener("click", () => breathView.sendRoi(null));
 // 시네마 뷰 높이 계산에 쓰는 위 막대·아래 탭 높이(영상이 그 사이에 다 보이게)
 function measureTop() {
   const st = document.documentElement.style;
