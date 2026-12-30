@@ -241,9 +241,12 @@ class State:
 
     # ---- 허브 기다리기(바뀔 때까지 기다렸다 답하기) ----
     def _hub_rev(self, now: float) -> str:
-        """바뀜 판단 값의 지문(16자 hex). call_allow_remaining_s 는 매초 바뀌므로 넣지 않는다"""
+        """바뀜 판단 값의 지문(16자 hex). call_allow_remaining_s 는 매초 바뀌므로 넣지 않는다.
+        공기계마다의 연결(rtsp.cams[].online)도 넣는다: 한 대가 이미 끊긴 채 다른 한 대가 끊기면 합친 camera_ok 는
+        그대로 false 라 그것만으로는 조회가 깨지지 않는다. 배터리(battery·plugged)는 넣지 않는다"""
         m, s = self.det["motion"], self.det["sound"]
-        v = [m.active(now), m.seq, s.active(now), s.seq, self._call_on(now), self._camera_ok()]
+        v = [m.active(now), m.seq, s.active(now), s.seq, self._call_on(now), self._camera_ok(),
+             [x.ok() for x in [self.camera, *self.extra_links]]]
         return hashlib.sha256(json.dumps(v).encode()).hexdigest()[:16]
 
     def _next_change(self, now: float) -> float:

@@ -38,6 +38,60 @@ class BatteryTest(unittest.TestCase):
         self.assertEqual(cam.battery(), (None, None))           # 끊김: 옛 값을 지금 값처럼 보내지 않는다
 
 
+class OnlineTagTest(unittest.TestCase):
+    """공기계마다의 연결(rtsp.cams[].online = CameraLink.ok())과 긴 조회 tag: online 이 바뀌면 tag 가 바뀌고,
+    짧은 끊김(offline_after_s 안)과 배터리에는 안 바뀐다"""
+
+    def setUp(self):
+        self.clk = Clock()
+        self.st = State(hold_s=30, offline_after_s=15, clock=self.clk, wall=lambda: 1.7e9)
+        self.b = CamState(self.st, "b", 15)
+        self.tag = lambda: self.st.hub_status()["tag"]
+        self.online = lambda: (self.st.camera.ok(), self.b.camera.ok())
+
+    def test_null_then_false_without_contact(self):
+        t0 = self.tag()
+        self.assertEqual(self.online(), (None, None))           # 막 켜짐: 모름
+        self.clk.t += 14.9
+        self.assertEqual((self.online(), self.tag()), ((None, None), t0))
+        self.clk.t += 0.2                                        # 켜진 뒤 15초 넘게 소식 없음: null 로 남지 않음
+        self.assertEqual(self.online(), (False, False))
+        self.assertNotEqual(self.tag(), t0)
+
+    def test_short_gap_and_battery_keep_tag(self):
+        self.st.camera.seen(); self.b.camera.seen()
+        t0 = self.tag()
+        self.clk.t += 14                                         # heartbeat 두 번 빠짐(5초 주기): 아직 연결
+        self.st.camera.seen(); self.b.camera.seen()
+        self.assertEqual((self.online(), self.tag()), ((True, True), t0))
+        self.st.camera.update({"battery_pct": 50, "plugged": True})
+        self.b.camera.update({"battery_pct": 10, "plugged": False})
+        self.assertEqual(self.tag(), t0)                         # 배터리는 tag 에 없음
+        self.clk.t += 15                                         # 마지막 소식 뒤 딱 15초: 아직 연결
+        self.assertEqual((self.online(), self.tag()), ((True, True), t0))
+        self.clk.t += 0.01                                       # 15초를 넘음: 끊김
+        self.assertEqual(self.online(), (False, False))
+        self.assertNotEqual(self.tag(), t0)
+
+    def test_one_cam_drops_others_kept(self):
+        """한 대가 이미 끊긴 채 다른 한 대가 끊겨도(camera_ok 는 false 그대로) tag 가 바뀐다. 끊기지 않은 쪽 값은 그대로"""
+        self.st.camera.seen(); self.b.camera.seen()
+        self.clk.t += 10
+        self.b.camera.seen()
+        self.clk.t += 6                                          # 첫 공기계만 끊김
+        self.assertEqual(self.online(), (False, True))
+        s1 = self.st.hub_status()
+        self.assertFalse(s1["camera_ok"])
+        self.b.camera.seen()
+        self.clk.t += 16                                         # 둘째도 끊김
+        s2 = self.st.hub_status()
+        self.assertEqual((self.online(), s2["camera_ok"]), ((False, False), False))
+        self.assertNotEqual(s2["tag"], s1["tag"])
+        self.st.camera.seen()                                    # 첫 공기계만 다시 붙음
+        self.assertEqual(self.online(), (True, False))
+        self.assertNotEqual(self.tag(), s2["tag"])
+
+
 class DetectionTest(unittest.TestCase):
     def setUp(self):
         self.clk = Clock()
@@ -209,6 +263,24 @@ class HubWaitStateTest(unittest.TestCase):
         st.camera.seen()                                         # 연결 → camera_ok true
         t.join(2)
         self.assertEqual(box["r"], "changed")
+
+    def test_one_cam_drop_wakes(self):
+        """다른 공기계가 이미 끊긴 채(camera_ok false 그대로) 한 대가 끊겨도, 기다리던 조회가 끊김 판정 시각에 돌아온다"""
+        st = State(hold_s=30, offline_after_s=0.4)
+        b = CamState(st, "b", 0.4)
+        st.camera.seen(); b.camera.seen()
+        time.sleep(0.25)
+        b.camera.seen()
+        time.sleep(0.25)                                         # 첫 공기계 끊김, b 는 연결
+        self.assertEqual((st.camera.ok(), b.camera.ok()), (False, True))
+        rev = st.hub_status()["tag"]
+        t0 = time.monotonic()
+        t, box = self._start(st, rev)
+        t.join(3)
+        dt = time.monotonic() - t0
+        self.assertEqual(box["r"], "changed")
+        self.assertFalse(b.camera.ok())
+        self.assertLess(dt, 1.0)                                 # b 의 마지막 소식 + 0.4초 무렵(20초 기다림 끝이 아님)
 
     def test_busy_and_supersede(self):
         st = State(hold_s=30, offline_after_s=15)

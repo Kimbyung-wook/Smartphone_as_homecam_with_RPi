@@ -948,7 +948,7 @@ check("문자열·불리언 → 무시, 0은 냄, 같은 경고 다시 안 남�
       ([], [], [0], 3))
 responses.append(status(rtsp=brtsp(79.0, 55, 0))); poll(bpar)
 check("79.0(정수 값의 실수) → 79로 같은 값, 안 냄. 형식이 돌아오면 경고 표시 풀림",
-      (bat(b1), bat(b2), b1.fields.battery_bad_logged), ([], [], None))
+      (bat(b1), bat(b2), b1.fields.bad_logged), ([], [], None))
 responses.append(status(rtsp=brtsp(78, 54, 1, enabled=False))); poll(bpar)
 check("RTSP가 꺼져 있어도 배터리는 냄", (bat(b1), bat(b2), bat(b3)), ([78], [54], [1]))
 check("보낸 배터리 값 persist", (b1.fields.sent_battery, "sent_battery" in [k for k in b1.persisted.keys()]), (78, True))
@@ -970,6 +970,132 @@ b3.no_caps = lua.table()
 responses.append(status(rtsp=brtsp(78, 54, 8))); poll(bpar)
 check("프로필 갱신 뒤 → 지금 값을 냄", bat(b3), [8])
 check("배터리 시험: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
+
+# 공기계 연결(contactSensor)·충전기(powerSource)
+print("\n# 카메라 연결·충전기")
+cpar = mkdev(rpiAddress="10.0.0.2:8081", rtspPassword=PW)
+k1, k2, k3 = mkcam("cam1"), mkcam("cam2"), mkcam("cam3")
+set_devices(cpar, k1, k2, k3)
+T.lifecycle_handlers.init(D, cpar)
+for c in (k1, k2, k3):
+    events(c)
+def crtsp(*vals, enabled=True):
+    # vals: 카메라마다 (online, plugged). "absent"면 키를 넣지 않는다
+    r = rtsp(enabled=enabled)
+    for c, (on, pl) in zip(r["cams"], vals):
+        if on != "absent":
+            c["online"] = on
+        if pl != "absent":
+            c["plugged"] = pl
+    return r
+def ev(c, kind):
+    return [e[1] for e in events(c) if e[0] == kind] if kind != "*" else events(c)
+def cp(c):
+    evs = events(c)
+    return ([e[1] for e in evs if e[0] == "contact"], [e[1] for e in evs if e[0] == "powerSource"])
+n_created = len(D.created)
+responses.append(status(rtsp=crtsp((True, True), (False, False), (None, None)))); poll(cpar)
+check("online true/false → 닫힘/열림, plugged true/false → mains/battery, null → 안 냄",
+      (cp(k1), cp(k2), cp(k3)), ((["closed"], ["mains"]), (["open"], ["battery"]), ([], [])))
+check("연결·충전기: 기존 카메라 기기를 새로 만들지 않음", len(D.created), n_created)
+check("홈캠 기기의 연결 이상은 camera_ok만 봄(공기계 한 대가 끊겨도 닫힘)", ev(cpar, "contact"), ["closed"])
+responses.append(status(rtsp=crtsp((True, True), (False, False), (None, None)))); poll(cpar)
+check("같은 값 반복 → 내지 않음", (cp(k1), cp(k2), cp(k3)), (([], []), ([], []), ([], [])))
+responses.append(status(rtsp=crtsp((None, None), ("absent", "absent"), (True, False)))); poll(cpar)
+check("null·필드 없음 → 마지막 값 유지(안 냄), 처음 값이 오면 냄", (cp(k1), cp(k2), cp(k3)),
+      (([], []), ([], []), (["closed"], ["battery"])))
+responses.append(status(rtsp=crtsp((False, False), (True, True), (True, False)))); poll(cpar)
+check("값이 바뀐 것만 냄", (cp(k1), cp(k2), cp(k3)), ((["open"], ["battery"]), (["closed"], ["mains"]), ([], [])))
+logs.clear()
+responses.append(status(rtsp=crtsp(("yes", 1), (0, "true"), (True, False)))); poll(cpar)
+check("true/false가 아님 → 무시, 카메라마다 경고 한 번, 응답은 받음",
+      (cp(k1), cp(k2), len(warns("online, plugged 값 형식 오류")), cpar.fields.fails), (([], []), ([], []), 2, 0))
+responses.append(status(rtsp=crtsp(("no", 0), (1, "false"), (True, False)))); poll(cpar)
+check("같은 형식 오류 → 경고 다시 안 남김", len(warns("값 형식 오류")), 2)
+responses.append(status(rtsp=crtsp((True, True), (True, True), (True, True), enabled=False))); poll(cpar)
+check("RTSP가 꺼져 있어도 연결·충전기는 냄", (cp(k1), cp(k2), cp(k3)), ((["closed"], ["mains"]), ([], []), ([], ["mains"])))
+check("연결·충전기 값 persist", all(k in list(k1.persisted.keys()) for k in ("sent_contact", "sent_power")), True)
+check("카메라 연결 상태는 홈캠 기기 연결 이상과 따로(홈캠 기기 이벤트 더 없음)", ev(cpar, "contact"), [])
+
+# RPi 조회 실패 → 카메라 기기도 열림(홈캠 기기와 같은 기준: 연속 3회)
+logs.clear()
+poll(cpar); poll(cpar)
+check("조회 실패 2회 → 카메라 기기 그대로", (cp(k1), cp(k2), cp(k3), ev(cpar, "contact")), (([], []), ([], []), ([], []), []))
+poll(cpar)
+check("조회 실패 3회 → 홈캠 기기와 카메라 기기 모두 열림, 충전기 값은 그대로",
+      (ev(cpar, "contact"), cp(k1), cp(k2), cp(k3)), (["open"], (["open"], []), (["open"], []), (["open"], [])))
+poll(cpar)
+check("실패가 이어져도 다시 내지 않음", (cp(k1), cp(k2), cp(k3)), (([], []), ([], []), ([], [])))
+responses.append(status(camera_ok=True, rtsp=crtsp((True, True), (False, True), (None, True)))); poll(cpar)
+check("회복 → RPi 값대로(닫힘/열림 그대로/null은 열림 유지)", (cp(k1), cp(k2), cp(k3)), ((["closed"], []), ([], []), ([], [])))
+responses.append(status(rtsp=crtsp((True, True), (True, True), (True, True)))); poll(cpar)
+for c in (k1, k2, k3):
+    events(c)
+events(cpar)
+# 새로고침 실패는 실패 횟수에 넣지 않음(홈캠 기기와 같음)
+for _ in range(4):
+    T.capability_handlers.refresh.refresh(D, cpar, None)
+check("새로고침 실패 → 카메라 기기 열지 않음", (cp(k1), cpar.fields.fails), (([], []), 0))
+# 옛 RPi(online 없음)의 카메라 기기: 실패해도 건드리지 않음
+old = mkcam("old1")
+set_devices(cpar, k1, k2, k3, old)
+poll(cpar); poll(cpar); poll(cpar)
+check("online을 받은 적 없는 카메라 기기 → 조회 실패에도 내지 않음", (ev(old, "*"), cp(k1)), ([], (["open"], [])))
+responses.append(status(rtsp=crtsp((True, True), (True, True), (True, True)))); poll(cpar)
+set_devices(cpar, k1, k2, k3)
+for c in (k1, k2, k3):
+    events(c)
+# RPi 주소 없음 → 홈캠 기기와 같이 열림
+cpar.preferences.rpiAddress = ""
+poll(cpar)
+check("RPi 주소 없음 → 카메라 기기도 열림", (cp(k1), cp(k2), cp(k3)), ((["open"], []), (["open"], []), (["open"], [])))
+cpar.preferences.rpiAddress = "10.0.0.2:8081"
+responses.append(status(rtsp=crtsp((True, True), (True, True), (True, True)))); poll(cpar)
+for c in (k1, k2, k3):
+    events(c)
+
+# 드라이버 다시 시작: persist 값만 남은 새 기기 객체로 흉내. 거짓 열림이 없어야 한다
+def reborn(old_dev, new_dev):
+    for k in list(old_dev.persisted.keys()):
+        new_dev.fields[k] = old_dev.fields[k]
+        new_dev.persisted[k] = True
+    return new_dev
+r1, r2, r3 = (reborn(c, mkcam(cid)) for c, cid in ((k1, "cam1"), (k2, "cam2"), (k3, "cam3")))
+rpar = reborn(cpar, mkdev(rpiAddress="10.0.0.2:8081", rtspPassword=PW))
+set_devices(rpar, r1, r2, r3)
+for c in (r1, r2, r3):
+    T.lifecycle_handlers.init(D, c)
+T.lifecycle_handlers.init(D, rpar)
+check("다시 시작 직후 → 카메라 기기 이벤트는 영상 주소뿐(연결·충전기 안 냄)",
+      [[e[0] for e in events(c) if e[0] != "stream"] for c in (r1, r2, r3)], [[], [], []])
+poll(rpar)
+check("다시 시작 뒤 첫 조회 실패 1회 → 열지 않음", (cp(r1), cp(r2), cp(r3)), (([], []), ([], []), ([], [])))
+responses.append(status(rtsp=crtsp((True, True), (True, True), (True, True)))); poll(rpar)
+check("다시 시작 뒤 같은 값 → 다시 내지 않음", (cp(r1), cp(r2), cp(r3)), (([], []), ([], []), ([], [])))
+new_cam = mkcam("cam9")
+T.lifecycle_handlers.added(D, new_cam)
+check("새로 만든 카메라 기기 → 연결·충전기 기본값을 내지 않음(거짓 열림 없음)", [e[0] for e in events(new_cam) if e[0] != "stream"], [])
+
+# 영상(startStream)은 그대로
+responses.append(status(rtsp=crtsp((False, False), (True, True), (True, True)))); poll(rpar)
+events(r1)
+got = start(r1)
+check("공기계가 끊겨도 startStream은 주소를 냄(영상은 RPi가 판단), 추가 요청 없음",
+      (len(got), got[0][0].startswith("rtsp://homecam:"), requests[-1]["method"] if requests else None) if got else got, (1, True, "GET"))
+
+# 프로필에 contactSensor·powerSource가 아직 없는 기기
+r3.no_caps = lua.table_from({"contactSensor": True, "powerSource": True})
+r3.fields.profile_retry = None
+logs.clear()
+responses.append(status(rtsp=crtsp((True, True), (True, True), (False, False)))); poll(rpar)
+responses.append(status(rtsp=crtsp((True, True), (True, True), (False, False)))); poll(rpar)
+check("프로필에 없는 capability → 내지 않고 capability마다 경고 한 번, 프로필 다시 붙이기 한 번",
+      (cp(r3), len(warns("기기 프로필에 contactSensor가 없어")), len(warns("기기 프로필에 powerSource가 없어")),
+       [m.profile for m in r3.metadata_updates.values()]), (([], []), 1, 1, ["homecam-camera.v1"]))
+r3.no_caps = lua.table()
+responses.append(status(rtsp=crtsp((True, True), (True, True), (False, False)))); poll(rpar)
+check("프로필 갱신 뒤 → 지금 값을 냄", cp(r3), (["open"], ["battery"]))
+check("연결·충전기 시험: 로그에 RTSP 암호 없음", any(PW in m for _, m in logs), False)
 
 print("\n실패:", failures if failures else "없음")
 sys.exit(1 if failures else 0)

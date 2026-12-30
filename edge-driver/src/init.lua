@@ -469,10 +469,16 @@ local function parse_rtsp(r)
       name = nil
     end
     -- 배터리 잔량: 정수 0~100만 쓴다. null·없음(옛 RPi)·형식 틀림은 값 없음으로 보고 내지 않는다(응답은 버리지 않음)
+    -- 연결(online)·전원(plugged): true/false만 쓴다. null·없음(옛 RPi)은 내지 않는다. 다른 형식은 값 없음으로 본다
+    local bad = {}
     local battery = c.battery
-    local battery_bad = battery ~= nil and not int_in(battery, 0, 100)
-    if battery_bad or battery == nil then battery = nil else battery = math.tointeger(battery) end
-    out.cams[id] = { ok = c.ok, name = name, battery = battery, battery_bad = battery_bad or nil }
+    if battery ~= nil and not int_in(battery, 0, 100) then table.insert(bad, "battery"); battery = nil end
+    if battery ~= nil then battery = math.tointeger(battery) end
+    local online, plugged = c.online, c.plugged
+    if online ~= nil and type(online) ~= "boolean" then table.insert(bad, "online"); online = nil end
+    if plugged ~= nil and type(plugged) ~= "boolean" then table.insert(bad, "plugged"); plugged = nil end
+    out.cams[id] = { ok = c.ok, name = name, battery = battery, online = online, plugged = plugged,
+                     bad = #bad > 0 and table.concat(bad, ", ") or nil }
     table.insert(out.order, id)
   end
   return out
@@ -502,30 +508,70 @@ local function create_camera(id, name)
   if not ok then log.error("카메라 기기 " .. id .. " 만들기 요청 실패: " .. tostring(err)) end
 end
 
--- 카메라 기기의 배터리 잔량(battery). 값이 바뀔 때만 낸다. 값이 없으면 내지 않아 앱에는 마지막 값이 남는다.
--- 프로필에 battery가 아직 없는 기기(프로필 갱신 전)에는 내지 않고 한 번만 로그를 남긴다.
-local function update_battery(cam, id, c)
-  if c.battery_bad and not cam:get_field("battery_bad_logged") then
-    log.warn("카메라 " .. id .. ": RPi의 battery 값 형식 오류(정수 0~100 아님), 무시함")
-    cam:set_field("battery_bad_logged", true)
-  elseif not c.battery_bad then
-    cam:set_field("battery_bad_logged", nil)
+local power_events = {
+  mains = capabilities.powerSource.powerSource.mains,
+  battery = capabilities.powerSource.powerSource.battery,
+}
+
+-- 카메라 기기의 프로필에 capability가 있는지.
+-- 없으면(프로필 갱신 전) capability마다 한 번 경고하고, 드라이버가 시작된 뒤 기기마다 한 번만 같은 프로필을 다시 붙여 본다.
+-- - 같은 이름의 프로필을 고친 패키지는 기존 기기도 따라간다고 알려져 있다(공식 문서 미확인). 따라가지 않았을 때의 대비책이다
+-- - try_update_metadata의 profile은 공식 문서상 LAN 기기도 지원한다. 기기는 그대로 둔다(지우거나 새로 만들지 않음)
+local function cam_supports(cam, id, cap)
+  if cam:supports_capability_by_id(cap.ID) then return true end
+  if not cam:get_field("missing_" .. cap.ID) then
+    cam:set_field("missing_" .. cap.ID, true)
+    log.warn("카메라 " .. id .. ": 기기 프로필에 " .. cap.ID .. "가 없어 내지 않음(프로필 갱신 전)")
+  end
+  if not cam:get_field("profile_retry") then
+    cam:set_field("profile_retry", true)
+    log.info("카메라 " .. id .. ": 같은 프로필을 다시 붙여 봄")
+    local ok, err = pcall(function() cam:try_update_metadata({ profile = CAMERA_PROFILE }) end)
+    if not ok then log.warn("카메라 " .. id .. ": 프로필 다시 붙이기 요청 실패: " .. tostring(err)) end
+  end
+  return false
+end
+
+-- 카메라 기기의 공기계 상태: 배터리 잔량(battery), 끊김(contactSensor, 열림 = 끊김), 충전기(powerSource mains/battery).
+-- - 값이 바뀔 때만 낸다. 보낸 값은 persist로 저장해 드라이버가 다시 시작해도 같은 값을 다시 내지 않는다
+-- - 값이 없으면(null, 옛 RPi, 형식 틀림) 내지 않아 앱에는 마지막 값이 남는다. 형식이 틀리면 카메라마다 한 번 경고한다
+local function update_cam_status(cam, id, c)
+  if c.bad and cam:get_field("bad_logged") ~= c.bad then
+    log.warn("카메라 " .. id .. ": RPi의 " .. c.bad .. " 값 형식 오류, 무시함")
+    cam:set_field("bad_logged", c.bad)
+  elseif not c.bad then
+    cam:set_field("bad_logged", nil)
+  end
+  if c.online ~= nil then
+    local want = c.online and "closed" or "open"
+    if cam:get_field("sent_contact") ~= want and cam_supports(cam, id, capabilities.contactSensor) then
+      if c.online == false then log.info("카메라 " .. id .. ": 공기계 연결 끊김(열림)") end
+      emit_state(cam, "contact", contact_events, want)
+    end
+  end
+  if c.plugged ~= nil then
+    local want = c.plugged and "mains" or "battery"
+    if cam:get_field("sent_power") ~= want and cam_supports(cam, id, capabilities.powerSource) then
+      emit_state(cam, "power", power_events, want)
+    end
   end
   local pct = c.battery
-  if pct == nil or cam:get_field("sent_battery") == pct then return end
-  if not cam:supports_capability_by_id(capabilities.battery.ID) then
-    if not cam:get_field("battery_unsupported_logged") then
-      log.warn("카메라 " .. id .. ": 기기 프로필에 battery가 없어 잔량을 내지 않음(프로필 갱신 전). 같은 프로필을 다시 붙여 봄")
-      cam:set_field("battery_unsupported_logged", true)
-      -- 같은 이름의 프로필을 고친 패키지는 기존 기기도 따라간다고 알려져 있다(공식 문서 미확인).
-      -- 따라가지 않았을 때를 위해 드라이버가 시작된 뒤 한 번만 같은 프로필을 다시 붙인다(기기는 그대로, 공식 지원 방식)
-      local ok, err = pcall(function() cam:try_update_metadata({ profile = CAMERA_PROFILE }) end)
-      if not ok then log.warn("카메라 " .. id .. ": 프로필 다시 붙이기 요청 실패: " .. tostring(err)) end
-    end
-    return
+  if pct ~= nil and cam:get_field("sent_battery") ~= pct and cam_supports(cam, id, capabilities.battery) then
+    cam:emit_event(capabilities.battery.battery(pct))
+    cam:set_field("sent_battery", pct, PERSIST)
   end
-  cam:emit_event(capabilities.battery.battery(pct))
-  cam:set_field("sent_battery", pct, PERSIST)
+end
+
+-- RPi를 읽지 못할 때(연속 실패가 홈캠 기기의 연결 이상 기준에 이름, 또는 RPi 주소가 없음) 카메라 기기도 모두 열림으로 한다.
+-- 닫힘을 낸 적이 있는 기기만 바꾼다. online을 보내지 않는 옛 RPi의 카메라 기기는 건드리지 않는다.
+-- 실패 횟수는 저장하지 않으므로 드라이버가 다시 시작한 직후에는 열지 않는다.
+local function open_cameras(why)
+  for _, d in ipairs(driver:get_devices()) do
+    if is_camera(d) and d:get_field("sent_contact") == "closed" then
+      log.info("카메라 " .. camera_id(d) .. ": " .. why .. " → 연결 끊김(열림)")
+      pcall(emit_state, d, "contact", contact_events, "open")
+    end
+  end
 end
 
 -- 조회가 끝날 때마다 카메라 기기를 RPi 값에 맞춘다.
@@ -552,8 +598,8 @@ local function sync_cameras(parent, rtsp)
       end
       local c = rtsp.cams[id]
       if c then
-        local ok_b, err_b = pcall(update_battery, d, id, c)
-        if not ok_b then log.error("카메라 " .. id .. " 배터리 내기 실패: " .. tostring(err_b)) end
+        local ok_b, err_b = pcall(update_cam_status, d, id, c)
+        if not ok_b then log.error("카메라 " .. id .. " 상태 내기 실패: " .. tostring(err_b)) end
       end
     end
   end
@@ -649,6 +695,7 @@ poll = function(device, force, lp)
     end
     -- 주소가 없으면 알림이 오지 않으므로 연결 이상으로 보인다(기기를 새로 만든 직후 포함)
     set_contact(device, true)
+    open_cameras("RPi 주소 없음")
     return false
   end
   device:set_field("warned_address", nil)
@@ -677,6 +724,7 @@ poll = function(device, force, lp)
     end
     if fails >= FAILS_BEFORE_ALERT then
       set_contact(device, true)
+      open_cameras("RPi 읽기 실패")
     end
     return false
   end

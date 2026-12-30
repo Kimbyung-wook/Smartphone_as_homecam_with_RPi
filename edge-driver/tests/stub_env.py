@@ -170,6 +170,7 @@ local caps = {
              commands = { on = { NAME = "on" }, off = { NAME = "off" } } },
   contactSensor = { ID = "contactSensor", contact = attr("contactSensor", "contact", {"open", "closed"}) },
   refresh = { ID = "refresh", commands = { refresh = { NAME = "refresh" } } },
+  powerSource = { ID = "powerSource", powerSource = attr("powerSource", "powerSource", {"mains", "battery", "dc", "unknown"}) },
   battery = { ID = "battery", battery = function(v) return { cap = "battery", attr = "battery", value = v, state_change = false } end },
   videoStream = { ID = "videoStream",
                   stream = function(value, extra) return { cap = "videoStream", attr = "stream", value = value, extra = extra } end,

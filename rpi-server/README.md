@@ -8,7 +8,7 @@
 ## 1. 하는 일
 | 경로 | 대상 | 내용 |
 |---|---|---|
-| `GET /hub/status` | 허브 드라이버(IFH-01) | 메모리 상태만 응답. 30초 유지, `*_seq`, `call_enabled`, `call_allow_remaining_s`, `camera_ok` |
+| `GET /hub/status` | 허브 드라이버(IFH-01) | 메모리 상태만 응답. 30초 유지, `*_seq`, `call_enabled`, `call_allow_remaining_s`, `camera_ok`, `rtsp`(카메라별 연결·배터리 포함, 5.15). `wait`·`since`(tag)를 주면 바뀔 때까지 기다렸다 답함 |
 | `POST /hub/call-enable` | 허브 드라이버(IFH-02) | `X-Hub-Token` 헤더 필수. 켜면 60초(`call.allow_s`)만 허용, 다시 켜면 연장, 끝나면 RPi가 끔. 바뀐 값을 공기계에 바로 전달 |
 | `/api/*` | 스마트폰 웹 화면(IFW) | 로그인, 상태, 타임라인, 녹화 재생 중계, 설정, 실시간 영상, 영상통화 시그널링 전달 |
 | `/`, `/login` | 스마트폰 브라우저 | 웹 화면(보기·설정·상태 탭) |
@@ -554,6 +554,17 @@ sudo sh /opt/homecam/set-web-password.sh
   - 다시 인코딩하지 않는다. 공기계 연결은 웹 시청과 합쳐 카메라마다 하나다
   - 주소: `rtsp://homecam:<RTSP 암호>@<RPi 주소>:8554/<카메라 id>`(카메라 id는 `[[camera]] id`, 예 `cam1`)
   - 허브 드라이버는 `/hub/status`의 `rtsp`(`enabled`, `port`(꺼지면 0), 카메라별 `id`·`name`·`ok`)를 보고 카메라마다 자식 기기를 맞춘다
+    - 카메라별 값(`rtsp.cams[]`). RTSP를 꺼도 목록과 아래 값은 늘 보낸다
+      - `ok`: RTSP 영상을 낼 수 있는지. RTSP가 꺼지면 늘 false라 연결 판단에는 쓰지 않는다
+      - `online`: 공기계 이벤트 연결. true(연결) / false(끊김) / null(서버가 막 켜져 아직 모름)
+        - 판정은 `camera_ok`와 같다. 마지막 소식(5초마다 오는 heartbeat 포함) 뒤 `offline_after_s`(기본 15초)가 지나면 false
+        - 실제로 끊긴 뒤 false가 되기까지 15~20초. heartbeat 두 번까지 빠져도 true로 남아, 잠깐 끊겼다 붙는 것으로는 바뀌지 않는다
+        - 서버가 켜진 뒤 15초 안에 소식이 없으면 false. null로 계속 남지 않는다
+        - 값이 바뀌면 긴 조회 tag가 바뀐다. 다른 공기계가 이미 끊겨 합친 `camera_ok`가 false 그대로여도 바뀐다
+      - `battery`: 배터리 잔량 정수 0~100. `plugged`: 전원 연결 true/false
+        - 둘 다 끊겼을 때(`online`이 true가 아닐 때), 앱이 모를 때(-1), 범위를 벗어날 때 null
+        - 긴 조회 tag에 넣지 않는다. 다른 까닭으로 답할 때 최신 값이 같이 간다
+    - `camera_ok`는 모든 공기계를 합친 값 그대로다. 한 대라도 끊기면 false, 모두 모를 때만 null
     - 주소의 경로는 드라이버가 `"/" + id`로 만든다. 응답에는 경로와 암호를 넣지 않는다
     - 카메라는 앞에서 8대까지, `name`은 64바이트까지(넘으면 잘라 보냄)
     - 드라이버는 처음 보는 `id`의 카메라 기기를 자동으로 만들고, 목록에서 빠져도 지우지 않는다(빈 주소만 냄)

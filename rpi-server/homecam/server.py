@@ -255,8 +255,12 @@ class App:
             return raw.decode("utf-8", "ignore")
         # battery(0~100)·plugged: 공기계 배터리(Edge 담당과 맞춤). RTSP 를 꺼도 보낸다. 긴 조회 tag 에는 넣지 않는다
         # (잔량이 바뀔 때마다 조회가 깨지지 않게, 다른 까닭으로 답할 때 같이 감). 끊겼거나 모르면 둘 다 null
+        # online: 공기계 이벤트 연결(true/false, 서버가 막 켜져 모르면 null). CameraLink.ok() 그대로라 camera_ok 와 같은
+        # 판정(마지막 소식 뒤 offline_after_s 가 지나면 false, 켜진 뒤 그동안 소식이 없어도 false). RTSP 를 꺼도 보내고,
+        # 긴 조회 tag 에 들어간다(State._hub_rev). ok 는 RTSP 가 꺼지면 늘 false 라 연결 판단에 쓰지 않는다
         return {"enabled": on, "port": self.cfg.rtsp_port if on else 0,
                 "cams": [{"id": u.id, "name": short(u.name), "ok": bool(on and u.state.camera.ok()),
+                          "online": u.state.camera.ok(),
                           **dict(zip(("battery", "plugged"), u.state.camera.battery()))}
                          for u in list(self.units.values())[:8]]}
 

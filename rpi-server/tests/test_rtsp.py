@@ -712,6 +712,8 @@ class HubStatusOffTest(unittest.TestCase):
         st = app.rtsp_status()
         self.assertEqual((st["enabled"], st["port"]), (False, 0))
         self.assertFalse(any(c["ok"] for c in st["cams"]))
+        # online: RTSP 를 꺼도 간다. 서버가 막 켜져 공기계 소식이 아직 없으면 null(모름)
+        self.assertEqual([c["online"] for c in st["cams"]], [None])
 
     def test_name_cut_and_cam_limit(self):
         from homecam.config import CameraConfig

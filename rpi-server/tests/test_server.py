@@ -122,7 +122,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((j["rtsp"]["enabled"], j["rtsp"]["port"]), (False, 0))
         self.assertEqual([(c["id"], c["ok"]) for c in j["rtsp"]["cams"]], [("cam1", False)])
         # 경로는 넣지 않는다(드라이버가 id 로 만듦). battery·plugged: 공기계 배터리(RTSP 를 꺼도 감)
-        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "battery", "plugged"})
+        # online: 공기계 이벤트 연결(RTSP 를 꺼도 감, ok 와 달리 연결 그대로)
+        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "online", "battery", "plugged"})
+        self.assertIs(j["rtsp"]["cams"][0]["online"], True)
 
     def test_battery(self):
         """공기계 배터리: 허브 rtsp.cams[]·관리자 cams[] 에만. 손님에게 없음. 잔량은 긴 조회 tag 를 바꾸지 않는다"""
@@ -163,7 +165,7 @@ class ServerTest(unittest.TestCase):
         # 끊김: 옛 값을 보내지 않는다
         cam.last_seen = cam.clock() - cam.offline_after_s - 1
         c = self.hub()["rtsp"]["cams"][0]
-        self.assertEqual((c["battery"], c["plugged"]), (None, None))
+        self.assertEqual((c["battery"], c["plugged"], c["online"]), (None, None, False))
         self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["cams"][0]["battery"], None)
 
     @staticmethod
@@ -1738,6 +1740,44 @@ class MultiCamTest(unittest.TestCase):
         self.assertTrue(tv)
         # 둘째 공기계의 연결 상태는 따로 둔다(감지·허용 창만 합침)
         self.assertIsNot(self.app.units["door"].state.camera, self.app.state.camera)
+
+    wait_req = HubWaitTest.wait_req
+    nonce = HubWaitTest.nonce
+    hub_sig = staticmethod(ServerTest.hub_sig)
+
+    def test_online_one_cam_drops(self):
+        """rtsp.cams[].online: 한 대만 끊기면 그 값만 false(배터리도 null), 다른 공기계 값은 그대로.
+        기다리던 긴 조회는 바로 돌아온다(online 이 tag 에 들어감)"""
+        self.n = 0
+        st, door = self.app.state, self.app.units["door"].state.camera
+        hub = lambda: {c["id"]: c for c in self.req("GET", "/hub/status")[1]["rtsp"]["cams"]}
+        self.assertTrue(wait_for(lambda: [c["online"] for c in hub().values()] == [True, True]))
+        before = hub()
+        tag0 = self.req("GET", "/hub/status")[1]["tag"]
+        door.seen = lambda: None            # 시험 동안 door 의 heartbeat 를 받지 않은 것으로 둔다
+        def back():
+            if "seen" in vars(door):
+                del door.seen
+                door.seen()
+        self.addCleanup(back)
+        box = {}
+        t = threading.Thread(target=lambda: box.update(r=self.wait_req(20, tag0)), daemon=True)
+        t.start()
+        self.assertTrue(wait_for(lambda: st.hub_waiting == 1, 5))
+        t0 = time.monotonic()
+        door.last_seen = door.clock() - door.offline_after_s - 1   # door 끊김(마지막 소식 뒤 15초 넘음)
+        st._wake()
+        t.join(5)
+        s, j, _, sig_ok = box["r"]
+        self.assertEqual((s, j["wait_result"], sig_ok), (200, "changed", True))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertNotEqual(j["tag"], tag0)
+        cams = {c["id"]: c for c in j["rtsp"]["cams"]}
+        self.assertEqual((cams["door"]["online"], cams["door"]["battery"], cams["door"]["plugged"]), (False, None, None))
+        self.assertEqual(cams["living"], before["living"])          # 끊기지 않은 공기계는 그대로
+        self.assertFalse(j["camera_ok"])
+        back()
+        self.assertTrue(wait_for(lambda: hub()["door"]["online"] is True, 3))   # 다시 붙으면 true
 
     def test_config_per_camera(self):
         ck = self.login()

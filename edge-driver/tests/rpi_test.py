@@ -367,7 +367,8 @@ try:
     poll(dev2)  # 시작 뒤 첫 조회
     check("허브 재시작 중 만료 → 첫 조회에서 off", only(events(dev2), "switch"), [("switch", "off", False)])
 
-    # 공기계 배터리 → 카메라 기기 battery (rtsp.cams[].battery)
+    # 공기계 배터리·연결·충전기 → 카메라 기기 battery·contactSensor·powerSource (rtsp.cams[])
+    camdev = None
     cams = (rpi_status().get("rtsp") or {}).get("cams") or []
     if not cam.controllable:
         skip("배터리", "실제 앱 모드: 배터리 값을 바꿀 수 없음")
@@ -390,25 +391,31 @@ try:
         def bat_now():
             return next(c.get("battery") for c in rpi_status()["rtsp"]["cams"] if c["id"] == cid)
 
-        def bats():
-            return [e[1] for e in only(events(camdev), "battery")]
+        def cam_ev():
+            evs = events(camdev)
+            return tuple([e[1] for e in only(evs, k)] for k in ("battery", "contact", "powerSource"))
 
+        has_online = "online" in cams[0]
         set_battery(80)
         assert wait_until(lambda s: bat_now() == 80, 10), "RPi 배터리 80 안 됨"
         poll(dev)
-        check("배터리: RPi 값 → 카메라 기기 battery", bats(), [80])
+        check("배터리·연결·충전기: RPi 값 → 카메라 기기 battery 80, 닫힘, mains",
+              cam_ev(), ([80], ["closed"] if has_online else [], ["mains"]))
         poll(dev)
-        check("배터리: 같은 값 → 다시 내지 않음", bats(), [])
+        check("배터리·연결·충전기: 같은 값 → 다시 내지 않음", cam_ev(), ([], [], []))
         set_battery(42, False)
         assert wait_until(lambda s: bat_now() == 42, 10), "RPi 배터리 42 안 됨"
         poll(dev)
-        check("배터리: 바뀐 값 → 냄", bats(), [42])
+        check("배터리 42, 충전기 빠짐 → battery 42, powerSource battery", cam_ev(), ([42], [], ["battery"]))
         set_battery(-1)
         assert wait_until(lambda s: bat_now() is None, 10), "RPi 배터리 null 안 됨"
         poll(dev)
-        check("배터리: 앱이 모름(-1) → RPi null → 내지 않음, 마지막 값 유지", (bats(), camdev.fields.sent_battery), ([], 42))
+        check("배터리: 앱이 모름(-1) → RPi null → 내지 않음, 마지막 값 유지", (cam_ev(), camdev.fields.sent_battery), (([], [], []), 42))
         set_battery(80)
-        set_devices(dev)
+        if not has_online:
+            skip("카메라 기기 끊김·회복", "RPi가 rtsp.cams[].online을 보내지 않음")
+            camdev = None
+            set_devices(dev)
 
     # 공기계 소식 끊김 → 열림, 회복 → 닫힘
     if cam.controllable:
@@ -416,9 +423,13 @@ try:
         assert wait_until(lambda s: s["camera_ok"] is False, OFFLINE + 10), "camera_ok가 false가 되지 않음"
         poll(dev)
         check("공기계 끊김 → 열림", only(events(dev), "contact"), [("contact", "open", False)])
+        if camdev is not None:
+            check("공기계 끊김 → 카메라 기기도 열림(online false)", only(events(camdev), "contact"), [("contact", "open", False)])
         cam.start()
         poll(dev)
         check("공기계 회복 → 닫힘", only(events(dev), "contact"), [("contact", "closed", False)])
+        if camdev is not None:
+            check("공기계 회복 → 카메라 기기도 닫힘", only(events(camdev), "contact"), [("contact", "closed", False)])
     else:
         skip("공기계 끊김 → 열림", "실제 앱 모드: 앱을 끄지 않음")
         skip("공기계 회복 → 닫힘", "실제 앱 모드: 앱을 끄지 않음")
