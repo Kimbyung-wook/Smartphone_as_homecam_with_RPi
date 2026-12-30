@@ -24,7 +24,12 @@ RECT_EPS = 1e-3        # 앱이 좌표를 소수 4자리로 반올림해 x+w 가
 
 
 def _num(v, lo: float, hi: float) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi
+    """lo~hi 의 유한한 수인지. 정수는 float 로 바꾸지 않고 비교한다(아주 큰 정수에서 math.isfinite 가 OverflowError, BRS-01)."""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return lo <= v <= hi
+    return isinstance(v, float) and math.isfinite(v) and lo <= v <= hi
 
 
 def _pt(v, lo=0.0, hi=1.0) -> bool:
@@ -169,8 +174,7 @@ def guest_view_rect(v) -> dict | None:
     """공기계 상태 breath_view 를 손님용으로: {"lq":[x,y,w,h], "hq":[...]} 의 숫자 4개만. 모양이 틀리면 그 화질은 뺀다."""
     if not isinstance(v, dict):
         return None
-    ok = lambda r: (isinstance(r, list) and len(r) == 4
-                    and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) and abs(x) <= 100 for x in r))
+    ok = lambda r: isinstance(r, list) and len(r) == 4 and all(_num(x, -100.0, 100.0) for x in r)
     return {q: [float(x) for x in v[q]] for q in ("lq", "hq") if ok(v.get(q))}
 
 
@@ -182,10 +186,19 @@ class BreathLink:
         self.lock = threading.Lock()
         self.last: dict | None = None
         self.at: float | None = None
+        self.dropped = 0   # 형식이 틀려 통째로 버린 이벤트 수(BRS-03, 관리자 상태 탭). 값은 남기지 않는다
+
+    def reject(self):
+        with self.lock:
+            self.dropped += 1
 
     def update(self, obj) -> bool:
-        v = validate(obj)
+        try:
+            v = validate(obj)
+        except (ValueError, TypeError, OverflowError, RecursionError):   # 숫자 변환 오류도 틀린 값(BRS-01·02)
+            v = None
         if v is None:
+            self.reject()
             return False
         with self.lock:
             self.last, self.at = v, self.clock()

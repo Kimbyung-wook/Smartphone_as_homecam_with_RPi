@@ -76,6 +76,23 @@ class ValidateTest(unittest.TestCase):
             self.assertNotIn("watch", v)
         self.assertEqual(validate({"ts_ms": 1, "state": "OFF", "roi": [0, 0, 1, 1]}), {"ts_ms": 1, "state": "OFF"})
 
+    def test_huge_numbers(self):
+        """BRS-01: 아주 큰 정수는 예외 없이 틀린 값. 통째로 버린 이벤트만 센다(BRS-03)"""
+        from homecam.breath import BreathLink, guest_view_rect
+        big = 10 ** 400
+        self.assertIsNone(validate(ev(bpm=big)))
+        self.assertIsNone(validate(ev(confidence=big)))
+        self.assertIsNone(validate(ev(points=[[big, 0.5]], vectors=[])))
+        self.assertNotIn("warmup_left_s", validate(ev(state="WARMUP", reason="collecting", warmup_left_s=big)))
+        self.assertNotIn("tracks", validate(ev(tracks={"end_ts_ms": 5, "dt_ms": 200, "idx": [0], "xy": [[big, 0.0]]})))
+        self.assertEqual(guest_view_rect({"lq": [big, 0, 1, 1], "hq": [0, 0, 1, 1]}), {"hq": [0.0, 0.0, 1.0, 1.0]})
+        link = BreathLink()
+        self.assertFalse(link.update(ev(bpm=big)))
+        self.assertFalse(link.update("x"))
+        self.assertTrue(link.update(ev()))
+        self.assertTrue(link.update(ev(state="WARMUP", reason="collecting", warmup_left_s=big)))   # 필드만 버림: 세지 않음
+        self.assertEqual(link.dropped, 2)
+
     def test_guest_view(self):
         """손님용: 정해 둔 필드만 새로 만든다(관리자 값에 다른 키가 있어도 따라가지 않음). breath_view 는 숫자 4개만"""
         from homecam.breath import guest_view, guest_view_rect

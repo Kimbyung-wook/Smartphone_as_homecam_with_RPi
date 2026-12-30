@@ -195,6 +195,7 @@ class CameraEvents:
         self._st_lock = threading.Lock()
         self._st_gen = 0
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
+        self._bad_kinds: set[str] = set()   # 버린 이벤트의 예외 종류(로그를 한 번만 남김)
 
     @property
     def _audit(self):
@@ -369,13 +370,29 @@ class CameraEvents:
                         result=result, cam_ms=ts)
 
     def handle(self, event: str, raw: str):
-        """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""
+        """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다).
+        어떤 예외가 나도 그 메시지만 버리고 스트림은 계속 읽는다(BRS-01·02: 큰 정수·깊은 중첩으로 이벤트 스레드가 끝나
+        감지·상태가 끊기지 않게). 로그는 예외 종류만, 같은 종류는 처음 한 번. 연결 종료(CameraUnavailable 등)는
+        스트림을 읽는 쪽에서 나므로 여기서 가리지 않는다. Exception 만 잡아 중지 신호(KeyboardInterrupt 등)는 그대로 지나간다"""
+        try:
+            self._handle(event, raw)
+        except Exception as e:
+            kind = type(e).__name__
+            if kind not in self._bad_kinds:
+                self._bad_kinds.add(kind)
+                log.warning("공기계%s 이벤트 하나를 버림(%s, %s). 같은 종류는 다시 남기지 않음", self.cam.label, event[:16], kind)
+
+    def _handle(self, event: str, raw: str):
         self.state.camera.seen()
         try:
             obj = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
+            if event == "breath":
+                self.state.camera.breath.reject()
             return
         if not isinstance(obj, dict):
+            if event == "breath":
+                self.state.camera.breath.reject()
             return
         if event == "detect":
             kind = obj.get("type")

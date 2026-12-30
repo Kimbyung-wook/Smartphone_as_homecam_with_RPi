@@ -860,6 +860,8 @@ class Handler(BaseHTTPRequestHandler):
             # breath: 호흡수 추정(참고용). 앱이 보낸 적 없으면 null. 5초 넘게 새 값이 없으면 OFFLINE
             return self.send_json(200, {**st, **role, "cam": u.id, "cams": self.cams(), "call_ok": u.call_ok(app.state),
                                         "breath": u.state.camera.breath.view(),
+                                        # 형식이 틀려 버린 호흡 메시지 수(BRS-03, 관리자만. 값은 남기지 않음)
+                                        "breath_dropped": u.state.camera.breath.dropped,
                                         "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,
                                         "cam_reject": u.cam.reject_info(),
                                         "hub_reject": app.hub_rejects.info()})

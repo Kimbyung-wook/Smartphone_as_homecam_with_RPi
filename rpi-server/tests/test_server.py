@@ -1283,6 +1283,64 @@ class BreathTest(unittest.TestCase):
         self.req("PUT", "/api/config", {"breath_enabled": False, "breath_roi": None}, headers=ck)
         self.app.state.camera.breath.clear()
 
+    def _raw(self, event: str, text: str):
+        """공기계 SSE 로 원문 그대로 보낸다(json.dumps 로 만들 수 없는 깊은 중첩 등)"""
+        msg = f"event: {event}\ndata: {text}\n\n".encode()
+        with self.fake.lock:
+            for q in list(self.fake.subscribers):
+                q.put_nowait(msg)
+
+    def test_bad_numbers_keep_event_thread(self):
+        """BRS-01·02: 큰 정수·깊은 중첩·breath_view 의 큰 정수 뒤에도 이벤트 스레드가 살아 감지가 들어오고, 손님 상태가 200.
+        버린 breath 이벤트 수(BRS-03)는 관리자 상태에만"""
+        from homecam.server import guest_camera
+        deep = "[" * 100000 + "]" * 100000
+        for ev in ("breath", "detect", "status", "access"):
+            self.app.events.handle(ev, deep)                                # BRS-02: 깊은 중첩도 그 이벤트만 버림(예외가 밖으로 안 나감)
+        self.app.events.handle("breath", '{"ts_ms": 1, "state": "MEASURING", "bpm": 1%s}' % ("0" * 400))
+        self.assertEqual(guest_camera({"ok": True, "breath_view": {"lq": [10 ** 400, 0, 1, 1]}}), {"ok": True, "breath_view": {}})
+        ck = self.login()
+        before = self.req("GET", "/api/state", headers=ck)[1].get("breath_dropped", 0)
+        now = int(time.time() * 1000)
+        big = "1" + "0" * 400
+        self._raw("breath", '{"ts_ms": %d, "state": "MEASURING", "bpm": %s, "points": []}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "confidence": %s}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "warmup_left_s": %s, "confidence": 0.1}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "region": [%s, 0, 1, 1]}' % (now, big))
+        self._raw("breath", "[" * 100000 + "]" * 100000)
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "x": %s%s}' % (now, "[" * 100000, "]" * 100000))
+        self._raw("status", '{"ok": true, "breath_view": {"lq": [%s, 0, 1, 1], "hq": [0, 0, 1, 1]}}' % big)
+        seq0 = self.app.state.det["motion"].seq
+        self.fake.detect("motion")
+        self.assertTrue(wait_for(lambda: self.app.state.det["motion"].seq > seq0, 5), "큰 숫자 뒤 감지가 안 들어옴(이벤트 스레드 끝남)")
+        self.assertTrue(self.app.events.thread.is_alive())
+        s, g, _ = self.req("GET", "/api/state", headers=self.login_guest())
+        self.assertEqual(s, 200)
+        self.assertEqual(g["camera"].get("breath_view"), {"hq": [0.0, 0.0, 1.0, 1.0]})   # 큰 정수인 화질만 뺌
+        self.assertNotIn("breath_dropped", g)
+        j = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertGreaterEqual(j["breath_dropped"] - before, 4)
+        # 정상 값은 다시 들어온다
+        self._raw("breath", json.dumps({"ts_ms": int(time.time() * 1000), "state": "WARMUP", "confidence": 0.2, "reason": "collecting"}))
+        self.assertTrue(wait_for(lambda: (self.req("GET", "/api/state", headers=ck)[1]["breath"] or {}).get("confidence") == 0.2, 3))
+
+    def test_handle_never_raises(self):
+        """BRS-01: 처리 중 어떤 예외가 나도 그 메시지만 버린다. 로그는 예외 종류만, 같은 종류는 한 번"""
+        link, ev = self.app.state.camera.breath, self.app.events
+        def boom(_obj):
+            raise ZeroDivisionError("값")
+        old, link.update = link.update, boom
+        ev._bad_kinds.discard("ZeroDivisionError")
+        try:
+            with self.assertLogs("homecam.camclient", "WARNING") as cm:
+                for _ in range(3):
+                    ev.handle("breath", '{"ts_ms": 1, "state": "OFF"}')
+        finally:
+            link.update = old
+        self.assertEqual(len(cm.output), 1)
+        self.assertIn("ZeroDivisionError", cm.output[0])
+        self.assertNotIn("값", cm.output[0])                        # 예외 내용(값)은 남기지 않는다
+
     def test_old_app_has_no_breath(self):
         self.app.state.camera.breath.clear()
         j = self.req("GET", "/api/state", headers=self.login())[1]

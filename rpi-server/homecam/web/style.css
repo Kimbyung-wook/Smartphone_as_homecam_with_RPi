@@ -135,7 +135,7 @@ body.pseudo-full-on { overflow: hidden; }
 .grid .cell-name .beat { display: inline-block; width: 7px; height: 7px; margin-right: 5px; }
 /* 감지 배지: 왼쪽 위 표시 밑. 영상과 함께 돌리거나 뒤집지 않는다(틀에 붙어 늘 바로 읽힘). 색만으로 구분하지 않게 글자를 같이 쓴다 */
 /* 왼쪽 위 배지 묶음: 감지 배지 줄 + 호흡 배지 줄(세로로 쌓아 겹치지 않게) */
-.tl-badges { position: absolute; left: 10px; top: 38px; z-index: 1; display: flex; flex-direction: column; align-items: flex-start;
+.tl-badges { position: absolute; left: 10px; top: 50px;   /* 오른쪽 위 영상 버튼(10~46px) 아래에서 시작: 긴 호흡 문구가 버튼과 겹치지 않게 */ z-index: 1; display: flex; flex-direction: column; align-items: flex-start;
   gap: 4px; pointer-events: none; max-width: calc(100% - 20px); }
 .det-badges { display: flex; gap: 6px; }
 .breath-badge { display: flex; flex-direction: column; gap: 1px; background: rgba(0,0,0,.62); color: #fff; border-left: 4px solid #ffd25a;

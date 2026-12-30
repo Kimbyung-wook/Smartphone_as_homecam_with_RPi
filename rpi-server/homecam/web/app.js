@@ -1505,6 +1505,8 @@ function renderStatus(s, sys) {
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       opt("호흡수 추정 처리", breathLoadText(c)),
       opt("호흡 움직임 진단", breathDiagText(c)),
+      // 형식이 틀려 버린 호흡 메시지 수(RPi 가 켜진 뒤, 고른 공기계). 0이면 숨김
+      opt("호흡 메시지 버림", Number.isInteger(s.breath_dropped) && s.breath_dropped > 0 ? `${s.breath_dropped}번(형식이 틀림)` : null),
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
       opt("기종", typeof c.device_model === "string" && c.device_model ? c.device_model : null),
       ["앱 버전", c.app_version ? `${c.app_version}${c.build_date ? ` · 빌드 ${c.build_date}` : ""}` : null],
@@ -3166,7 +3168,8 @@ const breathView = {
     if (!this.cur() || !role.admin) return;
     this.drawing = { a: null, b: null, id: null };   // id: 그리는 손가락(pointerId). 다른 손가락은 무시
     playerEl.classList.add("breath-draw");   // 그리는 중에는 touch-action: none(끌기를 스크롤로 가져가지 않게)
-    focusPick.hint("가슴·배와 둘레의 침구까지 넉넉하게 끌어 그리세요");
+    // 침대 밖(방)을 넣으면 침대에 붙은 카메라가 흔들릴 때 방이 움직이는 것을 숨으로 잘못 볼 수 있다(합성 시험)
+    focusPick.hint("가슴·배 둘레의 이불까지 넉넉히, 침대 밖(바닥·벽)은 빼고 그리세요");
     this.tick();
   },
   stopDraw() {
@@ -3183,7 +3186,7 @@ const breathView = {
       try { await send(); } catch (err) { if (err.status !== 409) throw err; await send(); }
       this.roiLocal = { roi: roi || null, t: performance.now() };   // 앱이 새 영역을 알려 주기 전에도 바로 보인다
       const small = roi && roi[2] * roi[3] < BREATH_ROI_SMALL;
-      focusPick.hint(small ? "영역이 작아 측정이 안 될 수 있습니다. 둘레까지 넉넉히 그리세요"
+      focusPick.hint(small ? "영역이 작아 측정이 안 될 수 있습니다. 침대 안에서 더 넓게 그리세요"
         : roi ? "측정 영역을 정했습니다. 다시 재기 시작합니다" : "측정 영역을 지웠습니다(화면 전체에서 고름)", small ? 5000 : 3000);
       pollState();
     } catch (err) {
