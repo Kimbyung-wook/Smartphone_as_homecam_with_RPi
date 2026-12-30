@@ -1613,6 +1613,7 @@ function breathDiagText(c) {
   return `분석 ${n("steps")}회 중 MOVING ${n("moving_steps")} · 점 ${n("points_avg")} (따라감 ${n("tracked_avg")}) · `
     + `움직인 점 평균 ${n("moved_avg")} 최대 ${n("moved_max")} · 놓친 점 평균 ${n("lost_avg")} 최대 ${n("lost_max")} · `
     + `공통 이동 최대 ${n("common_px_max")}px · 기준 ${n("limit")} · `
+    + `${n("fps")}fps · 묶음당 ${n("bucket_frames_avg")}프레임 · 밝기 평균 ${n("luma_avg")} 최저 ${n("luma_min")} · `
     + `까닭: 움직임 ${b("moved")} · 놓침 ${b("lost")} · 공통 ${b("common")} · 점 부족 ${b("few_points")} · 움직임 감지 ${b("detector")}`;
 }
 function hubPollText(s) {
@@ -2773,6 +2774,9 @@ const BREATH_STALE_MS = 5000, BREATH_PIPE_S = 0.4, BREATH_ARROW_PX = 22;
 // 왼쪽 위 배지 문구. 초록색·안심 문구는 쓰지 않는다
 const BREATH_TEXT = { WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
+// NO_SIGNAL 까닭별 문구. 목록에 없는 reason 은 위 기본 문구(원문은 화면에 내지 않음)
+const BREATH_NO_SIGNAL = { too_dark: "호흡 측정 불가(너무 어두움), 직접 확인",
+                           unstable_features: "호흡 측정 불가(화면 노이즈), 직접 확인" };
 const breathView = {
   b: null, sel: null, at: 0, raf: 0, drawing: null, sync: "none",
   stat: { ok: 0, miss: 0, t0: performance.now() },   // 물결을 그리려던 프레임 중 보이는 시각의 표본이 있던(ok)·없던(miss) 수
@@ -2811,7 +2815,8 @@ const breathView = {
     const num = !!c && c.state === "MEASURING" && typeof c.bpm === "number";
     $("breath-badge").hidden = !c;
     $("breath-ref").hidden = !num;
-    if (c) setText($("breath-text"), num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : BREATH_TEXT[c.state] || "");
+    const why = c && c.state === "NO_SIGNAL" && Object.prototype.hasOwnProperty.call(BREATH_NO_SIGNAL, c.reason) ? BREATH_NO_SIGNAL[c.reason] : null;
+    if (c) setText($("breath-text"), num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : why || BREATH_TEXT[c.state] || "");
     const anim = !!c && (this.drawing || (this.show && Array.isArray(c.points) && c.points.length));
     if (anim && !this.raf) this.raf = requestAnimationFrame(() => this.frame());
     if (!anim) this.wipe();

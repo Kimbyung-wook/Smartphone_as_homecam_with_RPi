@@ -1268,7 +1268,7 @@ class BreathTest(unittest.TestCase):
     def setUp(self):
         self.old_warm, self.old_stale = camsim.BREATH_WARMUP_S, breath_mod.STALE_S
         camsim.BREATH_WARMUP_S = 1.0
-        self.fake.breath_force, self.fake.breath_pause = None, False
+        self.fake.breath_force, self.fake.breath_pause, self.fake.breath_reason = None, False, None
 
     def tearDown(self):
         camsim.BREATH_WARMUP_S, breath_mod.STALE_S = self.old_warm, self.old_stale
@@ -1338,6 +1338,11 @@ class BreathTest(unittest.TestCase):
         self.fake.breath_force = "MOVING"
         self.assertTrue(wait_for(lambda: b().get("state") == "MOVING", 3))
         self.assertFalse({"bpm", "wave", "vectors"} & set(b()))
+        # 측정 불가 까닭(웹 배지 문구를 나눔)은 그대로 전해진다
+        self.fake.breath_reason, self.fake.breath_force = "too_dark", "NO_SIGNAL"
+        self.assertTrue(wait_for(lambda: b().get("reason") == "too_dark", 3))
+        self.assertEqual(b()["state"], "NO_SIGNAL")
+        self.fake.breath_reason = None
         # 끊김: 새 값이 STALE_S 넘게 없으면 OFFLINE(숫자·점 없음)
         breath_mod.STALE_S = 1.0
         self.fake.breath_pause = True
