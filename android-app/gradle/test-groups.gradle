@@ -1,0 +1,39 @@
+// 시험 묶음 고르기(init 스크립트). build.gradle.kts는 그대로 두고 명령에서 붙인다.
+//   ./gradlew testDebugUnitTest -I gradle/test-groups.gradle -Phomecam.breath=skip
+// 속성
+// - homecam.breath
+//   - all(기본): 모든 시험
+//   - skip: 호흡 시험(Breath*, OpticalFlowTest)을 뺀다. 호흡 추정 코드(BreathEstimator, OpticalFlow, 설정값)가 바뀌지 않았을 때
+//   - nosafety: 호흡 안전 묶음(빈 침대·방 모양·느린 흔들림·잡음만)만 뺀다. 만드는 중에
+//   - only: 호흡 시험만
+//   - safety: 호흡 안전 묶음만
+// - homecam.safety=full: 안전 묶음을 전부 돈다(없으면 1/8). 시험 JVM에 HOMECAM_SAFETY_FULL=1
+// - homecam.safetyDone=<폴더>: 통과한 안전 묶음을 코드 지문과 함께 적고, 같은 지문이면 건너뛴다(HOMECAM_SAFETY_DONE)
+// - homecam.forks=<수>: 시험 JVM 수(기본 gradle 설정). PC 부담 때문에 8 이하
+def breathAll = ['com.homecam.cam.Breath*', 'com.homecam.cam.OpticalFlowTest']
+def breathSafety = ['com.homecam.cam.BreathSafetyTest', 'com.homecam.cam.BreathBedMountTest', 'com.homecam.cam.BreathRoomSweep*',
+                    'com.homecam.cam.BreathRoomShape*', 'com.homecam.cam.BreathRefSafety*']
+allprojects {
+    afterEvaluate {
+        tasks.withType(Test).configureEach { t ->
+            def mode = (project.findProperty('homecam.breath') ?: 'all').toString()
+            t.filter { f ->
+                f.failOnNoMatchingTests = false
+                switch (mode) {
+                    case 'all': break
+                    case 'skip': breathAll.each { f.excludeTestsMatching(it) }; break
+                    case 'nosafety': breathSafety.each { f.excludeTestsMatching(it) }; break
+                    case 'only': breathAll.each { f.includeTestsMatching(it) }; break
+                    case 'safety': breathSafety.each { f.includeTestsMatching(it) }; break
+                    default: throw new GradleException("homecam.breath=$mode: all, skip, nosafety, only, safety 가운데 하나")
+                }
+            }
+            if (project.findProperty('homecam.safety') == 'full') t.environment('HOMECAM_SAFETY_FULL', '1')
+            def done = project.findProperty('homecam.safetyDone')
+            if (done) t.environment('HOMECAM_SAFETY_DONE', done.toString())
+            def forks = project.findProperty('homecam.forks')
+            if (forks) t.maxParallelForks = forks.toString().toInteger()
+            t.outputs.upToDateWhen { false }
+        }
+    }
+}

@@ -44,6 +44,11 @@ class BreathEstimator(private val cfg: Config = Config()) {
          *   (평균 휘도가 [DARK_LUMA] 미만이면 `too_dark`, 아니면 `unstable_features`)
          */
         val separateLost: Boolean = true,
+        /**
+         * 움직인 점 가운데 이웃(점끼리 이어졌다고 볼 거리 안)에 움직인 점이 둘 이상 있거나, 앞 0.1초에 이어 계속 움직인 점만 센다(기본 켬). false는 옛 규칙(흩어진 점도 셈)으로 시험에서만 쓴다.
+         * 줌하면 잡음 덩어리가 커져 따로 튀는 점이 늘어, 가만히 있어도 움직인 점이 문턱 수에 닿곤 했다. 뒤척임·토닥임은 이웃한 점이 함께 움직인다
+         */
+        val clusterMoved: Boolean = true,
     )
 
     enum class State { WARMUP, MEASURING, MOVING, NO_SIGNAL }
@@ -119,10 +124,15 @@ class BreathEstimator(private val cfg: Config = Config()) {
      * @property limit moved가 이 값 이상이면 움직임(옛 규칙은 moved + lost)
      * @property cause MOVING을 새로 일으킨 까닭(moved, common, few_points, detector. 옛 규칙은 lost도). 아니면 null
      */
-    class MotionStat(val points: Int, val tracked: Int, val moved: Int, val lost: Int, val commonPx: Float, val limit: Int, val cause: String?)
+    class MotionStat(val points: Int, val tracked: Int, val moved: Int, val lost: Int, val commonPx: Float, val limit: Int, val cause: String?, val scattered: Int = 0)
 
     var lastMotion: MotionStat? = null
         private set
+    /** 이번 0.1초에 움직였지만 이웃에 움직인 점이 없어 세지 않은 점 수(진단용) */
+    var lastScattered = 0
+        private set
+    /** 앞 0.1초에 움직인 점(점 번호). 기준 영상을 다시 잡으면 지운다 */
+    private var moverFlags: BooleanArray? = null
 
     /**
      * 판정(1초에 한 번) 한 번의 재료(진단용, IFC-05 `breath_diag.last_eval`). 주파수는 호흡수와 같은 뜻이라 넣지 않는다.
@@ -203,6 +213,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     fun reset() {
         bucketN = 0
         tracker = null
+        moverFlags = null
         samples.clear()
         moving = false
         streak = 0
@@ -303,7 +314,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         } else {
             moved(s, prev, wasOk, tr, firstStep) ?: if (external && !explainedByShake(s)) "detector" else null
         }
-        if (cause != null && lastMotion?.cause == null) lastMotion = lastMotion?.let { MotionStat(it.points, it.tracked, it.moved, it.lost, it.commonPx, it.limit, cause) }
+        if (cause != null && lastMotion?.cause == null) lastMotion = lastMotion?.let { MotionStat(it.points, it.tracked, it.moved, it.lost, it.commonPx, it.limit, cause, it.scattered) }
         if (cause != null) {
             moving = true
             lastMoveT = t
@@ -469,6 +480,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
                 .filter { it.x < area.left || it.x >= area.right || it.y < area.top || it.y >= area.bottom }
         }
         tracker = FlowTracker(pyr, meas + ring)
+        moverFlags = null
         nMeas = meas.size
         refT = t
         samples.clear()
@@ -551,12 +563,39 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun moved(s: Sample, prev: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
         var mv = 0
         var lost = 0
+        val mover = ArrayList<Int>()
         for (i in 0 until nMeas) {
             if (!tr.ok[i]) { if (wasOk[i]) lost++; continue }
             val px = prev?.x?.get(i) ?: 0f
             val py = prev?.y?.get(i) ?: 0f
             if (px.isNaN()) continue
-            if (hypot(s.x[i] - px, s.y[i] - py) > cfg.movePx) mv++
+            if (hypot(s.x[i] - px, s.y[i] - py) > cfg.movePx) { mv++; mover += i }
+        }
+        lastScattered = 0
+        if (cfg.clusterMoved) {
+            // 따로 튄 점은 세지 않는다. 세는 점: 이웃에 움직인 점이 둘 이상이거나, 앞 0.1초에도 움직였고 두 단계 앞 자리로 돌아가지 않은 점(이어서 움직임)
+            val r = reach()
+            val r2 = r * r
+            val prev2 = if (samples.size >= 2) samples[samples.size - 2] else null
+            val was = moverFlags
+            val now = BooleanArray(tr.points.size)
+            var kept = 0
+            for (i in mover) {
+                now[i] = true
+                val xi = tr.points[i].x + tr.dx[i]; val yi = tr.points[i].y + tr.dy[i]
+                var nb = 0
+                for (j in mover) {
+                    if (j == i) continue
+                    val ddx = tr.points[j].x + tr.dx[j] - xi; val ddy = tr.points[j].y + tr.dy[j] - yi
+                    if (ddx * ddx + ddy * ddy <= r2 && ++nb >= 2) break
+                }
+                val stays = was != null && i < was.size && was[i] && prev2 != null && !prev2.x[i].isNaN() &&
+                    hypot(s.x[i] - prev2.x[i], s.y[i] - prev2.y[i]) > cfg.movePx
+                if (nb >= 2 || stays) kept++
+            }
+            moverFlags = now
+            lastScattered = mv - kept
+            mv = kept
         }
         val common = hypot(s.gx - (prev?.gx ?: 0f), s.gy - (prev?.gy ?: 0f))
         val limit = max(3, (nMeas * 0.03).roundToInt())
@@ -569,7 +608,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             mv + lost >= limit -> if (lost > mv) "lost" else "moved"
             else -> null
         }
-        lastMotion = MotionStat(nMeas, okMeas(tr), mv, lost, common, limit, cause)
+        lastMotion = MotionStat(nMeas, okMeas(tr), mv, lost, common, limit, cause, lastScattered)
         // 흔들림이 있었는지(공통 이동, 또는 기준과 따로 노는 점이 많음). 기존 감지의 판정을 흔들림으로 설명할 때 쓴다
         if (common >= SHAKE_PX || s.ref < SHAKE_FIT) lastShakeT = s.t
         return cause

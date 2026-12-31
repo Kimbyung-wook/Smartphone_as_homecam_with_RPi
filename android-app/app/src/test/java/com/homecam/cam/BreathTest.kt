@@ -1665,3 +1665,114 @@ class BreathBadReferenceTest {
         }
     }
 }
+/** 디지털 줌 z로 찍은 것처럼: 가운데 1/z를 배율 1로 그려(잡음 포함) 320x240으로 늘린다(쌍선형). 잡음 덩어리도 z배로 커진다 */
+private fun zoomedFrame(sc: Scene, z: Double, t: Double): ByteArray {
+    val full = sc.frame(t)
+    if (z == 1.0) return full
+    val rw = kotlin.math.round(Scene.W / z).toInt(); val rh = kotlin.math.round(Scene.H / z).toInt()
+    val x0 = (Scene.W - rw) / 2; val y0 = (Scene.H - rh) / 2
+    val out = ByteArray(Scene.W * Scene.H)
+    for (y in 0 until Scene.H) for (x in 0 until Scene.W) {
+        val fx = ((x + 0.5) / z - 0.5).coerceIn(0.0, rw - 1.0); val fy = ((y + 0.5) / z - 0.5).coerceIn(0.0, rh - 1.0)
+        val ix = min(rw - 2, fx.toInt()); val iy = min(rh - 2, fy.toInt()); val ax = fx - ix; val ay = fy - iy
+        fun p(a: Int, b: Int) = (full[(y0 + b) * Scene.W + x0 + a].toInt() and 0xFF).toDouble()
+        val v = (p(ix, iy) * (1 - ax) + p(ix + 1, iy) * ax) * (1 - ay) + (p(ix, iy + 1) * (1 - ax) + p(ix + 1, iy + 1) * ax) * ay
+        out[y * Scene.W + x] = v.toInt().coerceIn(0, 255).toByte()
+    }
+    return out
+}
+
+/**
+ * 흩어진 점의 튐과 뒤척임 가르기(IFC-07 `breath_*`). 실기 1.5배 줌에서 가만히 있어도 따로 튀는 점이 0.1초에 몇 개씩 생겨, 가끔 문턱 수(300점의 3%)에 닿아
+ * MOVING과 15초 다시 모으기를 되풀이했다. 이웃에 움직인 점이 둘 이상 있는 점만 센다
+ */
+class BreathMovingClusterTest {
+    private fun roiFor(z: Double): FloatArray { val rw = min(0.9, 0.32 * z).toFloat(); val rh = min(0.9, 0.43 * z).toFloat(); return floatArrayOf(0.5f - rw / 2, 0.5f - rh / 2, rw, rh) }
+    private fun run(sc: Scene, z: Double, fps: Double, seconds: Double, cluster: Boolean = true): List<BreathEstimator.Result> {
+        val e = BreathEstimator(BreathEstimator.Config(roi = roiFor(z), clusterMoved = cluster))
+        val out = ArrayList<BreathEstimator.Result>()
+        for (i in 0 until (seconds * fps).toInt()) {
+            val t = i / fps
+            e.addFrame(zoomedFrame(sc, z, t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong())?.let { out += it }
+        }
+        return out
+    }
+
+    /**
+     * 재현(실기 1.5배 줌 진단의 모양): 10fps, 점 약 300개(문턱 9개), 가만히 있을 때 움직인 점 평균 3~4개·최대 10개 안팎, 공통 이동 0.2px 이하.
+     * 옛 규칙은 가끔 문턱에 닿아 MOVING과 다시 모으기를 되풀이하고, 지금 규칙은 거의 없다
+     */
+    @Test fun scatteredJumpsUnderZoomAreNotMoving() {
+        val roi = floatArrayOf(0.2f, 0.12f, 0.6f, 0.76f)
+        for ((nz, con) in listOf(7.5 to 20f, 8.0 to 20f)) {
+            fun go(cluster: Boolean): Pair<List<BreathEstimator.Result>, List<BreathEstimator.MotionStat>> {
+                val sc = Scene(FieldBreath(0.6, 0.35, 0.1, 5), noise = nz, noiseCorr = true, contrast = con)
+                val e = BreathEstimator(BreathEstimator.Config(roi = roi, clusterMoved = cluster))
+                val rs = ArrayList<BreathEstimator.Result>(); val ms = ArrayList<BreathEstimator.MotionStat>()
+                for (i in 0 until 120 * 10) {
+                    val t = i / 10.0
+                    val r = e.addFrame(zoomedFrame(sc, 1.5, t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong()) ?: continue
+                    if (t < 10) continue
+                    rs += r
+                    e.lastMotion?.let { if (it.cause != "few_points") ms += it }
+                }
+                return rs to ms
+            }
+            val (old, om) = go(false)
+            val (now, nm) = go(true)
+            val rawAvg = nm.map { it.moved + it.scattered }.average()
+            val rawMax = nm.maxOf { it.moved + it.scattered }
+            val label = "잡음 $nz 대비 $con: 점 ${nm.last().points} 문턱 ${nm.last().limit} 움직인 점 평균 $rawAvg 최대 $rawMax 공통 평균 ${nm.map { it.commonPx.toDouble() }.average()}"
+            // 장면이 실기 모양인지
+            assertTrue(label, om.isNotEmpty() && nm.last().points >= 280 && nm.last().limit == 9 && rawAvg in 3.0..4.0 && rawMax in 8..16 && nm.map { it.commonPx.toDouble() }.average() <= 0.1)
+            val o = old.count { it.state == State.MOVING }.toDouble() / old.size
+            val n = now.count { it.state == State.MOVING }.toDouble() / now.size
+            assertTrue("$label 옛 규칙 MOVING $o", o > 0.15)
+            assertTrue("$label 지금 규칙 MOVING $n", n < 0.05)
+        }
+    }
+
+    /**
+     * 뒤척임·토닥임·짧은 뒤척임은 지금처럼 멈춘다. 1배·1.5배 줌, 30·10fps. 옛 규칙과 견줘
+     * - 처음 MOVING은 옛 규칙보다 늦어도 한 단계(0.1초)까지
+     * - 처음 MOVING부터 마지막 MOVING 뒤 15초까지 숫자가 없다(옛 숫자가 남지 않음). 다시 잰 첫 숫자는 맞는 값(옛 표본이 섞이지 않음)
+     * - 알려진 한계(옛 규칙도 같음, 바꾸지 않음): 침대 전체를 흔들면 공통 흔들림으로 빠져 재기를 이어 간다. 손 크기 절반의 토닥임은 30fps 1배에서 잡지 못한다
+     * - 천천히 시작하는 뒤척임은 0.1초 1.5px에 못 미치는 동안 두 규칙 모두 움직임으로 보지 않는다. 지금 규칙은 처음 넘는 한 단계에 넘은 점이 흩어져 있으면 세지 않아, 그 한 단계에 숫자가 한 번 더 나올 수 있다
+     */
+    @Test fun realMotionStillStops() {
+        val br = wave(0.75, 0.8)
+        val pat = { r: Double -> { t: Double, x: Float, y: Float -> if (t in 30.0..33.0 && hypot(x - 150.0, y - 110.0) < r) (4 * sin(2 * PI * 2 * t)).toFloat() else 0f } }
+        val bed = { x: Float, y: Float -> x in 20f..300f && y in 15f..225f }
+        class M(val name: String, val mustStop: Boolean, val mk: () -> Scene)
+        val motions = listOf(
+            M("뒤척임", true) { Scene(br, noise = 4.0, noiseCorr = true, bodyShift = { t -> ((t - 30) / 1.0).coerceIn(0.0, 1.0) * 25 }) },
+            M("짧은 뒤척임(0.3초 6px)", true) { Scene(br, noise = 4.0, noiseCorr = true, bodyShift = { t -> ((t - 30) / 0.3).coerceIn(0.0, 1.0) * 6 }) },
+            M("천천히 시작하는 뒤척임", true) { Scene(br, noise = 4.0, noiseCorr = true, bodyShift = { t -> val u = ((t - 30) / 1.5).coerceIn(0.0, 1.0); 25 * u * u }) },
+            M("토닥임", true) { val p = pat(28.0); Scene(br, noise = 4.0, noiseCorr = true, fieldX = p, fieldY = { t, x, y -> 0.5f * p(t, x, y) }) },
+            M("작은 토닥임(손 크기 절반)", false) { Scene(br, noise = 4.0, noiseCorr = true, fieldX = pat(14.0)) },
+            M("침대 흔들기", false) { Scene(br, noise = 4.0, noiseCorr = true,
+                fieldX = { t, x, y -> if (t in 30.0..34.0 && bed(x, y)) (3 * sin(2 * PI * 1.0 * t)).toFloat() else 0f }) },
+        )
+        fun sec(r: BreathEstimator.Result) = (r.tsNs - 1_000_000_000L) / 1e9
+        val bad = ArrayList<String>()
+        for (m in motions) for ((z, fps) in listOf(1.0 to 30.0, 1.0 to 10.0, 1.5 to 30.0)) {
+            val label = "${m.name} ${z}배 ${fps.toInt()}fps"
+            val now = run(m.mk(), z, fps, 55.0)
+            val old = run(m.mk(), z, fps, 55.0, cluster = false)
+            val fo = old.firstOrNull { sec(it) >= 29.9 && it.state == State.MOVING }?.let { sec(it) }
+            val fn = now.firstOrNull { sec(it) >= 29.9 && it.state == State.MOVING }?.let { sec(it) }
+            if (now.filter { sec(it) in 27.0..29.9 }.none { it.state == State.MEASURING }) bad += "$label: 움직이기 전에 재지 못함"
+            if (fo != null && (fn == null || fn > fo + 0.11)) bad += "$label: 처음 MOVING 옛 $fo 지금 $fn"
+            if (m.mustStop && fn == null) bad += "$label: MOVING 없음"
+            if (fn != null) {
+                val lastMove = now.last { it.state == State.MOVING }.let { sec(it) }
+                val early = now.filter { sec(it) >= fn && sec(it) < lastMove + 15.0 && it.state == State.MEASURING }
+                if (early.isNotEmpty()) bad += "$label: 움직임 뒤 15초 안에 숫자 ${early.size}번(${sec(early.first())}초)"
+                val again = now.filter { sec(it) >= lastMove + 15.0 && it.state == State.MEASURING }.take(10)
+                if (again.isEmpty()) bad += "$label: 다시 재지 못함"
+                else if (again.any { abs(it.bpm!! - 45f) > 3f }) bad += "$label: 다시 잰 숫자 ${again.map { it.bpm }}"
+            }
+        }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+}

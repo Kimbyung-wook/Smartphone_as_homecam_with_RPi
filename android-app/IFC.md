@@ -321,7 +321,7 @@ flowchart LR
   - `breath_diag`: 왜 `MOVING`인지 보는 숫자. 앞 10초 구간(0.1초 분석마다 한 번씩 센 것). 영상·좌표는 넣지 않는다. 아직 없으면 null
     ```json
     {"steps": 100, "fps": 10.0, "bucket_frames_avg": 1.0, "luma_avg": 18.2, "luma_min": 17.5,
-     "moving_steps": 97, "points_avg": 300.0, "tracked_avg": 289.4, "moved_avg": 0.0, "moved_max": 0,
+     "moving_steps": 97, "points_avg": 300.0, "tracked_avg": 289.4, "moved_avg": 0.0, "moved_max": 0, "scattered_avg": 0.0, "scattered_max": 0,
      "lost_avg": 9.8, "lost_max": 16, "common_px_max": 0.05, "limit": 9,
      "moving_by": {"moved": 60, "lost": 0, "common": 0, "few_points": 0, "detector": 5}}
     ```
@@ -329,7 +329,8 @@ flowchart LR
     - `luma_avg`, `luma_min`: 0.1초 묶음의 평균 휘도(0~255)의 평균·최저. 어두운 방 진단용
     - `steps`: 0.1초 분석 횟수, `moving_steps`: 그중 결과가 `MOVING`인 횟수(움직임 뒤 2초 기다리는 동안 포함)
     - `points_avg`, `tracked_avg`: 추적 중인 점 수, 그중 이번에 따라간 점 수의 평균
-    - `moved_avg`, `moved_max`: 0.1초 사이 1.5px보다 많이 움직인 점 수. `lost_avg`, `lost_max`: 0.1초 사이 새로 놓친 점 수
+    - `moved_avg`, `moved_max`: 0.1초 사이 1.5px보다 많이 움직인 점 가운데 센 점 수(이웃에 그렇게 움직인 점이 둘 이상 있거나, 이어서 움직인 점). MOVING 문턱 수(`limit`)와 견준다
+    - `scattered_avg`, `scattered_max`: 1.5px보다 많이 움직였지만 따로 튀어 세지 않은 점 수. `lost_avg`, `lost_max`: 0.1초 사이 새로 놓친 점 수
     - `common_px_max`: 0.1초 사이 화면 전체가 함께 움직인 양(px)의 최대
     - `limit`: 움직인 점이 이 수 이상이면 움직임(추적 점의 3%, 최소 3)
     - `moving_by`: `MOVING`을 새로 일으킨 까닭별 횟수
@@ -514,6 +515,9 @@ flowchart LR
       - 다시 잡는 간격은 30초 이상이다. 다시 잡은 뒤에도 구간 표본의 20% 넘게 그러면(방과 침대가 정말 따로 움직임) 모으는 중이 아니라 `no_reference`로 알린다. 이어서 두 번 넘게 다시 잡은 뒤에는 처음 5초도 `no_reference`다
       - 판정 문턱은 그대로다
     - 영역이 없으면 방의 점도 측정 점이라, 방이 0.1초에 1.5px 넘게 움직이면(예: 1Hz 3px) 움직인 점으로 `MOVING`이 된다. 숫자는 내지 않는다
+    - 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나, 앞 0.1초에 이어 계속 움직인(두 단계 앞 자리에서도 1.5px 넘게 벗어난) 것만 센다. 줌하면 잡음 덩어리가 커져 가만히 있어도 따로 튀는 점이 생기는데, 이것으로 `MOVING`과 15초 다시 모으기를 되풀이하지 않게 한다. 뒤척임·토닥임은 이웃한 점이 함께 움직여 그대로 멈춘다
+      - 한계(전과 같음): 침대 전체를 흔들면 공통 흔들림으로 빠져 재기를 이어 간다. 손바닥 절반 크기의 토닥임은 30fps에서 잡지 못할 수 있다
+      - 천천히 시작하는 움직임은 처음 1.5px를 넘은 점이 흩어져 있으면 한 단계(0.1초) 늦게 `MOVING`이 될 수 있다. `MOVING`이 되면 표본을 버리고 15초를 새로 모으는 것은 같다
   - `breath_roi`를 바꾸면 처음부터 다시 잰다
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
   - 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:breath_enabled`
@@ -716,6 +720,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2027-01-01 | 호흡: 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나 이어서 움직인 것만 셈(줌에서 따로 튀는 점으로 MOVING이 되풀이되던 것, PM 요청). IFC-05 `breath_diag`에 `scattered_avg`·`scattered_max` 추가 |
 | 2027-01-01 | 호흡: 움직임 없이 기준과 맞는 점이 모자란 때가 이어지면 기준 영상을 다시 잡음(`restart_by` `bad_reference`, 30초 간격). 판정 문턱은 그대로(실기에서 `no_reference`가 풀리지 않던 것, PM 요청) |
 | 2026-12-31 | IFC-05 `camera_caps`(하드웨어 수준, 최대 처리 스트림 수, 4:3 YUV 크기와 30fps 여부, 큰 YUV를 더한 넷 구성 지원 여부) 추가. 읽기만 함(분석용 영상 확대 조사, PM 요청) |
 | 2026-12-31 | 호흡: 재는 범위 아래 끝을 0.3Hz에서 0.2Hz(분당 12회)로 넓힘(사용자 요청, PM 결정). 범위 끝에 붙은 봉우리는 숫자를 내지 않음. IFC-05 `last_eval`에 `still_amp_px` 추가. 실기 잡음에서 0.5px 미만은 잴 수 없다는 한계를 적음 |

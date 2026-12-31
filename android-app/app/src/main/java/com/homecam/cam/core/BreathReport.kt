@@ -195,6 +195,8 @@ class BreathDiag(private val windowMs: Long = 10_000) {
     private var trackedSum = 0L
     private var movedSum = 0L
     private var movedMax = 0
+    private var scatteredSum = 0L
+    private var scatteredMax = 0
     private var lostSum = 0L
     private var lostMax = 0
     private var commonMax = 0f
@@ -236,6 +238,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
         pointsSum += m.points
         trackedSum += m.tracked
         movedSum += m.moved; if (m.moved > movedMax) movedMax = m.moved
+        scatteredSum += m.scattered; if (m.scattered > scatteredMax) scatteredMax = m.scattered
         lostSum += m.lost; if (m.lost > lostMax) lostMax = m.lost
         if (m.commonPx > commonMax) commonMax = m.commonPx
         limit = m.limit
@@ -256,6 +259,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
             put("points_avg", avg(pointsSum))
             put("tracked_avg", avg(trackedSum))
             put("moved_avg", avg(movedSum)); put("moved_max", movedMax)
+            put("scattered_avg", avg(scatteredSum)); put("scattered_max", scatteredMax)
             put("lost_avg", avg(lostSum)); put("lost_max", lostMax)
             put("common_px_max", Math.round(commonMax * 100) / 100.0)
             put("limit", limit)
@@ -269,7 +273,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
             put("last_eval", lastEval?.let(::evalJson) ?: JSONObject.NULL)
         }
         start = nowMs
-        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0
+        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0; scatteredSum = 0; scatteredMax = 0
         lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; by.clear()
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
         stepBy.clear(); evalBy.clear(); restartBy.clear(); evals = 0; lastEval = null
@@ -280,7 +284,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
         last = null
         start = Long.MIN_VALUE
-        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0
+        steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0; scatteredSum = 0; scatteredMax = 0
         lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; limit = 0; by.clear()
     }
 
