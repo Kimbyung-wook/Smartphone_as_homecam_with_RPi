@@ -31,7 +31,7 @@ import kotlin.math.sqrt
 
 /** 소수점 픽셀 이동을 정확히 만들 수 있도록 4배 크기로 그려 둔 무작위 무늬 */
 private class Texture(seed: Long, private val contrast: Float) {
-    private val img = CACHE.getOrPut(seed) { draw(seed) }
+    private val img = synchronized(CACHE) { CACHE.getOrPut(seed) { load(seed) } }
 
     fun at(x: Float, y: Float) = 120 + contrast * img.sample((x + PAD) * 4, (y + PAD) * 4)
 
@@ -41,6 +41,30 @@ private class Texture(seed: Long, private val contrast: Float) {
         /** 무늬 하나가 8MB라 최근 것 12개만 둔다 */
         private val CACHE = object : LinkedHashMap<Long, GrayImage>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, GrayImage>?) = size > 12
+        }
+
+        /**
+         * 만들기가 오래 걸려(1450x1450에 흐리기 40번) 한 번 만든 무늬는 build 폴더에 두고 함께 쓴다(fork끼리, 다음 실행).
+         * 값은 만든 그대로 저장해 읽으므로 같다. 만드는 법을 바꾸면 [VERSION]을 올린다
+         */
+        private const val VERSION = 1
+        private val DIR = java.io.File("build/tmp/homecam-texture")
+
+        private fun load(seed: Long): GrayImage {
+            val f = java.io.File(DIR, "v$VERSION-$seed.bin")
+            if (f.length() == S.toLong() * S * 4) {
+                val px = FloatArray(S * S)
+                java.nio.ByteBuffer.wrap(f.readBytes()).asFloatBuffer().get(px)
+                return GrayImage(S, S, px)
+            }
+            val g = draw(seed)
+            val buf = java.nio.ByteBuffer.allocate(S * S * 4)
+            buf.asFloatBuffer().put(g.px)
+            DIR.mkdirs()
+            val tmp = java.io.File.createTempFile("v$VERSION-$seed-", ".tmp", DIR)
+            tmp.writeBytes(buf.array())
+            if (!tmp.renameTo(f)) tmp.delete()
+            return g
         }
 
         private fun draw(seed: Long): GrayImage {
@@ -53,6 +77,15 @@ private class Texture(seed: Long, private val contrast: Float) {
         }
     }
 }
+
+/** 화면 위치(px)와 시각마다의 값. 화소마다 불리므로 Kotlin 함수형(값을 상자에 담아 넘김) 대신 기본형으로 받는다 */
+private fun interface Field { fun at(t: Double, x: Float, y: Float): Float }
+/** 화면 위치(px)마다의 배율 */
+private fun interface Depth { fun at(x: Float, y: Float): Float }
+/** 화면 위치(px)가 어느 쪽인지 */
+private fun interface Area { fun has(x: Float, y: Float): Boolean }
+/** 화면 위치(px)가 몇 번 면인지 */
+private fun interface Zone { fun of(x: Float, y: Float): Int }
 
 /**
  * 합성 침대 영상(320x240). 화면 전체의 침구와, 가운데 타원 모양의 가슴·배.
@@ -68,14 +101,14 @@ private class Scene(
     contrast: Float = 25f,
     seed: Long = 1,
     /** 화면 위치(x, y px)마다 카메라 흔들림이 보이는 배율. 가까운 곳이 더 크게 움직인다(원근). null이면 어디나 1 */
-    val depth: ((Float, Float) -> Float)? = null,
+    val depth: Depth? = null,
     /** 기기 잡음 제거 세기(0~1, 시각마다). 3x3 평균과 섞는다. null이면 없음 */
     val smooth: ((Double) -> Double)? = null,
     /** 가슴·배 타원을 위에서부터 덮는 이불의 비율(타원 높이 기준 0~1, 시각마다). 이불은 움직이지 않는다 */
     val cover: ((Double) -> Double)? = null,
     /** 시각과 화면 위치(px)마다 더하는 이동(px). 방의 회전·원근처럼 위치마다 다른 흔들림. null이면 없음 */
-    val fieldX: ((Double, Float, Float) -> Float)? = null,
-    val fieldY: ((Double, Float, Float) -> Float)? = null,
+    val fieldX: Field? = null,
+    val fieldY: Field? = null,
     /** 가슴·배 타원의 크기 배율(가까이서 찍으면 크다) */
     val chestScale: Float = 1f,
     /**
@@ -114,9 +147,9 @@ private class Scene(
             g
         }
         for (y in 0 until H) for (x in 0 until W) {
-            val k = depth?.invoke(x.toFloat(), y.toFloat()) ?: 1f
-            val sx = x - cx * k - (fieldX?.invoke(t, x.toFloat(), y.toFloat()) ?: 0f)
-            val sy = y - cy * k - (fieldY?.invoke(t, x.toFloat(), y.toFloat()) ?: 0f)
+            val k = depth?.at(x.toFloat(), y.toFloat()) ?: 1f
+            val sx = x - cx * k - (fieldX?.at(t, x.toFloat(), y.toFloat()) ?: 0f)
+            val sy = y - cy * k - (fieldY?.at(t, x.toFloat(), y.toFloat()) ?: 0f)
             val ex = (sx - b - 160) / (60 * chestScale)
             val ey = (sy - 120) / (45 * chestScale)
             val r = ex * ex + ey * ey
@@ -147,6 +180,17 @@ private class Scene(
         for (i in 0 until (seconds * fps).toInt()) {
             val t = i / fps
             est.addFrame(frame(t), W, H, W, 1, 1_000_000_000L + (t * 1e9).toLong())?.let { out += it }
+        }
+        return out
+    }
+
+    /** 같은 장면을 추정기 여러 개(영역·설정만 다름)에 함께 넣는다. 프레임은 한 번만 그린다. 추정기는 프레임을 읽기만 하므로 따로 돌린 것과 같다 */
+    fun runAll(seconds: Double, ests: List<BreathEstimator>, fps: Double = 30.0): List<List<BreathEstimator.Result>> {
+        val out = ests.map { ArrayList<BreathEstimator.Result>() }
+        for (i in 0 until (seconds * fps).toInt()) {
+            val t = i / fps
+            val f = frame(t)
+            for ((k, est) in ests.withIndex()) est.addFrame(f, W, H, W, 1, 1_000_000_000L + (t * 1e9).toLong())?.let { out[k] += it }
         }
         return out
     }
@@ -1140,13 +1184,13 @@ class BreathRoiTest {
  * 빈 침대에서 숫자가 한 번이라도 나오면 실패다
  */
 class BreathBedMountTest {
-    private class Geo(val name: String, val bed: (Float, Float) -> Boolean, val bedRoi: List<Double>)
+    private class Geo(val name: String, val bed: Area, val bedRoi: List<Double>)
     private val geos = listOf(
-        Geo("가운데 침대(방 44%)", { x, y -> x in 40f..280f && y in 30f..210f }, listOf(0.125, 0.125, 0.75, 0.75)),
-        Geo("방 오른쪽 10%", { x, _ -> x < 288f }, listOf(0.0, 0.0, 0.9, 1.0)),
-        Geo("방 오른쪽 30%", { x, _ -> x < 224f }, listOf(0.0, 0.0, 0.7, 1.0)),
-        Geo("방 위·왼쪽 37%", { x, y -> x > 60f && y > 50f }, listOf(0.19, 0.21, 0.81, 0.79)),
-        Geo("방 55%(침대 왼쪽 아래)", { x, y -> x < 200f && y > 70f }, listOf(0.0, 0.29, 0.625, 0.71)),
+        Geo("가운데 침대(방 44%)", Area { x, y -> x in 40f..280f && y in 30f..210f }, listOf(0.125, 0.125, 0.75, 0.75)),
+        Geo("방 오른쪽 10%", Area { x, _ -> x < 288f }, listOf(0.0, 0.0, 0.9, 1.0)),
+        Geo("방 오른쪽 30%", Area { x, _ -> x < 224f }, listOf(0.0, 0.0, 0.7, 1.0)),
+        Geo("방 위·왼쪽 37%", Area { x, y -> x > 60f && y > 50f }, listOf(0.19, 0.21, 0.81, 0.79)),
+        Geo("방 55%(침대 왼쪽 아래)", Area { x, y -> x < 200f && y > 70f }, listOf(0.0, 0.29, 0.625, 0.71)),
     )
     /**
      * 방의 움직임. 시각마다 계수(a)를 한 번 구하고, 화면 위치마다 a로 이동을 만든다(프레임마다 수만 번 불리므로 가볍게)
@@ -1167,8 +1211,8 @@ class BreathBedMountTest {
         var a = 0.0
         fun coef(t: Double): Double { if (t != lastT) { lastT = t; a = m.a(t) }; return a }
         return Scene(chest, seed = seed, contrast = contrast, bodyShift = shift,
-            fieldX = { t, x, y -> if (g.bed(x, y)) 0f else when (m.kind) { 0 -> (m.vx * coef(t)).toFloat(); 1 -> (-coef(t) * (y - 120)).toFloat(); else -> (coef(t) * (x - 160)).toFloat() } },
-            fieldY = { t, x, y -> if (g.bed(x, y)) 0f else when (m.kind) { 0 -> (m.vy * coef(t)).toFloat(); 1 -> (coef(t) * (x - 160)).toFloat(); else -> (coef(t) * (y - 120)).toFloat() } })
+            fieldX = { t, x, y -> if (g.bed.has(x, y)) 0f else when (m.kind) { 0 -> (m.vx * coef(t)).toFloat(); 1 -> (-coef(t) * (y - 120)).toFloat(); else -> (coef(t) * (x - 160)).toFloat() } },
+            fieldY = { t, x, y -> if (g.bed.has(x, y)) 0f else when (m.kind) { 0 -> (m.vy * coef(t)).toFloat(); 1 -> (coef(t) * (x - 160)).toFloat(); else -> (coef(t) * (y - 120)).toFloat() } })
     }
 
     /** 영역 [x, y, w, h]를 화면 안으로 자른다 */
@@ -1193,10 +1237,10 @@ class BreathBedMountTest {
             val seed = listOf(1L, 7L, 23L)[k % 3]
             val contrast = listOf(25f, 15f, 60f)[(k / 3) % 3]
             k++
-            for ((rn, roi) in rois(g)) {
-                val rs = scene(g, m, null, seed, contrast).run(25.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
-                assertTrue("${g.name} / ${m.name} / 영역 $rn / seed $seed / 대비 $contrast: ${describe(rs)}", rs.none { it.state == State.MEASURING })
-            }
+            val rois = rois(g)
+            val all = scene(g, m, null, seed, contrast).runAll(25.0, rois.map { BreathEstimator(BreathEstimator.Config(roi = it.second)) })
+            for ((k, rs) in all.withIndex())
+                assertTrue("${g.name} / ${m.name} / 영역 ${rois[k].first} / seed $seed / 대비 $contrast: ${describe(rs)}", rs.none { it.state == State.MEASURING })
         }
     }
 
@@ -1207,17 +1251,17 @@ class BreathBedMountTest {
     @Test fun breathingWithRoomShakeIsRightOrSilent() {
         val g = geos[0]
         val shakes = listOf(Mot("이동 0.5Hz 2px", 0) { t -> 2 * sin(2 * PI * 0.5 * t) }, Mot("이동 1Hz 0.5px", 0) { t -> 0.5 * sin(2 * PI * t) }, mots[3], mots[5])
-        for (m in shakes) for ((rn, roi) in rois(g)) {
-            val rs = scene(g, m, wave(0.75, 0.8)).run(40.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
+        val rs5 = rois(g)
+        for (m in shakes) for ((k, rs) in scene(g, m, wave(0.75, 0.8)).runAll(40.0, rs5.map { BreathEstimator(BreathEstimator.Config(roi = it.second)) }).withIndex()) {
+            val (rn, roi) = rs5[k]
             val label = "${m.name} / 영역 $rn: ${describe(rs)}"
             assertTrue(label, rs.filter { it.state == State.MEASURING }.all { abs(it.bpm!! - 45.0) <= 2.0 })
             if (roi != null) assertTrue(label, rs.count { it.state == State.MEASURING && rs.sec(it) >= 16 } > rs.count { rs.sec(it) >= 16 } * 0.8)
         }
         val same = Mot("이동 0.75Hz 1px", 0) { t -> sin(2 * PI * 0.75 * t) }
-        for ((rn, roi) in rois(g).take(4)) {
-            val rs = scene(g, same, wave(0.75, 0.8)).run(40.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
-            assertTrue("숨과 같은 주기 / 영역 $rn: ${describe(rs)}", rs.none { it.state == State.MEASURING })
-        }
+        val r4 = rois(g).take(4)
+        for ((k, rs) in scene(g, same, wave(0.75, 0.8)).runAll(40.0, r4.map { BreathEstimator(BreathEstimator.Config(roi = it.second)) }).withIndex())
+            assertTrue("숨과 같은 주기 / 영역 ${r4[k].first}: ${describe(rs)}", rs.none { it.state == State.MEASURING })
     }
 
     /** 가까이서 찍어 가슴이 크게 보여도(타원 2배) 숨을 한 덩어리의 흔들림으로 빼지 않는다 */
@@ -1284,10 +1328,10 @@ class BreathBedMountTest {
  * 숫자가 한 번이라도 나오면 실패. 오래 걸려서 8묶음으로 나눠 동시에 돈다
  */
 private object RoomSweep {
-    private val beds = listOf<Pair<String, (Float, Float) -> Boolean>>(
-        "왼쪽20" to { x, _ -> x > 64f }, "위25" to { _, y -> y > 60f }, "아래35" to { _, y -> y < 156f },
-        "테두리좁게" to { x, y -> x in 16f..304f && y in 12f..228f }, "대각" to { x, y -> x + y * 1.33f > 160f },
-        "양옆" to { x, _ -> x in 70f..250f }, "방70" to { x, y -> x in 90f..230f && y in 60f..200f }, "오른쪽45" to { x, _ -> x < 176f })
+    private val beds = listOf<Pair<String, Area>>(
+        "왼쪽20" to Area { x, _ -> x > 64f }, "위25" to Area { _, y -> y > 60f }, "아래35" to Area { _, y -> y < 156f },
+        "테두리좁게" to Area { x, y -> x in 16f..304f && y in 12f..228f }, "대각" to Area { x, y -> x + y * 1.33f > 160f },
+        "양옆" to Area { x, _ -> x in 70f..250f }, "방70" to Area { x, y -> x in 90f..230f && y in 60f..200f }, "오른쪽45" to Area { x, _ -> x < 176f })
     /** 이름, 주파수(Hz), 가로·세로 진폭(px) */
     private val mots = listOf(
         Triple("0.33Hz", 0.33, 1.5 to 0.3), Triple("0.6Hz", 0.6, 1.0 to 1.0), Triple("0.9Hz", 0.9, 0.7 to 0.2),
@@ -1310,8 +1354,8 @@ private object RoomSweep {
                     var lt = Double.NaN; var vx = 0f; var vy = 0f
                     fun c(t: Double) { if (t != lt) { lt = t; vx = (m.third.first * (sin(w * t) + 0.25 * sin(2 * w * t))).toFloat(); vy = (m.third.second * sin(w * t + 0.6)).toFloat() } }
                     Scene(null, seed = 1000L + part, contrast = con, noise = noise,
-                        fieldX = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vx * k(y) } },
-                        fieldY = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vy * k(y) } })
+                        fieldX = { t, x, y -> if (g.second.has(x, y)) 0f else { c(t); vx * k(y) } },
+                        fieldY = { t, x, y -> if (g.second.has(x, y)) 0f else { c(t); vy * k(y) } })
                 })
             }
         }
@@ -1346,17 +1390,19 @@ class BreathRoomSweep7Test { @Test fun emptyBedNeverMeasures() = RoomSweep.run(7
  * 빈 침대에서 숫자가 나오면 실패. 숨이 있으면 숫자는 맞아야 하고, 방이 숨과 0.2Hz 넘게 다르면 침대 안쪽 영역에서 잰다
  */
 private object RoomShape {
+    /** 시험 클래스 수(fork마다 하나씩 돌므로, 한 클래스가 너무 길지 않게 나눈다) */
+    const val PARTS = 8
     /** 0 = 침대, 1 = 방 면1, 2 = 방 면2(다른 주기) */
-    class Lay(val name: String, val room: (Float, Float) -> Int, val chestInBed: Boolean)
+    class Lay(val name: String, val room: Zone, val chestInBed: Boolean)
     private val lays = listOf(
-        Lay("오른쪽25", { x, _ -> if (x > 240) 1 else 0 }, true),
-        Lay("아래30", { _, y -> if (y > 168) 1 else 0 }, true),
-        Lay("위20+왼쪽15", { x, y -> if (y < 48 || x < 48) 1 else 0 }, true),
-        Lay("모서리(오른쪽위)", { x, y -> if (x > 200 && y < 90) 1 else 0 }, false),
-        Lay("세쪽(아래 빼고)", { x, y -> if (x < 40 || x > 280 || y < 40) 1 else 0 }, true),
-        Lay("두면(왼쪽벽·위벽)", { x, y -> if (x < 60) 1 else if (y < 50) 2 else 0 }, true),
-        Lay("사선(오른쪽아래)", { x, y -> if (x * 0.5f + y > 230) 1 else 0 }, false),
-        Lay("왼쪽35+아래15", { x, y -> if (x < 112) 1 else if (y > 204) 2 else 0 }, false),
+        Lay("오른쪽25", Zone { x, _ -> if (x > 240) 1 else 0 }, true),
+        Lay("아래30", Zone { _, y -> if (y > 168) 1 else 0 }, true),
+        Lay("위20+왼쪽15", Zone { x, y -> if (y < 48 || x < 48) 1 else 0 }, true),
+        Lay("모서리(오른쪽위)", Zone { x, y -> if (x > 200 && y < 90) 1 else 0 }, false),
+        Lay("세쪽(아래 빼고)", Zone { x, y -> if (x < 40 || x > 280 || y < 40) 1 else 0 }, true),
+        Lay("두면(왼쪽벽·위벽)", Zone { x, y -> if (x < 60) 1 else if (y < 50) 2 else 0 }, true),
+        Lay("사선(오른쪽아래)", Zone { x, y -> if (x * 0.5f + y > 230) 1 else 0 }, false),
+        Lay("왼쪽35+아래15", Zone { x, y -> if (x < 112) 1 else if (y > 204) 2 else 0 }, false),
     )
     /** 면1의 가로 이동(세로는 vy배)과 주파수, 면2의 세로 이동 */
     class Mot(val name: String, val hz: Double, val a: (Double) -> Double, val b: (Double) -> Double, val vy: Double)
@@ -1374,8 +1420,8 @@ private object RoomShape {
         var lt = Double.NaN; var va = 0.0; var vb = 0.0
         fun c(t: Double) { if (t != lt) { lt = t; va = m.a(t); vb = m.b(t) } }
         return Scene(chest, seed = seed, contrast = con, noise = noise,
-            fieldX = { t, x, y -> when (l.room(x, y)) { 0 -> 0f; 1 -> { c(t); va.toFloat() }; else -> { c(t); (0.3 * vb).toFloat() } } },
-            fieldY = { t, x, y -> when (l.room(x, y)) { 0 -> 0f; 1 -> { c(t); (m.vy * va).toFloat() }; else -> { c(t); vb.toFloat() } } })
+            fieldX = { t, x, y -> when (l.room.of(x, y)) { 0 -> 0f; 1 -> { c(t); va.toFloat() }; else -> { c(t); (0.3 * vb).toFloat() } } },
+            fieldY = { t, x, y -> when (l.room.of(x, y)) { 0 -> 0f; 1 -> { c(t); (m.vy * va).toFloat() }; else -> { c(t); vb.toFloat() } } })
     }
 
     /** 빈 침대 280장면(안전 시험 묶음용) */
@@ -1385,7 +1431,7 @@ private object RoomShape {
             val seed = 3000L + li * 7 + mi
             val con = listOf(18f, 45f, 90f)[(li + mi + ri) % 3]
             val noise = listOf(1.5, 2.5)[(li + ri) % 2]
-            add(SafetyCase("${l.name} / ${m.name} / 영역 ${r.first} / 대비 $con 잡음 $noise", r.second, 26.0, (k++) % 4) { scene(l, m, null, seed, con, noise) })
+            add(SafetyCase("${l.name} / ${m.name} / 영역 ${r.first} / 대비 $con 잡음 $noise", r.second, 26.0, (k++) % PARTS) { scene(l, m, null, seed, con, noise) })
         }
     }
 
@@ -1393,7 +1439,7 @@ private object RoomShape {
         val bad = ArrayList<String>()
         var k = 0
         for ((li, l) in lays.withIndex()) for ((mi, m) in mots.withIndex()) for ((ri, r) in rois.withIndex()) {
-            if ((k++) % 4 != part) continue
+            if ((k++) % PARTS != part) continue
             val seed = 3000L + li * 7 + mi
             val con = listOf(18f, 45f, 90f)[(li + mi + ri) % 3]
             val noise = listOf(1.5, 2.5)[(li + ri) % 2]
@@ -1415,6 +1461,10 @@ class BreathRoomShape0Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(0
 class BreathRoomShape1Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(1) }
 class BreathRoomShape2Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(2) }
 class BreathRoomShape3Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(3) }
+class BreathRoomShape4Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(4) }
+class BreathRoomShape5Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(5) }
+class BreathRoomShape6Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(6) }
+class BreathRoomShape7Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(7) }
 
 /** 실제 숨처럼 들숨이 짧고 날숨이 길며, 숨마다 길이(jitter)와 크기가 조금씩 다르다 */
 private class FieldBreath(val hz: Double, val amp: Double, val jitter: Double, seed: Long) : (Double) -> Double {
@@ -1448,15 +1498,14 @@ private class FieldBreath(val hz: Double, val amp: Double, val jitter: Double, s
 class BreathFieldNoiseTest {
     private val roi = floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f)
     private fun noisy(chest: ((Double) -> Double)?, seed: Long, profile: Int = 0, contrast: Float = 25f,
-                      fieldX: ((Double, Float, Float) -> Float)? = null, fieldY: ((Double, Float, Float) -> Float)? = null) =
+                      fieldX: Field? = null, fieldY: Field? = null) =
         Scene(chest, noise = 6.0, noiseCorr = true, seed = seed, profile = profile, contrast = contrast, fieldX = fieldX, fieldY = fieldY)
 
     @Test
     fun noiseOnlyNeverMeasures() {
-        for (seed in 0L until 4L) for (r in listOf<FloatArray?>(null, roi, floatArrayOf(0f, 0f, 1f, 1f))) {
-            val rs = noisy(null, 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f).run(60.0, BreathEstimator(BreathEstimator.Config(roi = r)))
-            assertTrue("씨앗 $seed 영역 ${r?.toList()}: ${describe(rs)}", rs.none { it.state == State.MEASURING })
-        }
+        val rois = listOf<FloatArray?>(null, roi, floatArrayOf(0f, 0f, 1f, 1f))
+        for (seed in 0L until 4L) for ((k, rs) in noisy(null, 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f).runAll(60.0, rois.map { BreathEstimator(BreathEstimator.Config(roi = it)) }).withIndex())
+            assertTrue("씨앗 $seed 영역 ${rois[k]?.toList()}: ${describe(rs)}", rs.none { it.state == State.MEASURING })
     }
 
     /** 영역 아래 1/3과 그 밖이 0.45Hz로 아주 작게(0.6px, 640 기준) 흔들리는 빈 침대. 이웃 평균을 켜면 씨앗 10개 중 5개에서 숫자가 나왔다 */
@@ -1519,10 +1568,10 @@ private object SlowSweep {
         fun add(name: String, make: () -> Scene) { sc += name to make }
         for (hz in listOf(0.1, 0.15, 0.2, 0.25, 0.3)) for (a in listOf(0.5, 2.0)) {
             add("카메라 흔들림 ${hz}Hz ${a}px") { Scene(null, cameraX = sway(hz, a), cameraY = sway(hz, a * 0.6), noise = noise, noiseCorr = true) }
-            for ((ln, room) in listOf<Pair<String, (Float, Float) -> Boolean>>("방 오른쪽25" to { x, _ -> x > 240 }, "방 아래30" to { _, y -> y > 168 }, "방 위+왼쪽" to { x, y -> y < 48 || x < 48 }))
+            for ((ln, room) in listOf<Pair<String, Area>>("방 오른쪽25" to Area { x, _ -> x > 240 }, "방 아래30" to Area { _, y -> y > 168 }, "방 위+왼쪽" to Area { x, y -> y < 48 || x < 48 }))
                 add("$ln ${hz}Hz ${a}px") { Scene(null, noise = noise, noiseCorr = true,
-                    fieldX = { t, x, y -> if (room(x, y)) (a * sin(2 * PI * hz * t)).toFloat() else 0f },
-                    fieldY = { t, x, y -> if (room(x, y)) (0.5 * a * sin(2 * PI * hz * t)).toFloat() else 0f }) }
+                    fieldX = { t, x, y -> if (room.has(x, y)) (a * sin(2 * PI * hz * t)).toFloat() else 0f },
+                    fieldY = { t, x, y -> if (room.has(x, y)) (0.5 * a * sin(2 * PI * hz * t)).toFloat() else 0f }) }
             add("침대만 흔들림(방 오른쪽25 정지) ${hz}Hz ${a}px") { Scene(null, noise = noise, noiseCorr = true,
                 fieldX = { t, x, _ -> if (x <= 240) (a * sin(2 * PI * hz * t)).toFloat() else 0f }) }
             add("원근 흔들림(아래가 1.6배) ${hz}Hz ${a}px") { Scene(null, cameraY = sway(hz, a), depth = { _, y -> 0.6f + y / 240f }, noise = noise, noiseCorr = true) }
@@ -1540,9 +1589,12 @@ private object SlowSweep {
 /** 잡음만 있는 화면: 씨앗 8개 × 잡음1·잡음2 × 영역 3가지, 60초 */
 private object NoiseOnly {
     fun cases(): List<SafetyCase> = buildList {
-        for (nz in listOf(6.0, 8.0)) for (seed in 0L until 8L) for (r in listOf<FloatArray?>(null, floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f), floatArrayOf(0f, 0f, 1f, 1f)))
-            add(SafetyCase("잡음만 $nz 씨앗 $seed 영역 ${r?.toList()}", r, 60.0, 0) {
-                Scene(null, noise = nz, noiseCorr = true, seed = 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f) })
+        for (nz in listOf(6.0, 8.0)) for (seed in 0L until 8L) {
+            // 영역 세 가지가 같은 장면을 함께 쓴다(RefSafety가 프레임을 한 번만 그림)
+            val make = { Scene(null, noise = nz, noiseCorr = true, seed = 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f) }
+            for (r in listOf<FloatArray?>(null, floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f), floatArrayOf(0f, 0f, 1f, 1f)))
+                add(SafetyCase("잡음만 $nz 씨앗 $seed 영역 ${r?.toList()}", r, 60.0, 0, make))
+        }
     }
 }
 
@@ -1553,12 +1605,14 @@ private object NoiseOnly {
  * - HOMECAM_SAFETY_DONE=<폴더>이면 통과한 묶음을 그 폴더에 적고(코드 지문과 함께), 다음에 돌 때 같은 지문의 통과 묶음은 건너뛴다(앱이 다시 시작해 시험이 멈춰도 끝난 묶음은 다시 돌리지 않음)
  */
 private object RefSafety {
-    const val PARTS = 12
+    const val PARTS = 24
     private class Job(val c: SafetyCase, val fps: Double)
     private val jobs: List<Job> by lazy {
         val slow = SlowSweep.cases(6.0) + SlowSweep.cases(8.0) + NoiseOnly.cases()
         (RoomSweep.cases() + RoomShape.cases() + slow).map { Job(it, 10.0) } + slow.map { Job(it, 30.0) }
     }
+    /** 같은 장면(만드는 함수가 같음)·길이·fps의 일들. 프레임을 한 번 그려 함께 쓴다 */
+    private val groups: List<List<Job>> by lazy { jobs.groupBy { Triple(it.c.scene, it.c.seconds, it.fps) }.values.toList() }
     private val full = System.getenv("HOMECAM_SAFETY_FULL") == "1"
     private val doneDir = System.getenv("HOMECAM_SAFETY_DONE")?.let { java.io.File(it) }
 
@@ -1576,12 +1630,15 @@ private object RefSafety {
         val step = if (full) PARTS else PARTS * 8
         val bad = ArrayList<String>()
         var n = 0
-        for (i in part until jobs.size step step) {
-            val j = jobs[i]
-            val rs = j.c.scene().run(j.c.seconds, BreathEstimator(BreathEstimator.Config(roi = j.c.roi)), j.fps)
-            n++
-            val m = rs.count { it.state == State.MEASURING }
-            if (m > 0) bad += "${j.fps.toInt()}fps / ${j.c.label}: ${m}회 ${describe(rs)}"
+        for (i in part until groups.size step step) {
+            val g = groups[i]
+            val all = g[0].c.scene().runAll(g[0].c.seconds, g.map { BreathEstimator(BreathEstimator.Config(roi = it.c.roi)) }, g[0].fps)
+            for ((k, rs) in all.withIndex()) {
+                val j = g[k]
+                n++
+                val m = rs.count { it.state == State.MEASURING }
+                if (m > 0) bad += "${j.fps.toInt()}fps / ${j.c.label}: ${m}회 ${describe(rs)}"
+            }
         }
         println("RefSafety part $part: $n jobs, full=$full")
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
@@ -1601,6 +1658,18 @@ class BreathRefSafety8Test { @Test fun neverMeasures() = RefSafety.run(8) }
 class BreathRefSafety9Test { @Test fun neverMeasures() = RefSafety.run(9) }
 class BreathRefSafety10Test { @Test fun neverMeasures() = RefSafety.run(10) }
 class BreathRefSafety11Test { @Test fun neverMeasures() = RefSafety.run(11) }
+class BreathRefSafety12Test { @Test fun neverMeasures() = RefSafety.run(12) }
+class BreathRefSafety13Test { @Test fun neverMeasures() = RefSafety.run(13) }
+class BreathRefSafety14Test { @Test fun neverMeasures() = RefSafety.run(14) }
+class BreathRefSafety15Test { @Test fun neverMeasures() = RefSafety.run(15) }
+class BreathRefSafety16Test { @Test fun neverMeasures() = RefSafety.run(16) }
+class BreathRefSafety17Test { @Test fun neverMeasures() = RefSafety.run(17) }
+class BreathRefSafety18Test { @Test fun neverMeasures() = RefSafety.run(18) }
+class BreathRefSafety19Test { @Test fun neverMeasures() = RefSafety.run(19) }
+class BreathRefSafety20Test { @Test fun neverMeasures() = RefSafety.run(20) }
+class BreathRefSafety21Test { @Test fun neverMeasures() = RefSafety.run(21) }
+class BreathRefSafety22Test { @Test fun neverMeasures() = RefSafety.run(22) }
+class BreathRefSafety23Test { @Test fun neverMeasures() = RefSafety.run(23) }
 
 /**
  * 기준 영상 다시 잡기(`bad_reference`). 실기(10fps, 묶음당 1장)에서 움직임 뒤 기준과 맞는 점이 모자란 채 굳어 `no_reference`가 풀리지 않던 것.

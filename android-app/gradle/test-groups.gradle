@@ -4,14 +4,14 @@
 // - homecam.breath
 //   - all(기본): 모든 시험
 //   - skip: 호흡 시험(Breath*, OpticalFlowTest)을 뺀다. 호흡 추정 코드(BreathEstimator, OpticalFlow, 설정값)가 바뀌지 않았을 때
-//   - nosafety: 호흡 안전 묶음(빈 침대·방 모양·느린 흔들림·잡음만)만 뺀다. 만드는 중에
+//   - nosafety: 호흡 안전 묶음(빈 침대·침대 부착·방 모양·느린 흔들림·잡음만·실기 잡음)만 뺀다. 만드는 중에
 //   - only: 호흡 시험만
 //   - safety: 호흡 안전 묶음만
 // - homecam.safety=full: 안전 묶음을 전부 돈다(없으면 1/8). 시험 JVM에 HOMECAM_SAFETY_FULL=1
 // - homecam.safetyDone=<폴더>: 통과한 안전 묶음을 코드 지문과 함께 적고, 같은 지문이면 건너뛴다(HOMECAM_SAFETY_DONE)
-// - homecam.forks=<수>: 시험 JVM 수(기본 gradle 설정). PC 부담 때문에 8 이하
+// - homecam.forks=<수>: 시험 JVM 수(기본은 app/build.gradle.kts의 4). fork마다 힙 최대 1GB, 실제 약 0.5GB
 def breathAll = ['com.homecam.cam.Breath*', 'com.homecam.cam.OpticalFlowTest']
-def breathSafety = ['com.homecam.cam.BreathSafetyTest', 'com.homecam.cam.BreathBedMountTest', 'com.homecam.cam.BreathRoomSweep*',
+def breathSafety = ['com.homecam.cam.BreathSafetyTest', 'com.homecam.cam.BreathBedMountTest', 'com.homecam.cam.BreathFieldNoiseTest', 'com.homecam.cam.BreathRoomSweep*',
                     'com.homecam.cam.BreathRoomShape*', 'com.homecam.cam.BreathRefSafety*']
 allprojects {
     afterEvaluate {
@@ -32,7 +32,10 @@ allprojects {
             def done = project.findProperty('homecam.safetyDone')
             if (done) t.environment('HOMECAM_SAFETY_DONE', done.toString())
             def forks = project.findProperty('homecam.forks')
-            if (forks) t.maxParallelForks = forks.toString().toInteger()
+            // app/build.gradle.kts가 unitTests.all에서 4로 정하므로 실행 직전에 덮어쓴다
+            if (forks) { def n = forks.toString().toInteger(); t.maxParallelForks = n; t.doFirst { t.maxParallelForks = n } }
+            // fork가 많을 때 JVM마다 GC·JIT 스레드가 코어 수만큼 생겨 서로 다툰다. 시험 JVM은 하나의 스레드로 돌므로 줄인다
+            if (forks) t.jvmArgs('-XX:+UseSerialGC', '-XX:CICompilerCount=2')
             t.outputs.upToDateWhen { false }
         }
     }
