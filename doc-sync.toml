@@ -40,6 +40,6 @@ checked_results = ["통과", "부분"]
 unknown_date = "이전"
 columns = { date = 0, target = 1, ids = 2, scope = 3, result = 4, note = 5 }
 
-# 확인 대상. 정식 이름만 쓴다(S21U·Note8·S8은 공기계, 스마트폰은 사용자의 휴대전화)
+# 확인 대상. 정식 이름만 쓴다(S21U·Note8·S8은 공기계, 스마트폰은 사용자의 휴대전화, 갤럭시탭은 웹을 보는 갤럭시 탭 6)
 [targets]
-names = ["S21U", "Note8", "S8", "RPi", "스마트폰", "PC"]
+names = ["S21U", "Note8", "S8", "RPi", "스마트폰", "갤럭시탭", "PC"]
