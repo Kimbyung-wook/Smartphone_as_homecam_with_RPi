@@ -1575,6 +1575,7 @@ function renderStatus(s, sys) {
       opt("노이즈 제거", noiseText(c)),
       opt("야간 모드", nightText(c)),
       opt("인코더(저화질 / 고화질)", encText(c)),
+      opt("카메라 능력", cameraCapsText(c)),
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       opt("호흡수 추정 처리", breathLoadText(c)),
       opt("호흡 움직임 진단", breathDiagText(c)),
@@ -1729,6 +1730,37 @@ function breathEvalText(c) {
       + `자기상관 ${v("autocorr")} · 주성분 몫 ${v("explained")} · 뺀 무리 ${v("excluded")} · `
       + `진폭 점 ${v("amp_points")} · 비율 점 ${v("ratio_points")} · 기준 맞음 ${v("ref_avg")}`);
   } else if ("last_eval" in d) t.push("마지막 판정 없음");
+  return t.join(" · ");
+}
+// 카메라 능력(IFC-05 camera_caps, 앱 다음 판, 지금 렌즈): 큰 분석 스트림을 더할 수 있는지 보는 값. 키가 없으면(옛 앱) 줄을 숨기고,
+// null(카메라 꺼짐·조회 전)은 "모름". 숫자·참거짓·아는 이름만 쓰고 그 밖의 글자는 "?"로 둔다. 4:3 크기는 앞 10개까지(나머지는 개수)
+const CAPS_SHOW_MAX = 10;
+function cameraCapsText(c) {
+  if (!("camera_caps" in c)) return null;
+  const k = c.camera_caps;
+  if (!k || typeof k !== "object" || Array.isArray(k)) return "모름";
+  const int = (v, hi) => (Number.isInteger(v) && v >= 0 && v <= hi ? v : null);
+  const size = (v) => (Array.isArray(v) && v.length === 2 && v.every((x) => int(x, 100000) > 0) ? `${v[0]}x${v[1]}` : null);
+  const lv = k.hardware_level;
+  const t = [typeof lv === "string" && /^([a-z_0-9]{1,16})$/.test(lv) ? lv : lv == null ? "수준 모름" : "?"];
+  const mps = int(k.max_proc_streams, 64);
+  t.push(mps != null ? `동시 처리 ${mps}개` : "동시 처리 모름");
+  t.push(`지금 분석 ${size(k.analysis_size) || "모름"}`);
+  if (k.three_streams === false) t.push("지금 구성 지원 안 함으로 답함");
+  else if (k.three_streams == null) t.push("지금 구성 지원 모름");
+  const yn = (v, a, b) => (v === true ? a : v === false ? b : "모름");
+  if (Array.isArray(k.yuv_4_3)) {
+    const ys = k.yuv_4_3.slice(0, CAPS_SHOW_MAX).map((y) => {
+      const sz = y && typeof y === "object" ? size(y.size) : null;
+      if (!sz) return "?";
+      const fps = y.fps30 === true ? "30fps" : y.fps30 === false ? "30fps 안 됨" : "30fps 모름";
+      return `${sz}(${fps}, 넷째 ${yn(y.four_streams, "가능", "불가")})`;
+    });
+    if (!ys.length) ys.push("4:3 크기 없음");
+    if (k.yuv_4_3.length > CAPS_SHOW_MAX) ys.push(`외 ${k.yuv_4_3.length - CAPS_SHOW_MAX}개`);
+    t.push(...ys);
+  } else t.push("4:3 크기 모름");
+  if (k.error != null) t.push(`조회 실패(${typeof k.error === "string" && /^[A-Za-z0-9_.$]{1,64}$/.test(k.error) ? k.error : "?"})`);
   return t.join(" · ");
 }
 function hubPollText(s) {

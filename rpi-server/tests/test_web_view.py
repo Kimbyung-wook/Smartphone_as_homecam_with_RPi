@@ -556,5 +556,32 @@ class LivePauseTest(unittest.TestCase):
         self.assertLess(html.index('id="paused"'), html.index('id="label"'))             # 표시·배지·버튼은 안내 위에
 
 
+@unittest.skipUnless(NODE, "node 가 없음")
+class CameraCapsTextTest(unittest.TestCase):
+    """상태 탭 "카메라 능력": 옛 앱이면 숨김, null 은 모름, 숫자·참거짓·아는 이름만, 4:3 크기는 10개까지"""
+
+    def test_texts(self):
+        s = app_src()
+        src = re.search(r"^const CAPS_SHOW_MAX = .*?;\n", s, re.M).group(0) + \
+            re.search(r"^function cameraCapsText\(c\) \{.*?^\}\n", s, re.S | re.M).group(0)
+        caps = {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [640, 480], "three_streams": True,
+                "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": True, "four_streams": True},
+                            {"size": [1920, 1440], "min_frame_ms": 33.3, "fps30": True, "four_streams": False}],
+                "query_ms": 777, "error": None}
+        cases = [{"camera_caps": caps}, {}, {"camera_caps": None}, {"camera_caps": [1]},
+                 {"camera_caps": {"hardware_level": "<b>x</b>", "max_proc_streams": "3", "analysis_size": [640],
+                                  "three_streams": False, "yuv_4_3": [{"size": [1, 2.5]}, None], "error": "a b<"}},
+                 {"camera_caps": {**caps, "yuv_4_3": [{"size": [960, 720], "fps30": None, "four_streams": None}] * 50}},
+                 {"camera_caps": {**caps, "error": "CameraAccessException", "yuv_4_3": None}}]
+        out = run_node(src + "const run = (cs) => cs.map((c) => cameraCapsText(c));", cases)
+        self.assertEqual(out[0], "level_3 · 동시 처리 3개 · 지금 분석 640x480 · 1280x960(30fps, 넷째 가능) · 1920x1440(30fps, 넷째 불가)")
+        self.assertEqual(out[1:4], [None, "모름", "모름"])
+        self.assertEqual(out[4], "? · 동시 처리 모름 · 지금 분석 모름 · 지금 구성 지원 안 함으로 답함 · ? · ? · 조회 실패(?)")
+        self.assertEqual(out[5].count("960x720(30fps 모름, 넷째 모름)"), 10)
+        self.assertTrue(out[5].endswith("외 40개"))
+        self.assertTrue(out[6].endswith("4:3 크기 모름 · 조회 실패(CameraAccessException)"))
+        self.assertNotIn("777", out[0])                                                   # query_ms 는 보이지 않음
+
+
 if __name__ == "__main__":
     unittest.main()

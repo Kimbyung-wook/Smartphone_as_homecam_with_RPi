@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 import threading
 import time
 from collections import deque
@@ -156,7 +157,59 @@ CAMERA_INFO_KEYS = (
     "call_accept",
     # 공기계 기종(앱 0.3.12부터, 예: "Note8"). 없으면(옛 앱) 웹에 줄을 숨긴다. 화면 이름은 RPi 설정의 name 을 쓴다
     "device_model",
+    # 카메라 능력 진단(앱 다음 판, 지금 렌즈): 하드웨어 수준, 처리 스트림 수, 4:3 YUV 크기와 넷째 스트림 가능 여부.
+    # 관리자 상태에만(손님 GUEST_CAMERA_KEYS·허브 응답에 없음). 로그에는 caps_summary 로 고른 값만(camclient)
+    "camera_caps",
 )
+
+
+# ---- 카메라 능력(camera_caps) 로그 한 줄 ----
+CAPS_LEVELS = {"legacy", "limited", "full", "level_3", "external", "unknown"}
+CAPS_YUV_MAX = 10   # 로그에 적는 4:3 YUV 크기 수(넘으면 개수만)
+
+
+def _caps_int(v, hi: int) -> int | None:
+    return v if type(v) is int and 0 <= v <= hi else None
+
+
+def _caps_bool(v) -> str:
+    return "예" if v is True else "아니오" if v is False else "모름"
+
+
+def caps_summary(caps) -> str | None:
+    """camera_caps 를 로그 한 줄로. 정해진 키만, 숫자·참거짓·아는 이름으로 검증한다(공기계 글자는 그대로 적지 않음).
+    매번 달라질 수 있는 query_ms 는 넣지 않아 같은 능력이면 같은 줄이 된다. dict 가 아니면(null 포함) None"""
+    if not isinstance(caps, dict):
+        return None
+    lv = caps.get("hardware_level")
+    level = lv if isinstance(lv, str) and (lv in CAPS_LEVELS or re.fullmatch(r"[0-9]{1,4}", lv)) else "?"   # 글자가 아니면(목록 등) 비교하지 않는다
+
+    def size(v):
+        if isinstance(v, list) and len(v) == 2 and all(_caps_int(x, 100000) for x in v):
+            return f"{v[0]}x{v[1]}"
+        return None
+    mps = _caps_int(caps.get("max_proc_streams"), 64)
+    parts = [f"수준 {level}", f"처리 스트림 {mps if mps is not None else '모름'}",
+             f"분석 {size(caps.get('analysis_size')) or '모름'}", f"셋 구성 {_caps_bool(caps.get('three_streams'))}"]
+    yuv = caps.get("yuv_4_3")
+    if isinstance(yuv, list):
+        items = []
+        for y in yuv[:CAPS_YUV_MAX]:
+            sz = size(y.get("size")) if isinstance(y, dict) else None
+            if not sz:
+                items.append("?")
+                continue
+            ms = y.get("min_frame_ms")
+            ms = f"{float(ms):.1f}ms" if type(ms) in (int, float) and 0 < ms < 100000 else "?ms"
+            items.append(f"{sz}({ms}, 30fps {_caps_bool(y.get('fps30'))}, 넷째 {_caps_bool(y.get('four_streams'))})")
+        more = f" 외 {len(yuv) - CAPS_YUV_MAX}개" if len(yuv) > CAPS_YUV_MAX else ""
+        parts.append(f"4:3 YUV {len(yuv)}개: {', '.join(items) or '없음'}{more}")
+    else:
+        parts.append("4:3 YUV 모름")
+    err = caps.get("error")
+    if err is not None:
+        parts.append(f"조회 실패 {err if isinstance(err, str) and re.fullmatch(r'[A-Za-z0-9_.$]{1,64}', err) else '?'}")
+    return " · ".join(parts)
 
 
 def call_accepts(link: CameraLink) -> bool:

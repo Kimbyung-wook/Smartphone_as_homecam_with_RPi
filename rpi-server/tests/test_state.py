@@ -2,7 +2,7 @@ import threading
 import time
 import unittest
 
-from homecam.state import CameraLink, CamState, State
+from homecam.state import CameraLink, CamState, State, caps_summary
 
 
 class Clock:
@@ -36,6 +36,45 @@ class BatteryTest(unittest.TestCase):
         cam.update({"battery_pct": 30, "plugged": False})
         clk.t += 16
         self.assertEqual(cam.battery(), (None, None))           # 끊김: 옛 값을 지금 값처럼 보내지 않는다
+
+
+CAPS = {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [640, 480], "three_streams": True,
+        "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": True, "four_streams": True},
+                    {"size": [1920, 1440], "min_frame_ms": 33.33, "fps30": None, "four_streams": False}],
+        "query_ms": 777, "error": None}
+
+
+class CapsSummaryTest(unittest.TestCase):
+    """카메라 능력 로그 한 줄(camera_caps): 정해진 키만 검증해 적고, query_ms 는 넣지 않으며, 목록은 10개까지"""
+
+    def test_normal_and_query_ms(self):
+        line = caps_summary(CAPS)
+        self.assertEqual(line, "수준 level_3 · 처리 스트림 3 · 분석 640x480 · 셋 구성 예 · 4:3 YUV 2개: "
+                               "1280x960(33.3ms, 30fps 예, 넷째 예), 1920x1440(33.3ms, 30fps 모름, 넷째 아니오)")
+        self.assertEqual(caps_summary({**CAPS, "query_ms": 999}), line)            # 조회 시간만 다르면 같은 줄
+        self.assertNotIn("777", line)
+
+    def test_null_and_bad(self):
+        for v in (None, [], "level_3", 3):
+            self.assertIsNone(caps_summary(v))
+        self.assertEqual(caps_summary({}), "수준 ? · 처리 스트림 모름 · 분석 모름 · 셋 구성 모름 · 4:3 YUV 모름")   # 키가 빠진 값
+        bad = caps_summary({"hardware_level": "<script>", "max_proc_streams": True, "analysis_size": [640, "480"],
+                            "three_streams": "yes", "yuv_4_3": [{"size": [1280, 960.5]}, "x", {"size": [10**30, 1]}],
+                            "error": "IllegalState\nlog injection"})
+        self.assertEqual(bad, "수준 ? · 처리 스트림 모름 · 분석 모름 · 셋 구성 모름 · 4:3 YUV 3개: ?, ?, ? · 조회 실패 ?")
+        self.assertEqual(caps_summary({"hardware_level": "17", "error": "CameraAccessException"}).split(" · ")[0], "수준 17")
+        self.assertIn("조회 실패 CameraAccessException", caps_summary({"error": "CameraAccessException"}))
+        for v in ([], {}, [1], 3, True, None):   # 목록·dict 는 set 비교에서 TypeError 가 나던 값
+            self.assertEqual(caps_summary({"hardware_level": v, "max_proc_streams": v, "analysis_size": v, "yuv_4_3": [{"size": v, "min_frame_ms": v}],
+                                           "error": v}).split(" · ")[0], "수준 ?")
+
+    def test_huge_list(self):
+        many = {**CAPS, "yuv_4_3": [{"size": [640 + i, 480], "min_frame_ms": 33.3, "fps30": True, "four_streams": None} for i in range(5000)]}
+        line = caps_summary(many)
+        self.assertIn("4:3 YUV 5000개:", line)
+        self.assertEqual(line.count("넷째 모름"), 10)
+        self.assertTrue(line.endswith(" 외 4990개"))
+        self.assertLess(len(line), 700)
 
 
 class OnlineTagTest(unittest.TestCase):

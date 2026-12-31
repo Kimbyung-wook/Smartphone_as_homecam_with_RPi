@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from .state import call_accepts
+from .state import call_accepts, caps_summary
 
 log = logging.getLogger(__name__)
 
@@ -187,6 +187,7 @@ class CameraEvents:
         # 자동 시작·비정상 종료 기록을 감사 로그에 한 번씩 남기기 위해 마지막으로 남긴 시각(RPi 를 다시 켜면 한 번 더 남음)
         self._seen_auto_start: int | None = None
         self._seen_crash: int | None = None
+        self._caps_logged: str | None = None   # 마지막으로 로그에 적은 카메라 능력 줄(같으면 다시 적지 않음)
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         # 상태 반영 순서: 상태를 덮을 때마다 번호를 올린다(이벤트 스트림 status, 배경 읽기 둘 다). 배경 읽기는 요청 전 번호를
@@ -317,11 +318,22 @@ class CameraEvents:
 
     def _status_changed(self):
         self._audit_app_records(self.state.camera.info)
+        self._log_caps(self.state.camera.info)
         if self.on_status:
             try:
                 self.on_status(dict(self.state.camera.info))
             except Exception:
                 log.exception("공기계 상태 처리 실패")
+
+    def _log_caps(self, info: dict):
+        """카메라 능력(IFC-05 camera_caps)이 처음 오거나 바뀌면 INFO 한 줄(PM 이 관리자 암호 없이 보려는 용도).
+        고른 값만 검증해 적는다(state.caps_summary). null(카메라 꺼짐·아직 조회 전)은 적지 않고 마지막 줄도 지우지 않는다:
+        카메라를 다시 켜도 능력이 같으면 다시 적지 않는다"""
+        line = caps_summary(info.get("camera_caps"))
+        if line is None or line == self._caps_logged:
+            return
+        self._caps_logged = line
+        log.info("공기계%s 카메라 능력: %s", self.cam.label, line)
 
     def _audit_app_records(self, info: dict):
         """IFC-05 last_auto_start·last_crash 가 새로 바뀌었으면 감사 로그에 한 번 남긴다(received_ms·ts_ms 기준)."""

@@ -154,7 +154,13 @@ def applied_size(lens: dict | None, key: str, w: int, h: int) -> tuple[int, int]
     return x["w"], x["h"]
 
 
-BATTERY = [80, True]   # 배터리 잔량·전원 연결(/sim/battery 로 바꿈)
+BATTERY = [80, True]
+# 카메라 능력(IFC-05 camera_caps). OLD_APP 이면 키를 보내지 않는다(옛 앱), None 이면 null(카메라 꺼짐·조회 전)
+OLD_APP = object()
+CAMERA_CAPS = {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [640, 480], "three_streams": True,
+               "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": True, "four_streams": True},
+                           {"size": [1920, 1440], "min_frame_ms": 33.3, "fps30": True, "four_streams": False}],
+               "query_ms": 40, "error": None}   # 배터리 잔량·전원 연결(/sim/battery 로 바꿈)
 UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rotation 이 null 일 때 flat
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
@@ -456,6 +462,9 @@ class FakeCamera:
                 "call_enabled": self.call_enabled, "call_active": self.call_active,
                 **self.night_status(),
                 "camera_running": True,
+                # 카메라 능력(앱 다음 판). query_ms 는 매번 달라지게 둔다(RPi 로그가 되풀이되지 않는지 보려고). CAMERA_CAPS = ... 로 바꿔 시험
+                **({"camera_caps": ({**CAMERA_CAPS, "query_ms": random.randint(20, 80)} if isinstance(CAMERA_CAPS, dict) else CAMERA_CAPS)}
+                   if CAMERA_CAPS is not OLD_APP else {}),
                 "app_version": self.app_version, "build_date": SIM_BUILD_DATE, "device_model": "Sim",
                 **({"start_reason": START_REASON, "last_auto_start": AUTO_START, "last_crash": CRASH}
                    if START_REASON else {}),

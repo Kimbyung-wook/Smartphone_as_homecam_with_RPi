@@ -126,6 +126,35 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "online", "battery", "plugged"})
         self.assertIs(j["rtsp"]["cams"][0]["online"], True)
 
+    def test_camera_caps(self):
+        """카메라 능력(camera_caps): 관리자 상태에만. 손님·허브에 없다. 로그는 처음·바뀔 때만 한 줄(query_ms·null 로 되풀이하지 않음)"""
+        ck = self.login()
+        self.assertTrue(wait_for(lambda: isinstance(self.req("GET", "/api/state", headers=ck)[1]["camera"].get("camera_caps"), dict), 12))
+        a = self.req("GET", "/api/state", headers=ck)[1]["camera"]["camera_caps"]
+        self.assertEqual((a["hardware_level"], a["max_proc_streams"], len(a["yuv_4_3"])), ("level_3", 3, 2))
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertNotIn("camera_caps", json.dumps(g))
+        self.assertNotIn("camera_caps", json.dumps(self.hub()))
+        ev = self.app.events
+        old = ev._caps_logged
+        self.addCleanup(lambda: setattr(ev, "_caps_logged", old))
+        ev._caps_logged = None
+        caps = dict(a)
+        with self.assertLogs("homecam.camclient", level="INFO") as logs:
+            for q in (11, 22, 33):
+                ev._log_caps({"camera_caps": {**caps, "query_ms": q}})          # 조회 시간만 다름: 한 줄
+            ev._log_caps({"camera_caps": None})                                 # 카메라 꺼짐: 적지 않음
+            ev._log_caps({})                                                    # 옛 앱: 적지 않음
+            ev._log_caps({"camera_caps": {**caps, "query_ms": 44}})             # 다시 켜도 같은 능력: 적지 않음
+            ev._log_caps({"camera_caps": {**caps, "max_proc_streams": 2}})       # 바뀜: 한 줄
+            ev._log_caps({"camera_caps": {**caps, "yuv_4_3": [{"size": [9, 9]}] * 100000}})   # 아주 큰 목록
+        lines = [r for r in logs.output if "카메라 능력" in r]
+        self.assertEqual(len(lines), 3, lines)
+        self.assertIn("처리 스트림 3", lines[0]); self.assertIn("처리 스트림 2", lines[1])
+        self.assertTrue(lines[2].endswith("외 99990개"))
+        self.assertLess(max(map(len, lines)), 800)
+        self.assertFalse([r for r in logs.output if "query_ms" in r or "breath" in r])
+
     def test_battery(self):
         """공기계 배터리: 허브 rtsp.cams[]·관리자 cams[] 에만. 손님에게 없음. 잔량은 긴 조회 tag 를 바꾸지 않는다"""
         cam = self.app.state.camera
