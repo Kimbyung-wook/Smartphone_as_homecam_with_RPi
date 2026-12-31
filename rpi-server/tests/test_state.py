@@ -2,7 +2,7 @@ import threading
 import time
 import unittest
 
-from homecam.state import CameraLink, CamState, State, caps_summary
+from homecam.state import CameraLink, CamState, State, caps_summary, hires_summary, noise_summary
 
 
 class Clock:
@@ -42,6 +42,48 @@ CAPS = {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [64
         "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": True, "four_streams": True},
                     {"size": [1920, 1440], "min_frame_ms": 33.33, "fps30": None, "four_streams": False}],
         "query_ms": 777, "error": None}
+
+
+HIRES = {"state": "active", "reason": None, "size": [1440, 1080], "scale": 2.25, "crop": [200, 96, 1040, 888],
+         "remembered": ["960x720:config_failed"], "analysis_fps": 30.0, "lq_fps": 30.0, "scaled_frames": 103,
+         "scale_ms_avg": 2.1, "scale_ms_max": 4.0, "breath_copy_kb": 902.0}
+NOISE = {"source": "scaled", "frames": 100, "cell_diff_avg": 0.62, "cell_diff_p95": 1.9, "level_avg": 0.0}
+# 칸마다 넣어 보는 이상한 값: 글자, 목록, dict, 아주 큰 수, 음수, 참거짓, 무한·NaN, 태그·줄바꿈 글자
+BAD_VALUES = ["level_3", "<b>\n", [1, 2], [[1]], {"a": 1}, 10**30, -1, True, float("inf"), float("nan"), 1e308]
+
+
+class HiresSummaryTest(unittest.TestCase):
+    """분석 출력 키우기·움직임 평상시 로그 한 줄: 검증한 값만, 매번 바뀌는 값은 빼고, 어느 칸에 무엇이 와도 예외가 없다"""
+
+    def test_normal(self):
+        self.assertEqual(hires_summary(HIRES, [1440, 1080]), "상태 active · 크기 1440x1080 · 분석 1440x1080")
+        self.assertEqual(hires_summary({**HIRES, "state": "fallback", "reason": "too_slow", "size": None}, [640, 480]),
+                         "상태 fallback · 까닭 too_slow · 분석 640x480")
+        # fps·시간·장 수·복사 크기·잘라 쓰는 곳이 바뀌어도 같은 줄(되풀이해 적지 않게)
+        moved = {**HIRES, "analysis_fps": 29.1, "lq_fps": 29.9, "scaled_frames": 99, "scale_ms_avg": 3.3, "crop": [0, 0, 1, 1],
+                 "breath_copy_kb": 1.0}
+        self.assertEqual(hires_summary(moved, [1440, 1080]), hires_summary(HIRES, [1440, 1080]))
+        self.assertEqual(noise_summary(NOISE), "출처 scaled · 100장 · 칸 차이 평균 0.62 · 95% 1.9 · 바뀐 칸 0%")
+        for v in (None, [], "off", 3):
+            self.assertIsNone(hires_summary(v))
+            self.assertIsNone(noise_summary(v))
+        huge = noise_summary({k: 10 ** 400 for k in NOISE})   # float 로 못 바꾸는 큰 정수(JSON 으로 올 수 있음)
+        self.assertEqual(huge, "출처 ? · ?장 · 칸 차이 평균 ? · 95% ? · 바뀐 칸 ?%")
+
+    def test_bad_every_field(self):
+        for base, fn in ((HIRES, lambda h: hires_summary(h, [640, 480])), (NOISE, noise_summary)):
+            for k in base:
+                for bad in BAD_VALUES:
+                    with self.subTest(k=k, bad=repr(bad)[:20]):
+                        line = fn({**base, k: bad})
+                        self.assertIsInstance(line, str)
+                        self.assertNotIn("<", line); self.assertNotIn("\n", line); self.assertNotIn("inf", line)
+                        self.assertLess(len(line), 200)
+        for bad in [b for b in BAD_VALUES if b != [1, 2]] + [[1, 2.5], [0, 480], [640]]:   # [1, 2] 는 맞는 크기(1x2)
+            with self.subTest(analysis_size=repr(bad)[:20]):
+                self.assertTrue(hires_summary(HIRES, bad).endswith("분석 ?"))
+        self.assertEqual(hires_summary({"state": "<x>", "reason": ["a"], "size": [1e9, 1]}), "상태 ? · 까닭 ? · 크기 ?")
+        self.assertEqual(hires_summary({"state": "new_state"}), "상태 new_state")    # 모르는 이름은 모양이 맞으면 그대로
 
 
 class CapsSummaryTest(unittest.TestCase):

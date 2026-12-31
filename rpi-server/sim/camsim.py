@@ -101,6 +101,8 @@ CONFIG_FIELDS = {
     "night_source": ("camera", None, None),   # 조도 소스 camera(기본)/sensor
     # 호흡수 추정(참고용): 기본 꺼짐. 영역은 분석 영상(640x480, 회전·반전 전) 기준 [x,y,w,h] 0~1, null 이면 화면 전체
     "breath_enabled": (False, None, None), "breath_roi": (None, None, None),
+    # 분석 출력 키우기(관리자 시험판, 기본 끔). 켬 + 호흡 켬 + 영역 있음이면 active(가짜 값)
+    "breath_hires": (False, None, None),
 }
 BREATH_WARMUP_S = 5.0   # 실제 앱은 최소 15초. 시험이 빨리 끝나게 짧게
 BREATH_STATES = ("WARMUP", "MEASURING", "MOVING", "NO_SIGNAL")
@@ -472,7 +474,28 @@ class FakeCamera:
                 "update_version": (self.update["offer"] or {}).get("version"),
                 "update_error": self.update["error"],
                 **self.breath_status(),
+                **self.hires_status(),
                 **self.lens_status()}
+
+    def hires_status(self) -> dict:
+        """IFC-05 breath_hires·analysis_size·motion_noise(가짜 값). motion_noise 숫자는 조금씩 흔들어
+        RPi 로그가 상태가 바뀔 때와 약 1분에 한 번만 남는지 볼 수 있게 한다"""
+        c = self.config
+        if not c.get("breath_hires"):
+            st = "off"
+        elif c.get("breath_enabled") and c.get("breath_roi"):
+            st = "active"
+        else:
+            st = "standby"
+        big = st == "active"
+        h = {"state": st, "reason": None, "size": [1440, 1080] if big else None, "scale": 2.25 if big else None,
+             "crop": [200, 96, 1040, 888] if big else None, "remembered": [], "analysis_fps": 30.0, "lq_fps": 30.0,
+             "scaled_frames": 103 if big else 0, "scale_ms_avg": 2.1 if big else None, "scale_ms_max": 4.0 if big else None,
+             "breath_copy_kb": 902.0 if big else 300.0}
+        noise = {"source": "scaled" if big else "camera", "frames": 100,
+                 "cell_diff_avg": round(0.6 + random.random() * 0.1, 2), "cell_diff_p95": round(1.8 + random.random() * 0.2, 2),
+                 "level_avg": 0.0}
+        return {"breath_hires": h, "analysis_size": [1440, 1080] if big else [640, 480], "motion_noise": noise}
 
     def lens_status(self) -> dict:
         want = self.config.get("lens_id", "")

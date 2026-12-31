@@ -68,6 +68,8 @@ section.tab.on { display: block; }
   transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
+/* 진짜 전체 화면(시험용): RPi가 영상 자체에 회전·반전을 넣어 보낸다(app.js nat). CSS 로는 돌리지 않는다 */
+.rotatable.nat-rot > video.rot-target { transform: translate(-50%, -50%); width: 100cqw; height: 100cqh; }
 /* 90°·270° 전체 보기: app.js canvasView 가 돌린 영상을 그려 video 위에 덮는다. 누르기는 밑의 video·틀로 간다 */
 .player canvas.rot-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none;
   pointer-events: none; background: #000; }

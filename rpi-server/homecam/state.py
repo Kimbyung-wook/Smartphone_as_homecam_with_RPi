@@ -160,6 +160,9 @@ CAMERA_INFO_KEYS = (
     # 카메라 능력 진단(앱 다음 판, 지금 렌즈): 하드웨어 수준, 처리 스트림 수, 4:3 YUV 크기와 넷째 스트림 가능 여부.
     # 관리자 상태에만(손님 GUEST_CAMERA_KEYS·허브 응답에 없음). 로그에는 caps_summary 로 고른 값만(camclient)
     "camera_caps",
+    # 분석 출력 키우기(IFC-05 breath_hires, 관리자 시험판)의 상태, 지금 분석 출력 크기, 움직임 감지 평상시 수준.
+    # 관리자 상태에만(손님·허브에 없음). 로그에는 hires_summary·noise_summary 로 고른 값만(camclient)
+    "breath_hires", "analysis_size", "motion_noise",
 )
 
 
@@ -174,6 +177,56 @@ def _caps_int(v, hi: int) -> int | None:
 
 def _caps_bool(v) -> str:
     return "예" if v is True else "아니오" if v is False else "모름"
+
+
+# ---- 분석 출력 키우기(breath_hires)·움직임 감지 평상시 수준(motion_noise) 로그 한 줄 ----
+HIRES_STATES = {"off", "standby", "active", "scaled", "fallback"}
+_NAME = re.compile(r"[a-z_]{1,32}")
+
+
+def _name(v) -> str:
+    """아는 모양(영문 소문자·_ 32자 이하)의 이름만 그대로, 아니면 "?". 글자가 아니면(목록·dict) 비교하지 않는다"""
+    return v if isinstance(v, str) and _NAME.fullmatch(v) else "?"
+
+
+def _num(v, hi: float, nd: int = 1) -> str | None:
+    """참거짓이 아닌 유한한 숫자이고 0~hi 이면 소수 nd 자리 글자, 아니면 None"""
+    # 범위 비교만으로 nan·inf 도 걸러진다. math.isfinite 는 아주 큰 정수에서 OverflowError 를 낸다
+    if type(v) not in (int, float) or not 0 <= v <= hi:
+        return None
+    return f"{round(float(v), nd):g}" if nd else str(int(v))
+
+
+def _size(v) -> str | None:
+    if isinstance(v, list) and len(v) == 2 and all(type(x) is int and 0 < x <= 100000 for x in v):
+        return f"{v[0]}x{v[1]}"
+    return None
+
+
+def hires_summary(h, analysis_size=None) -> str | None:
+    """breath_hires 를 로그 한 줄로: 상태·까닭·큰 출력 크기·지금 분석 크기만(검증한 값). 매번 바뀌는 fps·시간·장 수는 넣지 않아
+    같은 상태면 같은 줄이 된다. dict 가 아니면(null = 카메라 꺼짐, 옛 앱) None"""
+    if not isinstance(h, dict):
+        return None
+    st = h.get("state")
+    parts = [f"상태 {st if isinstance(st, str) and st in HIRES_STATES else _name(st)}"]
+    if h.get("reason") is not None:
+        parts.append(f"까닭 {_name(h.get('reason'))}")
+    if h.get("size") is not None:
+        parts.append(f"크기 {_size(h.get('size')) or '?'}")
+    if analysis_size is not None:
+        parts.append(f"분석 {_size(analysis_size) or '?'}")
+    return " · ".join(parts)
+
+
+def noise_summary(m) -> str | None:
+    """motion_noise 를 로그 한 줄로(검증한 숫자만). dict 가 아니면 None"""
+    if not isinstance(m, dict):
+        return None
+    src = m.get("source")
+    q = lambda k, hi, nd=2: _num(m.get(k), hi, nd) or "?"
+    return (f"출처 {src if src in ('camera', 'scaled') else '?'} · {q('frames', 100000, 0)}장 · 칸 차이 평균 {q('cell_diff_avg', 255)}"
+            f" · 95% {q('cell_diff_p95', 255)} · 바뀐 칸 {q('level_avg', 100)}%")
 
 
 def caps_summary(caps) -> str | None:
