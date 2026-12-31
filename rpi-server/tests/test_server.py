@@ -1427,6 +1427,28 @@ class BreathTest(unittest.TestCase):
         self.app.events.handle("breath", json.dumps({"ts_ms": 1, "state": "MEASURING", "bpm": 999}))
         self.assertEqual(self.req("GET", "/api/state", headers=self.login())[1]["breath"]["bpm"], 33.0)
 
+    def test_eval_diag_admin_only(self):
+        """판정 단계 진단(breath_diag 의 step_by·evals·eval_by·restart_by·last_eval): 관리자 상태에만. 손님 응답·로그·감사 기록에 없다"""
+        ck = self.login()
+        st = lambda: self.req("GET", "/api/state", headers=ck)[1]
+        keys = {"step_by", "evals", "eval_by", "restart_by", "last_eval"}
+        try:
+            with self.assertLogs("homecam", level="DEBUG") as logs:
+                self.assertEqual(self.req("PUT", "/api/config", {"breath_enabled": True}, headers=ck)[0], 200)
+                self.assertTrue(wait_for(lambda: keys <= set((st()["camera"].get("breath_diag") or {})), 12))
+                d = st()["camera"]["breath_diag"]
+                self.assertEqual(d["last_eval"]["group"], 18)
+                g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+                gc = self.req("GET", "/api/cams", headers=self.login_guest())[1]
+            blob = json.dumps(g) + json.dumps(gc)
+            for k in keys | {"breath_diag", "group_amp_px", "peak_ratio"}:
+                self.assertNotIn(k, blob)                                                 # 손님 응답
+                self.assertFalse([r for r in logs.output if k in r], k)                   # 로그
+                self.assertFalse([x for x in self.app.audit.recent(500) if k in json.dumps(x)], k)   # 감사 기록(디스크에 남는 것)
+            self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "breath" in k or k in keys])
+        finally:
+            self.req("PUT", "/api/config", {"breath_enabled": False}, headers=ck)
+
     def test_camsim_flow(self):
         """켜기 → WARMUP → MEASURING(bpm·물결·화살표) → 상태 바뀜 → 끊김 OFFLINE → 끄기 OFF. 처리 시간 값도 관리자 상태에"""
         ck = self.login()

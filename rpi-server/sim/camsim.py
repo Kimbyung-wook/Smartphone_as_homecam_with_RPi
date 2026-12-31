@@ -395,7 +395,20 @@ class FakeCamera:
                                 "common_px_max": 0.05, "limit": 9, "fps": 30.0, "bucket_frames_avg": 3.0,
                                 "luma_avg": 118.4, "luma_min": 96.2,
                                 "moving_by": {"moved": 0, "lost": 0, "common": 0, "few_points": 0,
-                                              "detector": 5 if st == "MOVING" else 0}} if on else None,
+                                              "detector": 5 if st == "MOVING" else 0},
+                                # 판정 단계 진단(IFC-05, 앱 다음 판). 값은 문서 예를 본뜬 가짜
+                                "step_by": {"collecting": 0, "few_features": 0, "too_dark": 0, "unstable_features": 0,
+                                            "moving": 100 if st == "MOVING" else 0},
+                                "evals": 0 if st == "MOVING" else 10,
+                                "eval_by": {"measuring": 10 if st == "MEASURING" else 0, "confirming": 0,
+                                            "irregular": 0 if st == "MEASURING" else 10},
+                                "restart_by": {"motion": 3 if st == "MOVING" else 0, "stale": 0, "lost_at_start": 0, "few_points": 0},
+                                "last_eval": None if st == "MOVING" else {
+                                    "reason": "measuring" if st == "MEASURING" else "irregular", "valid_points": 280,
+                                    "amp_points": 120, "ratio_points": 30, "amp_max_px": 0.41, "amp_median_px": 0.05,
+                                    "group": 18, "group_amp_px": 0.12, "peak_ratio": 0.48, "peak_at_edge": False,
+                                    "autocorr": 0.31, "explained": 0.72, "excluded": 0, "recent_share": None,
+                                    "back_px": None, "outside_share": None, "ref_avg": 0.93, "still_amp_px": 0.04}} if on else None,
                 "breath_view": {"lq": [0, -0.0625, 1, 1.125], "hq": [0, -0.1667, 1, 1.3333]},
                 "stream_fov": {"analysis": [0, 0, 1, 1], "lq": [0, 0.0556, 1, 0.8889], "hq": [0, 0.125, 1, 0.75]}}
 

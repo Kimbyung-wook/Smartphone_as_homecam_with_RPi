@@ -399,13 +399,39 @@ class CanvasViewTest(unittest.TestCase):
 
     def test_full_diag(self):
         s = app_src()
-        self.assertIn("const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 24;", s)
+        self.assertIn("const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 12, FULL_DIAG_MARKS = 16, FULL_DIAG_CHARS = 5500;", s)
         self.assertIn("if (key === last || ev.length >= FULL_DIAG_EVENTS) return;", s)                      # 바뀐 것만
         self.assertIn("if (full && !this.wasFull) fullDiag.start();", s)
         m = re.search(r"const fullDiag = \{.*?^\};", s, re.S | re.M)
         self.assertNotIn("location", m.group(0))                                                              # 주소 안 담음
         self.assertNotIn("camSel", m.group(0))                                                                # 기기 이름 안 담음
+        # 1초 표본: 누적 그리기·rVFC(hide 로 안 지움), 밝기는 8×8 숫자만(그림·dataURL 을 보내지 않음), 로그 한도 안
+        self.assertIn("if (++n % 4 === 0) smp.push(this.sample());", m.group(0))
+        self.assertIn("while (data.length > FULL_DIAG_CHARS && ev.length) { ev.pop();", m.group(0))
+        self.assertNotIn("toDataURL", s)
+        self.assertNotIn("toBlob", s)
+        luma = re.search(r"^function luma8\(src\) \{.*?^\}\n", s, re.S | re.M).group(0)
+        self.assertIn("x.drawImage(src, 0, 0, 8, 8);", luma)
+        cv = re.search(r"^const canvasView = \{.*?^\};", s, re.S | re.M).group(0)
+        hide = re.search(r"  hide\(\) \{.*?\n  \},", cv, re.S).group(0)
+        self.assertNotIn("total", hide)                                                                       # 누적 값은 그대로
+        self.assertIn("this.total++;", cv)
+        self.assertIn("this.pending = false; this.rv++;", cv)
+        # 서버 로그 한 줄 한도보다 작게 자른다
+        srv = (WEB.parent / "server.py").read_text(encoding="utf-8")
+        lim = int(re.search(r"^DIAG_LOG_CHARS = (\d+)", srv, re.M).group(1))
+        self.assertLess(5500, lim)
 
+    def test_full_mode_trial(self):
+        """돌린 영상(90°·270°) 전체 보기는 화면 덮기 + canvas 없음(0.3.32 탭 까만 화면). 가로 영상은 진짜 전체 화면.
+        옛 방식은 시험 값 ?fullmode=real·real-nocanvas 로만"""
+        s = app_src()
+        self.assertIn('if (viewRot.side && fullMode.side === "pseudo") return this.enterPseudo();', s)
+        self.assertIn('return { side: "pseudo", canvas: false, name: null };', s)
+        self.assertIn('if (v === "real") return { side: "real", canvas: true, name: v };', s)
+        self.assertIn("&& bigView.isReal() && fullMode.canvas;", s)                       # 화면 덮기에서는 canvas 를 안 씀
+        self.assertIn("if (bigView.isFull()) { bigView.reconcile(); bigView.lockOrientation(); }", s)   # 전체 보기 중 회전
+        self.assertNotIn("docFull", s)
 
 @unittest.skipUnless(NODE, "node 가 없음")
 class SettingsOptionTextTest(unittest.TestCase):
@@ -467,6 +493,61 @@ function run() {
         self.assertEqual(out["source"], [["camera", "카메라로 잰 밝기 (기본)"], ["sensor", "내장 조도 센서"]])
         self.assertEqual(out["unknown"], "새값 (지금)")
         self.assertIn("input = strSelect(b, settingsData[b.str]);", src)   # 설정 폼이 이 함수를 쓴다
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathEvalTextTest(unittest.TestCase):
+    """상태 탭 "호흡 판정 진단"(IFC-05 breath_diag 판정 단계): 0·숫자 아님·이상한 키는 빼고, 옛 앱이면 줄을 숨기고, 호흡수·주파수는 없다"""
+
+    def run_cases(self, cases):
+        s = app_src()
+        parts = [re.search(p, s, re.S | re.M).group(0) for p in (
+            r"^const BREATH_EVAL_NAME = \{.*?^\};\n", r"^const BREATH_RESTART_NAME = .*?;\n", r"^function breathEvalText\(c\) \{.*?^\}\n")]
+        return run_node("".join(parts) + "const run = (cs) => cs.map((c) => breathEvalText(c));", cases)
+
+    def test_texts(self):
+        full = {"breath_enabled": True, "breath_diag": {
+            "steps": 100, "step_by": {"collecting": 0, "moving": 40, "too_dark": "x", "새키": 3, "<b>": 2},
+            "evals": 10, "eval_by": {"irregular": 7, "no_periodic_motion": 3, "measuring": 0, "future_reason": 1},
+            "restart_by": {"motion": 2, "stale": 0},
+            "last_eval": {"reason": "irregular", "group": 18, "group_amp_px": 0.123, "peak_ratio": 0.48, "autocorr": None,
+                          "explained": "0.7", "excluded": 0, "amp_points": 120, "ratio_points": 30, "ref_avg": 0.93,
+                          "bpm": 30, "freq_hz": 0.5}}}
+        old = {"breath_enabled": True, "breath_diag": {"steps": 100, "moving_by": {"moved": 1}}}
+        out = self.run_cases([full, old, {"breath_enabled": False, "breath_diag": full["breath_diag"]},
+                              {"breath_enabled": True, "breath_diag": {"evals": 0, "last_eval": None}},
+                              {"breath_enabled": True, "breath_diag": {"evals": 3, "eval_by": [1, 2], "last_eval": {"reason": "<x>"}}}])
+        t = out[0]
+        self.assertTrue(t.startswith("판정 10회 · 결과: 불규칙 7 · 주기 없음 3 · future_reason 1 · 판정 전 멈춤: 움직임 40 · 다시 고름: 뒤척임·흔들림 2"), t)
+        self.assertIn("마지막 판정: 불규칙 · 무리 18점 진폭 0.12px · 봉우리 비율 0.48 · 자기상관 - · 주성분 몫 - · 뺀 무리 0 · "
+                      "진폭 점 120 · 비율 점 30 · 기준 맞음 0.93", t)
+        for bad in ("측정 0", "모으는 중", "너무 어두움", "새키", "<b>", "기준 영상", "30회/분", "0.5", "bpm", "freq"):
+            self.assertNotIn(bad, t)
+        self.assertEqual(out[1:3], [None, None])                                 # 옛 앱, 꺼짐
+        self.assertEqual(out[3], "판정 0회 · 마지막 판정 없음")
+        self.assertEqual(out[4], "판정 3회 · 마지막 판정: - · 무리 -점 진폭 -px · 봉우리 비율 - · 자기상관 - · 주성분 몫 - · 뺀 무리 - · "
+                                 "진폭 점 - · 비율 점 - · 기준 맞음 -")
+
+
+class LivePauseTest(unittest.TestCase):
+    """실시간 정지/재개: 받기를 실제로 끊고(붙지 않음), 다시 붙이는 모든 길(가렸다 돌아오기·화질·공기계·격자)이 정지를 따른다.
+    기억하지 않는다(새로 고침하면 재생). 정지 중에는 호흡 숫자·점과 초점 고르기를 숨긴다"""
+
+    def test_rules(self):
+        s = app_src()
+        lp = re.search(r"^const livePause = \{.*?^\};", s, re.S | re.M).group(0)
+        self.assertNotIn("localStorage", lp)                                             # 기억하지 않음
+        live = re.search(r"  async live\(\) \{.*?\n  \},", s, re.S).group(0)
+        self.assertIn("this.stopLive();", live.split("if (livePause.on)")[0])            # 끊은 뒤에 정지 확인
+        self.assertIn("return;\n    }\n    livePause.render();\n    this.setLabel(", live)  # 정지 중이면 붙지 않음
+        cell = re.search(r"  async start\(\) \{\n    this.stop\(\);\n    if \(livePause.on\).*?\n", s, re.S)
+        self.assertIsNotNone(cell)                                                       # 격자 칸도
+        self.assertIn('player.mode !== "live" || livePause.on) return null;', s)        # 호흡 숫자·점
+        self.assertIn("&& !call.pc && !livePause.on;", s)                                # 초점 고르기
+        self.assertIn('this.setLabel("영상 정지됨", false);', s)                          # "실시간"·"영상 멈춤"과 다른 글자
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertLess(html.index('id="video"'), html.index('id="paused"'))
+        self.assertLess(html.index('id="paused"'), html.index('id="label"'))             # 표시·배지·버튼은 안내 위에
 
 
 if __name__ == "__main__":

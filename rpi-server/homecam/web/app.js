@@ -376,6 +376,33 @@ const liveBeat = {
     setText($("label-clock"), live && this.watch?.lastWall && s !== "wait" ? fmtTime(this.watch.lastWall) : "");
   },
 };
+// 실시간 영상 정지/재개(이 화면만, 기억하지 않음: 새로 고침하면 재생). 정지는 영상 받기를 실제로 끊는다(video.pause 가 아님).
+// player.live()·LiveCell.start() 가 정지 중이면 붙지 않으므로, 창을 가렸다 돌아오기·화질·공기계 바꾸기·통화 뒤·격자 오가기에도 정지가 남는다.
+// 다른 시청자·녹화·감지·SmartThings 영상은 RPi 쪽 일이라 상관없다(마지막 시청자면 RPi 중계도 쉰다)
+const livePause = {
+  on: false,
+  set(on) {
+    if (on === this.on) return;
+    this.on = on;
+    diag.add("pause", { on });
+    if (grid.on) { for (const c of grid.cells.values()) c.start(); }
+    else if (player.mode === "live" && !call.pc) player.live();
+    this.render();
+  },
+  render() {
+    const live = player.mode === "live", b = $("btn-pause");
+    b.hidden = !live;   // 녹화 재생에는 브라우저의 재생 버튼을 쓴다
+    b.setAttribute("aria-pressed", String(this.on));
+    const t = this.on ? "실시간 영상 재개" : "실시간 영상 정지";
+    b.title = t; b.setAttribute("aria-label", t);
+    $("paused").hidden = !(this.on && live);
+    $("grid-bar").hidden = !grid.on;
+    $("grid-paused").hidden = !this.on;
+    const g = $("grid-pause");
+    g.textContent = this.on ? "모두 재개" : "모두 정지";
+    g.setAttribute("aria-pressed", String(this.on));
+  },
+};
 const player = {
   mode: "live",         // live | lq | hq
   liveQ: (() => { try { return localStorage.getItem("homecam.q") === "hq" ? "hq" : "lq"; } catch (_) { return "lq"; } })(),
@@ -408,6 +435,14 @@ const player = {
     this.mode = "live"; this.seg = null; this.ev = null;
     video.removeAttribute("src"); video.load();
     liveBeat.reset();   // 새로 연결: 첫 프레임까지 회색
+    if (livePause.on) {   // 정지 중: 붙지 않는다. 화질 버튼은 남겨 정지한 채 바꿀 수 있게
+      this.setLabel("영상 정지됨", false); this.setMsg("");
+      $("quality").hidden = false;
+      timeline.followNow();
+      livePause.render(); breathView.tick();
+      return;
+    }
+    livePause.render();
     this.setLabel(this.liveQ === "hq" ? "실시간 · 고화질" : "실시간", true); this.setMsg("연결 중…");
     timeline.followNow();
     return this.liveFmp4();
@@ -615,6 +650,7 @@ const player = {
     const sec = Math.max(0, (atMs - seg.start_ms) / 1000);
     const same = this.mode === "lq" && this.seg && this.seg.id === seg.id && !this.onMeta && video.readyState >= 1;
     this.mode = "lq"; this.seg = seg; this.ev = null;
+    livePause.render();   // 녹화 재생: 정지 버튼·안내를 걷는다(정지 상태는 실시간으로 돌아오면 그대로)
     if (same) {   // 같은 파일 안: 다시 받지 않고 그 자리로 옮긴다
       this.seekTo(sec);
       video.play().catch(() => {});
@@ -628,6 +664,7 @@ const player = {
     clearTimeout(timeline.settleTimer);   // 타임라인에서 고른 자리를 기다리던 재생은 버린다
     if (!ev.hq_id) { this.setMsg("이 이벤트에는 고화질 녹화가 없습니다"); return; }
     this.mode = "hq"; this.ev = ev; this.seg = null;
+    livePause.render();   // 녹화 재생: 정지 버튼·안내를 걷는다(정지 상태는 실시간으로 돌아오면 그대로)
     this.setLabel(`이벤트 · 고화질 · ${fmtDay(ev.start_ms)} ${fmtTime(ev.start_ms, false)}`);
     timeline.jump(ev.start_ms);
     this.playFile(camSel.url(`/api/media/${encodeURIComponent(ev.hq_id)}`), 0);
@@ -726,6 +763,11 @@ $("unmute").addEventListener("click", () => {
   video.play().catch(() => {});
 });
 $("go-live").addEventListener("click", () => { clearTimeout(timeline.settleTimer); timeline.hold = false; player.live(); });
+$("btn-pause").addEventListener("click", (e) => { e.stopPropagation(); livePause.set(!livePause.on); });
+$("btn-pause").addEventListener("dblclick", (e) => e.stopPropagation());   // 영상 두 번 누르기(전체 보기)로 가지 않게
+$("paused-resume").addEventListener("click", (e) => { e.stopPropagation(); livePause.set(false); });
+$("paused-resume").addEventListener("dblclick", (e) => e.stopPropagation());
+$("grid-pause").addEventListener("click", () => livePause.set(!livePause.on));
 $("quality").addEventListener("click", () => {
   player.liveQ = player.liveQ === "lq" ? "hq" : "lq";
   try { localStorage.setItem("homecam.q", player.liveQ); } catch (_) { /* 기억 못 해도 동작 */ }
@@ -1536,6 +1578,7 @@ function renderStatus(s, sys) {
       ["고화질 이벤트 녹화", `${yesno(c.hq_enabled, "켜짐", "꺼짐")}${c.hq_recording ? " · 지금 녹화 중" : ""}`],
       opt("호흡수 추정 처리", breathLoadText(c)),
       opt("호흡 움직임 진단", breathDiagText(c)),
+      opt("호흡 판정 진단", breathEvalText(c)),
       // 형식이 틀려 버린 호흡 메시지 수(RPi 가 켜진 뒤, 고른 공기계). 0이면 숨김
       opt("호흡 메시지 버림", Number.isInteger(s.breath_dropped) && s.breath_dropped > 0 ? `${s.breath_dropped}번(형식이 틀림)` : null),
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
@@ -1649,6 +1692,42 @@ function breathDiagText(c) {
     + `공통 이동 최대 ${n("common_px_max")}px · 기준 ${n("limit")} · `
     + `${n("fps")}fps · 묶음당 ${n("bucket_frames_avg")}프레임 · 밝기 평균 ${n("luma_avg")} 최저 ${n("luma_min")} · `
     + `까닭: 움직임 ${b("moved")} · 놓침 ${b("lost")} · 공통 ${b("common")} · 점 부족 ${b("few_points")} · 움직임 감지 ${b("detector")}`;
+}
+// 호흡 판정 단계(IFC-05 breath_diag 의 step_by·evals·eval_by·restart_by·last_eval, 앱 다음 판, 앞 10초): 왜 숫자가 안 나오는지.
+// 호흡수·주파수는 넣지 않는다. 0인 까닭은 뺀다. 모르는 까닭은 영문 소문자 이름만 그대로(그 밖의 키·숫자가 아닌 값은 버림).
+// 옛 앱(이 필드가 하나도 없음)이면 줄을 숨긴다
+const BREATH_EVAL_NAME = {
+  measuring: "측정", confirming: "확인 중", collecting: "모으는 중", few_features: "점 부족", moving: "움직임",
+  no_periodic_motion: "주기 없음", incoherent: "점마다 따로 움직임", irregular: "불규칙", signal_faded: "신호 약해짐",
+  background_same_rhythm: "배경도 같은 리듬", unstable_features: "점 흔들림(잡음)", too_dark: "너무 어두움",
+  no_reference: "흔들림 기준 부족", invalid_value: "계산 오류",
+};
+const BREATH_RESTART_NAME = { motion: "뒤척임·흔들림", stale: "기준 영상 낡음", lost_at_start: "처음부터 놓침", few_points: "점 부족" };
+function breathEvalText(c) {
+  const d = c.breath_diag;
+  if (c.breath_enabled !== true || !d || typeof d !== "object" || Array.isArray(d)) return null;
+  if (!["step_by", "evals", "eval_by", "restart_by", "last_eval"].some((k) => k in d)) return null;   // 옛 앱
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? +v.toFixed(2) : null);
+  const name = (k, names) => names[k] || (/^[a-z_]{1,32}$/.test(k) ? k : null);
+  const counts = (o, names) => {
+    if (!o || typeof o !== "object" || Array.isArray(o)) return "";
+    return Object.keys(o).map((k) => [name(k, names), num(o[k])]).filter(([n, v]) => n && v)   // 0·숫자 아님·이상한 키는 뺀다
+      .map(([n, v]) => `${n} ${v}`).join(" · ");
+  };
+  const t = [];
+  t.push(`판정 ${num(d.evals) ?? "-"}회`);
+  const e = counts(d.eval_by, BREATH_EVAL_NAME); if (e) t.push(`결과: ${e}`);
+  const st = counts(d.step_by, BREATH_EVAL_NAME); if (st) t.push(`판정 전 멈춤: ${st}`);
+  const r = counts(d.restart_by, BREATH_RESTART_NAME); if (r) t.push(`다시 고름: ${r}`);
+  const l = d.last_eval;
+  if (l && typeof l === "object" && !Array.isArray(l)) {
+    const v = (k) => num(l[k]) ?? "-";
+    const why = typeof l.reason === "string" ? name(l.reason, BREATH_EVAL_NAME) : null;
+    t.push(`마지막 판정: ${why || "-"} · 무리 ${v("group")}점 진폭 ${v("group_amp_px")}px · 봉우리 비율 ${v("peak_ratio")} · `
+      + `자기상관 ${v("autocorr")} · 주성분 몫 ${v("explained")} · 뺀 무리 ${v("excluded")} · `
+      + `진폭 점 ${v("amp_points")} · 비율 점 ${v("ratio_points")} · 기준 맞음 ${v("ref_avg")}`);
+  } else if ("last_eval" in d) t.push("마지막 판정 없음");
+  return t.join(" · ");
 }
 function hubPollText(s) {
   if (s == null) return "아직 없음";
@@ -2385,6 +2464,7 @@ function fitVideo(box, v, rot) {
 const fitAll = () => { fitVideo(playerEl, video, viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); canvasView.update(); };
 
 // ---------------- 90°·270° 전체 보기: canvas 로 그리기 ----------------
+// 0.3.33 부터 기본으로는 쓰지 않는다(돌린 영상 전체 보기는 화면 덮기 + CSS 회전, bigView 위 fullMode 설명). 시험 값 ?fullmode=real 일 때만.
 // 사용자 보고(0.3.24): 눕힌 스마트폰에서 세로 영상 전체 보기 → 처음엔 맞다가 몇 초 뒤 영상만 다시 늘어나거나 돌아감(웹 글자·버튼은 그대로).
 // 상자 크기를 바꾸는 경로는 웹에 없어, 브라우저가 전체 화면 영상을 따로(하드웨어 오버레이 등) 그리면서
 // CSS 회전·반전을 제대로 따르지 않는 것으로 짐작한다(확인 안 됨. fullDiag 로 가른다).
@@ -2402,11 +2482,13 @@ function canvasSize(W, H, vw, vh, dpr) {
   if (dw * k > vh) k = vh / dw;   // 돌린 프레임 가로(vh)보다 크게 만들 까닭이 없다
   return { dw, dh, cw: Math.max(1, Math.round(dw * k)), ch: Math.max(1, Math.round(dh * k)) };
 }
+// total·rv·hides: 진단용 누적 값(hide 로 지우지 않음). draws 는 첫 프레임 뒤에 canvas 를 보이기 위한 값이라 새 영상마다 0
 const canvasView = {
-  el: null, ctx: null, on: false, draws: 0, broken: false, pending: false, meta: null,
+  el: null, ctx: null, on: false, draws: 0, broken: false, pending: false, meta: null, total: 0, rv: 0, hides: 0,
   want() {
     return !this.broken && typeof video.requestVideoFrameCallback === "function"
-      && bigView.isFull() && viewRot.side && video.videoWidth > 0 && video.videoHeight > 0;
+      && bigView.isFull() && viewRot.side && video.videoWidth > 0 && video.videoHeight > 0
+      && bigView.isReal() && fullMode.canvas;   // 진짜 전체 화면(시험 값 ?fullmode=real)에서만. 화면 덮기는 CSS 회전 그대로
   },
   update() {
     if (!this.want()) { if (this.on) this.stop(); return; }
@@ -2416,6 +2498,7 @@ const canvasView = {
       video.after(this.el);
       this.ctx = this.el.getContext("2d", { alpha: false });
       if (!this.ctx) { this.broken = true; this.el.remove(); this.el = null; return; }
+      for (const k of ["contextlost", "contextrestored"]) this.el.addEventListener(k, () => fullDiag.mark(k));
     }
     const z = canvasSize(video.offsetWidth, video.offsetHeight, video.videoWidth, video.videoHeight, window.devicePixelRatio);
     if (!z) return;
@@ -2429,7 +2512,7 @@ const canvasView = {
     if (!this.on || this.pending) return;
     this.pending = true;
     video.requestVideoFrameCallback((now, m) => {
-      this.pending = false;
+      this.pending = false; this.rv++;
       if (m) this.meta = [m.width, m.height];
       this.draw(); this.arm();
     });
@@ -2446,12 +2529,17 @@ const canvasView = {
       x.scale(viewRot.fx, viewRot.fy);
       x.rotate((viewRot.rot * Math.PI) / 180);
       x.drawImage(video, (-vw * s) / 2, (-vh * s) / 2, vw * s, vh * s);
+      this.total++;
       if (++this.draws === 1) c.classList.add("on");
     } catch (e) {
       this.broken = true; diag.add("canvas-fail", { name: e && e.name }); this.stop();
     }
   },
-  hide() { if (this.el) this.el.classList.remove("on"); this.draws = 0; },   // 새 영상: 첫 프레임까지 video 를 보인다
+  hide() {
+    if (this.el && this.el.classList.contains("on")) { this.hides++; fullDiag.mark("hide"); }
+    if (this.el) this.el.classList.remove("on");
+    this.draws = 0;
+  },   // 새 영상: 첫 프레임까지 video 를 보인다
   stop() { this.on = false; this.hide(); },
 };
 video.addEventListener("emptied", () => canvasView.hide());
@@ -2459,9 +2547,49 @@ video.addEventListener("emptied", () => canvasView.hide());
 // ---------------- 전체 보기 진단(웹 진단 stage "full") ----------------
 // 전체 보기에 들어간 뒤 FULL_DIAG_S 초 동안 화면 배치가 바뀐 때만 적어 한 번 보낸다(페이지마다 FULL_DIAG_MAX 번).
 // 상자 값이 그대로인데 늘어나 보이면 브라우저가 그리는 쪽 문제로 가를 수 있다. 주소·비밀값·기기 이름은 담지 않는다
-const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 24;
+// 1초마다 표본(s)도 남긴다(0.3.32 사용자 보고: 갤럭시 탭에서 돌린 전체 보기가 3~5초 뒤 까맣게 됨). 한 표본은 배열
+// [t, canvas 누적 그리기, canvas 쪽 rVFC 누적, currentTime, readyState, paused(1/0), canvas 보임(1/0),
+//  canvas 밝기 [평균, 최대], video 밝기 [평균, 최대], 디코딩 프레임 누적, 버린 프레임 누적, 화면 보임(1/0)]
+// 밝기: 8×8 로 줄여 읽은 값(0~255, 숫자만. 그림은 보내지 않음). canvas 쪽은 canvas 에 실제로 그려진 값,
+// video 쪽은 canvas 를 거치지 않고 video 에서 바로 읽은 값. 못 읽으면 오류 이름, canvas 를 안 쓰면 null.
+// 둘 다 브라우저가 화면에 실제로 낸 그림(오버레이 포함)은 아니다. m: video waiting·stalled·error, canvas contextlost·contextrestored·hide
+// 로그 한 줄 한도(서버 DIAG_LOG_CHARS 6000자) 안에 들게 s·m 을 앞에 두고, 넘치면 배치 기록(ev)을 뒤에서부터 덜어 낸다
+const FULL_DIAG_S = 15, FULL_DIAG_MAX = 3, FULL_DIAG_EVENTS = 12, FULL_DIAG_MARKS = 16, FULL_DIAG_CHARS = 5500;
+const lumaPad = { c: null, x: null };
+function luma8(src) {
+  try {
+    if (!lumaPad.c) {
+      lumaPad.c = Object.assign(document.createElement("canvas"), { width: 8, height: 8 });
+      lumaPad.x = lumaPad.c.getContext("2d", { willReadFrequently: true });
+    }
+    const x = lumaPad.x;
+    x.clearRect(0, 0, 8, 8);
+    x.drawImage(src, 0, 0, 8, 8);
+    const d = x.getImageData(0, 0, 8, 8).data;
+    let sum = 0, max = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sum += y; if (y > max) max = y;
+    }
+    return [Math.round(sum / 64), Math.round(max)];
+  } catch (e) {
+    return (e && e.name) || "err";
+  }
+}
 const fullDiag = {
-  sent: 0, running: false,
+  sent: 0, running: false, marks: null, t0: 0,
+  mark(k) {
+    if (this.running && this.marks.length < FULL_DIAG_MARKS) this.marks.push([+((performance.now() - this.t0) / 1000).toFixed(2), k]);
+  },
+  sample() {
+    const q = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
+    const cvOn = !!(canvasView.el && canvasView.el.classList.contains("on"));
+    return [+((performance.now() - this.t0) / 1000).toFixed(1), canvasView.total, canvasView.rv, +video.currentTime.toFixed(2),
+      video.readyState, video.paused ? 1 : 0, cvOn ? 1 : 0,
+      canvasView.on && canvasView.el ? luma8(canvasView.el) : null,
+      video.readyState >= 2 ? luma8(video) : null,
+      q ? q.totalVideoFrames : null, q ? q.droppedVideoFrames : null, document.visibilityState === "visible" ? 1 : 0];
+  },
   snap() {
     const r = (el) => { if (!el) return 0; const b = el.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
     const real = (document.fullscreenElement || document.webkitFullscreenElement) === playerEl;
@@ -2476,8 +2604,9 @@ const fullDiag = {
   },
   start() {
     if (this.running || this.sent >= FULL_DIAG_MAX) return;
-    this.running = true; this.sent++; this.meta = null;
-    const t0 = performance.now(), ev = [];
+    this.running = true; this.sent++; this.meta = null; this.marks = [];
+    const t0 = performance.now(), ev = [], smp = [];
+    this.t0 = t0;
     let last = "";
     const take = (why) => {
       const s = this.snap(), key = JSON.stringify(s);
@@ -2492,15 +2621,28 @@ const fullDiag = {
     const on = (e) => take(e.type);
     const evs = ["resize", "orientationchange", "fullscreenchange", "webkitfullscreenchange"];
     for (const k of evs) window.addEventListener(k, on);
-    take("enter"); watchMeta();
-    const iv = setInterval(() => { take("tick"); if (!bigView.isFull()) end("exit"); }, 250);
+    const vmark = (e) => this.mark(e.type);
+    const vevs = ["waiting", "stalled", "error"];
+    for (const k of vevs) video.addEventListener(k, vmark);
+    take("enter"); watchMeta(); smp.push(this.sample());
+    let n = 0;
+    const iv = setInterval(() => {
+      take("tick");
+      if (++n % 4 === 0) smp.push(this.sample());
+      if (!bigView.isFull()) end("exit");
+    }, 250);
     const timer = setTimeout(() => end("done"), FULL_DIAG_S * 1000);
     const end = (why) => {
       if (!this.running) return;
       this.running = false; clearInterval(iv); clearTimeout(timer);
       for (const k of evs) window.removeEventListener(k, on);
-      const data = JSON.stringify({ stage: "full", end: why, ua: navigator.userAgent.slice(0, 200), dpr: window.devicePixelRatio,
-        rvfc: typeof video.requestVideoFrameCallback === "function", canvas: { draws: canvasView.draws, broken: canvasView.broken }, ev });
+      for (const k of vevs) video.removeEventListener(k, vmark);
+      const head = { stage: "full", end: why, mode: bigView.via || "none", trial: fullMode.name, ua: navigator.userAgent.slice(0, 200),
+        dpr: window.devicePixelRatio, rvfc: typeof video.requestVideoFrameCallback === "function",
+        canvas: { draws: canvasView.draws, total: canvasView.total, rv: canvasView.rv, hides: canvasView.hides, broken: canvasView.broken },
+        s: smp, m: this.marks };
+      let data = JSON.stringify({ ...head, ev });
+      while (data.length > FULL_DIAG_CHARS && ev.length) { ev.pop(); data = JSON.stringify({ ...head, ev, ev_cut: true }); }
       const blob = new Blob([data], { type: "application/json" });
       if (!(navigator.sendBeacon && navigator.sendBeacon("/api/diag", blob))) {
         fetch("/api/diag", { method: "POST", credentials: "same-origin", keepalive: true,
@@ -2550,7 +2692,7 @@ const viewRot = {
     document.documentElement.style.setProperty("--rot", `${rot}deg`);
     for (const el of document.querySelectorAll(".rotatable")) el.classList.toggle("rot-side", this.side);
     fitAll();
-    if (bigView.isFull()) bigView.lockOrientation();
+    if (bigView.isFull()) { bigView.reconcile(); bigView.lockOrientation(); }
   },
 };
 // 회전·반전은 바꾼 값 하나만 보낸다(RPi는 보낸 값만 바꾼다)
@@ -2580,8 +2722,30 @@ $("flip-h").addEventListener("change", (e) => putView({ flip_h: e.target.checked
 $("flip-v").addEventListener("change", (e) => putView({ flip_v: e.target.checked },
   () => { e.target.checked = viewRot.flipV; }));
 
+// 돌린 영상(90°·270°) 전체 보기는 화면 덮기(pseudo-full)로, canvas 없이 CSS 로 돌린 video 를 보인다.
+// 까닭(0.3.32 사용자 보고): 갤럭시 탭에서 영상 틀 전체 화면(+canvas)은 3~5초 뒤 까맣게 됐고(그 전 판은 늘어남),
+// 전체 화면 API·canvas 를 쓰지 않는 시네마 뷰는 멀쩡했다. 진짜 전체 화면이 되면 브라우저가 영상을 전용 경로(오버레이)로
+// 넘기는 것으로 짐작한다(확인 안 됨). 주소 표시줄·시스템 바는 남고, 화면 방향 고정은 되지 않는다(기기 회전에 맡김).
+// 가로 영상(0°·180°)은 지금처럼 진짜 전체 화면.
+// 원인을 가르는 시험(실제 기기): 주소에 ?fullmode=real(옛 방식: 영상 틀 전체 화면 + canvas) 또는 real-nocanvas
+// (전체 화면, canvas 없음). 기기에 기억하고 ?fullmode=off 로 되돌린다. 고른 값은 진단 stage "full" 의 trial 에 남는다
+const FULL_MODE_KEY = "homecam.fullmode";
+const fullMode = (() => {
+  let v = null;
+  try {
+    v = new URLSearchParams(location.search).get("fullmode");
+    if (v === "off" || v === "") { localStorage.removeItem(FULL_MODE_KEY); v = null; }
+    else if (v !== null) localStorage.setItem(FULL_MODE_KEY, v);
+    else v = localStorage.getItem(FULL_MODE_KEY);
+  } catch (_) { /* 저장소를 못 쓰면 주소 값만 */ }
+  if (v === "real") return { side: "real", canvas: true, name: v };
+  if (v === "real-nocanvas") return { side: "real", canvas: false, name: v };
+  return { side: "pseudo", canvas: false, name: null };
+})();
+
 const bigView = {
   pseudo: false,   // Fullscreen API 가 없을 때(아이폰 Safari 등) 화면을 덮는 방식
+  via: null,       // 진단용: player | pseudo
   isCinema() { return document.body.classList.contains("cinema"); },
   setCinema(on) {
     document.body.classList.toggle("cinema", on);
@@ -2590,9 +2754,12 @@ const bigView = {
     fitAll();   // ResizeObserver 를 기다리지 않고 바로 맞춘다(화면이 가려진 동안에는 관찰이 늦다)
   },
   isFull() {
-    return this.pseudo || (document.fullscreenElement || document.webkitFullscreenElement) === playerEl;
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    return this.pseudo || fs === playerEl;
   },
+  isReal() { return (document.fullscreenElement || document.webkitFullscreenElement) === playerEl; },
   async enterFull() {
+    if (viewRot.side && fullMode.side === "pseudo") return this.enterPseudo();
     const req = playerEl.requestFullscreen || playerEl.webkitRequestFullscreen;
     if (!req) return this.enterPseudo();
     // 앱 안 브라우저(웹뷰)는 요청에 답하지 않기도 한다. 1.5초 안에 안 되면 화면을 덮는 방식으로 대신한다
@@ -2602,6 +2769,14 @@ const bigView = {
     catch (_) { r = "error"; }
     if (r === "timeout" || r === "error") { if (!this.isFull()) this.enterPseudo(); return; }
     this.lockOrientation();
+  },
+  // 전체 보기 중 회전이 바뀌어 돌린 영상이 되면, 진짜 전체 화면에서 화면 덮기로 옮긴다(나오기에는 누르기가 필요 없음).
+  // 반대(화면 덮기 중 가로 영상이 됨)는 그대로 둔다: 진짜 전체 화면에 들어가려면 누르기가 필요하고, 화면 덮기도 제대로 보인다
+  async reconcile() {
+    if (!(viewRot.side && fullMode.side === "pseudo" && this.isReal())) return;
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
+    if (!this.isReal() && !this.pseudo) this.enterPseudo();
   },
   async exitFull() {
     if (this.pseudo) return this.exitPseudo(false);
@@ -2638,12 +2813,14 @@ const bigView = {
   // Esc, 뒤로 가기, 시스템 버튼으로 나와도 버튼 상태를 맞춘다
   sync() {
     // 늦게라도 진짜 전체 보기가 되면 대신하던 방식은 걷는다
-    if (this.pseudo && (document.fullscreenElement || document.webkitFullscreenElement) === playerEl) {
+    const fs = document.fullscreenElement || document.webkitFullscreenElement;
+    if (this.pseudo && fs === playerEl) {
       this.pseudo = false;
       playerEl.classList.remove("pseudo-full");
       document.body.classList.remove("pseudo-full-on");
     }
     const full = this.isFull();
+    this.via = !full ? null : this.pseudo ? "pseudo" : "player";
     fitAll();
     if (full && !this.wasFull) fullDiag.start();   // 들어간 뒤 15초 배치 진단
     this.wasFull = full;
@@ -2705,7 +2882,7 @@ const focusPick = {
   },
   sync(cam) {
     this.cam = cam;
-    const ok = this.supported() && player.mode === "live" && !call.pc;
+    const ok = this.supported() && player.mode === "live" && !call.pc && !livePause.on;
     $("btn-focus").hidden = !ok;
     if (!ok && this.on) this.stop();
   },
@@ -2837,7 +3014,7 @@ const breathView = {
   // 지금 보일 상태: 값이 없거나 OFF 면 null. 받은 뒤 5초 넘게 새 값이 없으면 OFFLINE(서버와 같은 규칙)
   cur() {
     const b = this.b;
-    if (!b || b.state === "OFF" || this.sel !== camSel.id || player.mode !== "live") return null;
+    if (!b || b.state === "OFF" || this.sel !== camSel.id || player.mode !== "live" || livePause.on) return null;   // 정지 중: 옛 화면 위에 남기지 않음
     if (b.state === "OFFLINE" || (b.age_ms || 0) + (performance.now() - this.at) > BREATH_STALE_MS) return { state: "OFFLINE" };
     return b;
   },
@@ -3373,6 +3550,7 @@ class LiveCell {
   }
   async start() {
     this.stop();
+    if (livePause.on) { this.setMsg("영상 정지됨"); return; }   // 정지 중(격자 전체): 붙지 않는다
     const gen = this.gen, v = this.video;
     const MS = window.ManagedMediaSource || window.MediaSource;
     if (!MS) { this.setMsg("이 브라우저는 실시간 영상을 지원하지 않습니다"); return; }
@@ -3485,6 +3663,7 @@ const grid = {
     $("grid").hidden = false;
     $("grid-btn").textContent = "한 대 보기"; $("grid-btn").setAttribute("aria-pressed", "true");
     this.layout(camSel.list);
+    livePause.render();
   },
   exit(keep) {
     this.on = false;
@@ -3494,6 +3673,7 @@ const grid = {
     document.body.classList.remove("grid-on");
     $("grid").hidden = true;
     $("grid-btn").textContent = "모두 보기"; $("grid-btn").setAttribute("aria-pressed", "false");
+    livePause.render();
   },
   pick(id) {   // 칸을 누르면 그 공기계 한 대 보기
     this.exit();

@@ -29,11 +29,17 @@
 <main>
   <section class="tab on" id="tab-view">
     <!-- 격자 보기(공기계 여러 대): 저화질 실시간 4칸까지. 칸을 누르면 그 공기계 한 대 보기 -->
+    <!-- 격자 보기의 정지/재개: 버튼 하나로 모든 칸 -->
+    <div class="grid-bar" id="grid-bar" hidden><span class="grid-paused" id="grid-paused" hidden>영상 정지됨</span><button type="button" id="grid-pause" aria-pressed="false">모두 정지</button></div>
     <div class="grid" id="grid" hidden></div>
     <p class="grid-more" id="grid-more" hidden>격자에는 앞의 4대만 보입니다. 다른 공기계는 위에서 고르세요</p>
     <div class="player rotatable" id="player">
       <video id="video" class="rot-target" playsinline muted autoplay></video>
+      <!-- 실시간 정지 중: "실시간"·"영상 멈춤"(고장) 표시와 다른 글자와 재개 버튼. video 바로 뒤라 표시·감지 배지·버튼은 그 위에 보인다 -->
+      <div class="paused" id="paused" hidden><p>영상 정지됨</p><button type="button" class="primary" id="paused-resume">재개</button></div>
       <div class="vbtns">
+        <!-- 실시간 영상 정지/재개(이 화면만): 정지하면 영상 받기를 끊는다(RPi 부하). 새로 고침하면 재생으로 시작 -->
+        <button type="button" class="vbtn" id="btn-pause" aria-pressed="false" aria-label="실시간 영상 정지" title="실시간 영상 정지"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ico-pause" d="M9 5v14M15 5v14"/><path class="ico-play" d="M8 5l11 7-11 7z"/></svg></button>
         <button type="button" class="vbtn" id="btn-focus" aria-pressed="false" aria-label="초점 지점 고르기" title="초점 지점 고르기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
         <button type="button" class="vbtn" id="btn-cinema" aria-pressed="false" aria-label="시네마 뷰 (t)" title="시네마 뷰 (t)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/></svg></button>
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
