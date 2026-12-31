@@ -211,6 +211,8 @@ flowchart LR
                 "af_fov": [0, 0, 4000, 3000], "crop_region": [0, 0, 4000, 3000], "zoom_ratio": 1.0, "af_trigger_ms": 1733300000000},
  "noise_modes": ["auto", "off", "high"], "noise_mode": "high",
  "capture_diag": {"noise_reduction": "high_quality", "exposure_ms": 33.3, "iso": 1600},
+ "camera_caps": {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [640, 480], "three_streams": true,
+                 "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": true, "four_streams": false}], "query_ms": 40, "error": null},
  "enc_diag": {"lq": {"kbps": 620, "kbit_per_frame": 20.7, "key_max_ms": 1000}, "hq": {"kbps": 4090, "kbit_per_frame": 136.3, "key_max_ms": 1000}},
  "night_active": false, "night_lux": 3.2, "night_source": "camera", "night_camera_lux": 3.2, "night_sensor_lux": null, "night_reason": "auto", "night_fps_range": [30, 30],
  "device_orientation": 0, "upright_rotation": 90, "orientation_state": "ok", "orientation_source": "sensor",
@@ -282,6 +284,17 @@ flowchart LR
   - `exposure_ms`: 노출 시간(ms, 소수 한 자리). fps를 낮추면 최대 노출이 1/fps까지 길어질 수 있다
   - `iso`: 감도(SENSOR_SENSITIVITY)
   - 기기가 주지 않는 값은 null
+- `camera_caps`: 카메라 능력 진단(지금 렌즈). 호흡 분석용 큰 YUV 스트림을 더할 수 있는지 실기에서 보려는 값이다. 카메라가 꺼져 있거나 아직 조회하지 않았으면 null
+  - 촬영을 시작한 뒤(반복 요청을 건 뒤) 카메라마다 한 번 조회한다. 값을 읽기만 하고 세션·녹화·실시간은 바꾸지 않는다. 렌즈 시험 중에는 조회하지 않는다
+  - `hardware_level`: `legacy`, `limited`, `full`, `level_3`, `external`(모르는 값은 숫자 문자열, 기기가 주지 않으면 `unknown`)
+  - `max_proc_streams`: 함께 쓸 수 있는 처리 스트림(YUV·PRIV) 최대 수(REQUEST_MAX_NUM_OUTPUT_PROC). 모르면 null
+  - `analysis_size`: 지금 분석 해상도 [가로, 세로]
+  - `three_streams`: 지금 쓰는 출력 셋(고화질·저화질 인코더, 분석) 구성을 기기가 지원한다고 답했는지. 조회가 믿을 만한지 보는 기준(지금 열려 있으므로 true여야 한다). 모르면 null
+  - `yuv_4_3`: 기기가 내보낼 수 있는 4:3 YUV 크기(작은 것부터)
+    - `size`: [가로, 세로]. `min_frame_ms`: 최소 프레임 간격(ms, 소수 한 자리, 모르면 null). `fps30`: 30fps가 되는지(모르면 null)
+    - `four_streams`: 지금 출력 셋에 이 크기를 더한 넷 구성을 기기가 지원한다고 답했는지(isSessionConfigurationSupported, Android 10+). 가로 960~2560 중 작은 것부터 6개만 묻는다. 묻지 않았거나 조회 실패, Android 9이면 null(모름)
+    - true여도 실제로 열리는지, 30fps가 유지되는지는 따로 확인해야 한다(기기의 답일 뿐이다)
+  - `query_ms`: 조회에 걸린 시간(ms). `error`: 조회가 중간에 실패했으면 예외 이름(그 뒤 값은 null), 없으면 null
 - `enc_diag`: 인코더 실제 출력(CAM-16, 지난 10초). 카메라가 꺼져 있으면 null, 고화질이 꺼져 있으면 `hq`가 null
   - `kbps`: 실제 비트레이트
   - `kbit_per_frame`: 프레임당 kbit(= kbps / fps). 야간 모드에서 fps가 내려갈 때 프레임당 비트가 늘어나는지(줄지 않는지) 보는 값
@@ -697,6 +710,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-31 | IFC-05 `camera_caps`(하드웨어 수준, 최대 처리 스트림 수, 4:3 YUV 크기와 30fps 여부, 큰 YUV를 더한 넷 구성 지원 여부) 추가. 읽기만 함(분석용 영상 확대 조사, PM 요청) |
 | 2026-12-31 | 호흡: 재는 범위 아래 끝을 0.3Hz에서 0.2Hz(분당 12회)로 넓힘(사용자 요청, PM 결정). 범위 끝에 붙은 봉우리는 숫자를 내지 않음. IFC-05 `last_eval`에 `still_amp_px` 추가. 실기 잡음에서 0.5px 미만은 잴 수 없다는 한계를 적음 |
 | 2026-12-31 | IFC-05 `breath_diag`에 판정 단계 진단 `step_by`·`evals`·`eval_by`·`restart_by`·`last_eval` 추가(실기에서 숫자가 나오지 않는 원인을 가리려고, PM 요청). 주파수는 넣지 않음 |
 | 2026-12-30 | 호흡: 거치대를 침대에 붙였을 때 방의 흔들림을 숨으로 재지 않게 함(숨 후보가 정지한 점에 둘러싸여야 함, 숨 후보 밖의 같은 주기 검사, `no_reference`). 영역 둘레를 흔들림의 기준으로 씀. 흔들림으로 설명되는 기존 감지의 판정으로는 멈추지 않음. 유한하지 않은 값은 보내지 않음(`invalid_value`, BRS-05) |

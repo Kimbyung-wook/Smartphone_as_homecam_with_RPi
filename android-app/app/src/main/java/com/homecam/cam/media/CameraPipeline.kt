@@ -27,6 +27,7 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import com.homecam.cam.core.CamConfig
+import com.homecam.cam.core.CameraCaps
 import com.homecam.cam.core.Focus
 import com.homecam.cam.core.FocusSetting
 import com.homecam.cam.core.FocusSupport
@@ -67,6 +68,8 @@ class CameraPipeline(
     night: Boolean = false,
     /** 손떨림 보정을 끌지(호흡 측정을 켰을 때만 true). false면 요청에 넣지 않아 템플릿 기본값 그대로 */
     stabilizationOff: Boolean = false,
+    /** 카메라 능력 진단([caps])을 조회할지. 렌즈 시험용 파이프라인은 끈다 */
+    private val probeCaps: Boolean = true,
 ) {
     @Volatile private var night = night
     @Volatile private var stabilizationOff = stabilizationOff
@@ -153,6 +156,13 @@ class CameraPipeline(
     fun meterFor(tsNs: Long): Meter? = synchronized(meters) {
         meters.firstOrNull { it?.tsNs == tsNs } ?: meters[(meterNext - 1 + METER_RING) % METER_RING]
     }
+
+    /**
+     * 카메라 능력 진단(IFC-05 `camera_caps`). 세션이 열리고 반복 요청을 건 뒤 카메라 스레드에서 한 번 조회한다. 그 전이나 조회 중에는 null.
+     * 값을 읽기만 한다. 넷 구성 지원 여부는 기기의 답일 뿐이고 실제로 열리는지는 따로 확인해야 한다
+     */
+    @Volatile var caps: org.json.JSONObject? = null
+        private set
 
     private val resweep = Runnable { afterFocusChange() }
     private var chars: CameraCharacteristics? = null
@@ -259,7 +269,11 @@ class CameraPipeline(
                     object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
                             session = s
-                            if (!repeat()) onError("capture_request_failed") else afterFocusChange()
+                            if (!repeat()) onError("capture_request_failed") else {
+                                afterFocusChange()
+                                // 촬영을 시작한 뒤에 묻는다(카메라 시작을 늦추지 않음)
+                                if (probeCaps) handler.post { if (running) queryCaps(device, chars) }
+                            }
                         }
 
                         override fun onConfigureFailed(s: CameraCaptureSession) = onError("session_config_failed")
@@ -274,6 +288,61 @@ class CameraPipeline(
             override fun onDisconnected(device: CameraDevice) = onError("camera_disconnected")
             override fun onError(device: CameraDevice, error: Int) = onError("camera_error_$error")
         }, handler)
+    }
+
+    /**
+     * 카메라 능력을 읽어 [caps]에 둔다(카메라 스레드). 세션·요청은 바꾸지 않는다.
+     * 넷 구성 지원 여부는 isSessionConfigurationSupported(API 29+)로 묻는다. 그 크기의 ImageReader를 잠깐 만들어 묻고 바로 닫는다.
+     * 조회가 실패하거나 API 29 미만이면 그 값은 null(모름).
+     * 어떤 실패도 밖으로 내보내지 않는다(카메라 스레드에서 나가면 앱이 멈춰 녹화까지 끊긴다). 메모리 부족(OutOfMemoryError)도 잡아 `error`만 남긴다
+     */
+    private fun queryCaps(device: CameraDevice, chars: CameraCharacteristics) {
+        val t0 = SystemClock.elapsedRealtime()
+        var error: String? = null
+        var level: Int? = null
+        var maxProc: Int? = null
+        var three: Boolean? = null
+        val yuv = ArrayList<CameraCaps.Yuv>()
+        fun fail(e: Throwable) { if (error == null) error = e.javaClass.simpleName }
+        try {
+            level = try { chars.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL) } catch (e: Throwable) { fail(e); null }
+            maxProc = try { chars.get(CameraCharacteristics.REQUEST_MAX_NUM_OUTPUT_PROC) } catch (e: Throwable) { fail(e); null }
+            val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            val all = map?.getOutputSizes(ImageFormat.YUV_420_888)?.map { it.width to it.height } ?: emptyList()
+            val targets = CameraCaps.queryTargets(all).toSet()
+            fun supported(extra: Size?): Boolean? {
+                if (Build.VERSION.SDK_INT < 29 || error != null || !running) return null
+                var tmp: ImageReader? = null
+                return try {
+                    tmp = extra?.let { ImageReader.newInstance(it.width, it.height, ImageFormat.YUV_420_888, 2) }
+                    val outs = (surfaces + listOfNotNull(tmp?.surface)).map { OutputConfiguration(it) }
+                    device.isSessionConfigurationSupported(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, Executor { it.run() },
+                        object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {}
+                            override fun onConfigureFailed(s: CameraCaptureSession) {}
+                        }))
+                } catch (e: Throwable) {
+                    fail(e)
+                    null
+                } finally {
+                    try { tmp?.close() } catch (_: Throwable) {}
+                }
+            }
+            three = supported(null)
+            for ((w, h) in CameraCaps.fourThree(all)) {
+                val minNs = try { map?.getOutputMinFrameDuration(ImageFormat.YUV_420_888, Size(w, h))?.takeIf { it > 0 } } catch (e: Throwable) { fail(e); null }
+                yuv += CameraCaps.Yuv(w, h, minNs, if ((w to h) in targets) supported(Size(w, h)) else null)
+            }
+        } catch (e: Throwable) {
+            fail(e)
+        }
+        val ms = SystemClock.elapsedRealtime() - t0
+        try {
+            caps = CameraCaps.json(level, maxProc, ANALYSIS_W, ANALYSIS_H, yuv, three, ms, error)
+            Log.i(TAG, "camera caps ${ms}ms: $caps")
+        } catch (e: Throwable) {
+            Log.w(TAG, "camera caps failed", e)
+        }
     }
 
     /** 지금 설정(줌 포함)으로 반복 요청을 다시 건다. 카메라 스레드에서 부른다. */

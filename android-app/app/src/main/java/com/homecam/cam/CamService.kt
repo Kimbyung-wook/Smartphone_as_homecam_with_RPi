@@ -913,6 +913,8 @@ class CamService : Service(), CamBackend {
             put("noise_modes", org.json.JSONArray(lc?.lens?.noiseModes ?: listOf(Noise.AUTO)))
             put("noise_mode", noiseMode(cfg, lc))
             put("capture_diag", captureDiag(pp))
+            // 카메라 능력(지금 렌즈): 분석용 큰 스트림을 더할 수 있는지 보는 값. 촬영을 시작한 뒤 한 번 조회한다
+            put("camera_caps", pp?.caps ?: JSONObject.NULL)
             put("enc_diag", encDiag ?: JSONObject.NULL)
             // 야간 모드: 지금 야간으로 찍는지, 마지막 조도(off여도 보임), 이유, 요청한 AE 범위
             put("night_active", nightActive)
