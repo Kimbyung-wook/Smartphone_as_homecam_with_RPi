@@ -2633,7 +2633,12 @@ $("settings-save").addEventListener("click", async () => {
   const restart = ["lens_id", "hq_width", "hq_height", "lq_width", "lq_height", "fps", "hq_bitrate", "lq_bitrate"].some((k) => k in out);
   try {
     settingsData = await apiJson("/api/config", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out) });
-    updateSaveBar(restart ? "저장했습니다. 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)" : "저장했습니다");
+    // 줌·렌즈를 바꾸면 서버가 호흡 측정 영역도 같이 옮긴다(roi_follow: 서버가 붙인 결과, 공기계 설정 아님)
+    const rf = settingsData.roi_follow; delete settingsData.roi_follow;
+    const roiMsg = rf?.result === "moved" ? "호흡 측정 영역도 줌에 맞춰 옮겼습니다"
+      : rf?.result === "redraw" ? ROI_REDRAW[rf.reason] || ROI_REDRAW.too_small : "";
+    updateSaveBar((restart ? "저장했습니다. 공기계가 촬영을 다시 시작합니다(실시간 잠깐 끊김)" : "저장했습니다") + (roiMsg ? ` · ${roiMsg}` : ""));
+    if (rf) pollState();
     if (restart) watchMismatchAfterSave();
   } catch (e) {
     updateSaveBar(e.message === "login" ? "" : e.status === 409
@@ -3240,6 +3245,16 @@ function breathNiceGain(v) {   // v 이하의 가장 큰 1·2·5×10^k(1~BREATH_
 const BREATH_TEXT = { WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
 // NO_SIGNAL 까닭별 문구. 목록에 없는 reason 은 위 기본 문구(원문은 화면에 내지 않음)
+// 줌·렌즈를 바꿔 측정 영역을 옮기지 못했을 때(서버 roi_follow.redraw, 관리자만). 서버는 영역을 비워 둔다(화면 전체에서 고름)
+const ROI_REDRAW = {
+  too_small: "줌을 바꿔 측정 영역이 너무 작아져 옮기지 못했습니다. 영역을 다시 그려 주세요(지금은 화면 전체에서 고름)",
+  outside: "줌을 바꿔 측정 영역이 화면 밖으로 나가 옮기지 못했습니다. 영역을 다시 그려 주세요(지금은 화면 전체에서 고름)",
+  lens: "렌즈를 바꿔 측정 영역을 옮기지 못했습니다. 영역을 다시 그려 주세요(지금은 화면 전체에서 고름)",
+};
+function roiRedrawText(s) {
+  const r = role.admin ? s?.roi_follow?.redraw : null;
+  return r ? ROI_REDRAW[r] || ROI_REDRAW.too_small : "";
+}
 const BREATH_NO_SIGNAL = { too_dark: "호흡 측정 불가(너무 어두움), 직접 확인",
                            unstable_features: "호흡 측정 불가(화면 노이즈), 직접 확인",
                            no_reference: "호흡 측정 불가(흔들림 기준 부족), 직접 확인" };
@@ -3282,6 +3297,9 @@ const breathView = {
       $("breath-roi-clear").hidden = !c || !!this.drawing;
     }
     $("breath-show").setAttribute("aria-pressed", String(this.show));
+    const redraw = c && !this.drawing ? roiRedrawText(lastState) : "";
+    $("breath-redraw").hidden = !redraw;
+    if (redraw) setText($("breath-redraw"), redraw);
     if (!c && this.drawing) this.stopDraw();
     // 왼쪽 위 배지: 숫자는 MEASURING 일 때만. 숫자가 있으면 "참고용, 의료기기 아님"을 바로 아래에 늘 보인다
     const num = !!c && c.state === "MEASURING" && typeof c.bpm === "number";
