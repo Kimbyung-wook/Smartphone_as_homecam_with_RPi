@@ -126,6 +126,49 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "online", "battery", "plugged"})
         self.assertIs(j["rtsp"]["cams"][0]["online"], True)
 
+    def test_breath_hires(self):
+        """분석 출력 키우기(breath_hires)·analysis_size·motion_noise: 관리자 상태에만. 손님·허브에 없다.
+        로그: 상태·까닭·크기가 바뀔 때만 한 줄, 평상시 수준은 바뀔 때와 그 뒤 약 1분에 한 번. 호흡 값은 적지 않는다"""
+        ck = self.login()
+        self.assertTrue(wait_for(lambda: isinstance(self.req("GET", "/api/state", headers=ck)[1]["camera"].get("breath_hires"), dict), 12))
+        c = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+        self.assertEqual((c["breath_hires"]["state"], c["analysis_size"], c["motion_noise"]["source"]), ("off", [640, 480], "camera"))
+        g = json.dumps(self.req("GET", "/api/state", headers=self.login_guest())[1])
+        h = json.dumps(self.hub())
+        for k in ("breath_hires", "analysis_size", "motion_noise", "cell_diff_avg", "scaled_frames"):
+            self.assertNotIn(k, g); self.assertNotIn(k, h)
+        ev = self.app.events
+        old = (ev._hires_logged, ev._noise_next)
+        self.addCleanup(lambda: (setattr(ev, "_hires_logged", old[0]), setattr(ev, "_noise_next", old[1])))
+        ev._hires_logged, ev._noise_next = None, 0.0
+        hi = {"state": "off", "reason": None, "size": None, "scale": None, "remembered": [], "analysis_fps": 30.0, "lq_fps": 30.0,
+              "scaled_frames": 0, "scale_ms_avg": None, "scale_ms_max": None, "breath_copy_kb": 300.0}
+        act = {**hi, "state": "active", "size": [1440, 1080], "scale": 2.25, "scaled_frames": 103}
+        nz = lambda x: {"source": "camera", "frames": 100, "cell_diff_avg": x, "cell_diff_p95": 1.9, "level_avg": 0.0}
+        st = lambda h, a, x: {"breath_hires": h, "analysis_size": a, "motion_noise": nz(x), "breath_state": "MEASURING",
+                              "breath_diag": {"last_eval": {"group_amp_px": 0.12}}}
+        with self.assertLogs("homecam.camclient", level="INFO") as logs:
+            ev._log_hires(st(hi, [640, 480], 0.61), now=1000)          # 처음: 상태 + 평상시
+            ev._log_hires(st({**hi, "analysis_fps": 29.0}, [640, 480], 0.62), now=1010)   # fps 만 다름: 없음
+            ev._log_hires(st(hi, [640, 480], 0.63), now=1059)          # 1분 전: 없음
+            ev._log_hires(st(hi, [640, 480], 0.64), now=1061)          # 1분 지남: 평상시만
+            ev._log_hires(st(None, None, 0.65), now=1062)              # 카메라 꺼짐(null): 상태 줄 없음
+            ev._log_hires(st(act, [1440, 1080], 0.66), now=1070)       # 켬: 상태 + 평상시(1분 안 됐어도)
+            ev._log_hires(st({**act, "state": "fallback", "reason": "too_slow", "size": None}, [640, 480], 0.67), now=1080)
+            ev._log_hires({"breath_hires": {"state": ["x"], "reason": {"a": 1}, "size": "big"}, "analysis_size": 10**30,
+                           "motion_noise": {"source": "<x>", "frames": True, "cell_diff_avg": "1"}}, now=1090)   # 이상한 값
+            ev._log_hires({}, now=2000)                                # 옛 앱: 아무것도 없음
+        hires = [r for r in logs.output if "호흡 분석 크게" in r]
+        noise = [r for r in logs.output if "움직임 감지 평상시" in r]
+        self.assertEqual(len(hires), 4, hires)
+        self.assertIn("상태 off · 분석 640x480", hires[0])
+        self.assertIn("상태 active · 크기 1440x1080 · 분석 1440x1080", hires[1])
+        self.assertIn("상태 fallback · 까닭 too_slow · 분석 640x480", hires[2])
+        self.assertIn("상태 ? · 까닭 ? · 크기 ? · 분석 ?", hires[3])
+        self.assertEqual([r.split("평균 ")[1].split(" ")[0] for r in noise], ["0.61", "0.64", "0.66", "0.67", "?"], noise)
+        for r in logs.output:
+            self.assertNotIn("MEASURING", r); self.assertNotIn("group_amp", r); self.assertNotIn("0.12", r); self.assertNotIn("<", r)
+
     def test_camera_caps(self):
         """카메라 능력(camera_caps): 관리자 상태에만. 손님·허브에 없다. 로그는 처음·바뀔 때만 한 줄(query_ms·null 로 되풀이하지 않음)"""
         ck = self.login()
@@ -1425,14 +1468,15 @@ class BreathTest(unittest.TestCase):
 
     def test_guest_display_only_not_hub(self):
         hub0 = self.req("GET", "/hub/status")[1]
+        # 로그인은 먼저 해 둔다: 암호 확인이 느린 PC 에서 5초를 넘기면 호흡 값이 (맞게) OFFLINE 이 되어 시험이 흔들린다
+        ack, gck = self.login(), self.login_guest()
         self.app.events.handle("breath", json.dumps({
             "ts_ms": int(time.time() * 1000), "state": "MEASURING", "bpm": 33.0, "confidence": 0.7, "reason": None,
             "region": [0.4, 0.3, 0.2, 0.2], "points": [[0.45, 0.35]], "vectors": [[0, -1]],
             "wave": {"end_ts_ms": int(time.time() * 1000), "dt_ms": 100, "v": [0.1, 0.2]}, "frame": [640, 480]}))
-        j = self.req("GET", "/api/state", headers=self.login())[1]
+        j = self.req("GET", "/api/state", headers=ack)[1]
         self.assertEqual((j["breath"]["state"], j["breath"]["bpm"]), ("MEASURING", 33.0))
         # 손님: 사용자 결정(2026-12-30)으로 호흡 표시를 본다. 표시용 필드만, 키를 고정(더 늘면 실패)
-        gck = self.login_guest()
         g = self.req("GET", "/api/state", headers=gck)[1]
         self.assertEqual(set(g["breath"]), {"state", "ts_ms", "age_ms", "confidence", "reason", "region", "points",
                                             "frame", "bpm", "vectors", "wave"})
@@ -1443,10 +1487,10 @@ class BreathTest(unittest.TestCase):
         for c in g["cams"]:
             self.assertFalse([k for k in c if "breath" in k])
         # 손님은 호흡 설정을 바꾸지 못한다(관리자 전용 경로, 값 그대로)
-        before = self.req("GET", "/api/config", headers=self.login())[1]
+        before = self.req("GET", "/api/config", headers=ack)[1]
         for body in ({"breath_enabled": True}, {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, {"breath_roi": None}):
             self.assertEqual(self.req("PUT", "/api/config", body, headers=gck)[0], 403, body)
-        after = self.req("GET", "/api/config", headers=self.login())[1]
+        after = self.req("GET", "/api/config", headers=ack)[1]
         self.assertEqual((after["breath_enabled"], after["breath_roi"]), (before["breath_enabled"], before["breath_roi"]))
         self.assertEqual(self.req("GET", "/api/config", headers=gck)[0], 403)
         hub = self.req("GET", "/hub/status")[1]
@@ -1454,7 +1498,7 @@ class BreathTest(unittest.TestCase):
         self.assertEqual(hub["tag"], hub0["tag"])        # 호흡 값은 긴 조회 tag 를 바꾸지 않는다
         # 틀린 값은 버린다(옛 값 그대로)
         self.app.events.handle("breath", json.dumps({"ts_ms": 1, "state": "MEASURING", "bpm": 999}))
-        self.assertEqual(self.req("GET", "/api/state", headers=self.login())[1]["breath"]["bpm"], 33.0)
+        self.assertEqual(self.req("GET", "/api/state", headers=ack)[1]["breath"]["bpm"], 33.0)
 
     def test_eval_diag_admin_only(self):
         """판정 단계 진단(breath_diag 의 step_by·evals·eval_by·restart_by·last_eval): 관리자 상태에만. 손님 응답·로그·감사 기록에 없다"""

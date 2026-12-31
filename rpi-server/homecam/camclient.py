@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from .state import call_accepts, caps_summary
+from .state import call_accepts, caps_summary, hires_summary, noise_summary
 
 log = logging.getLogger(__name__)
 
@@ -188,6 +188,8 @@ class CameraEvents:
         self._seen_auto_start: int | None = None
         self._seen_crash: int | None = None
         self._caps_logged: str | None = None   # 마지막으로 로그에 적은 카메라 능력 줄(같으면 다시 적지 않음)
+        self._hires_logged: str | None = None  # 마지막으로 적은 분석 출력 키우기 줄
+        self._noise_next = 0.0                 # 움직임 감지 평상시 수준을 다음에 적을 때(monotonic)
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         # 상태 반영 순서: 상태를 덮을 때마다 번호를 올린다(이벤트 스트림 status, 배경 읽기 둘 다). 배경 읽기는 요청 전 번호를
@@ -319,6 +321,7 @@ class CameraEvents:
     def _status_changed(self):
         self._audit_app_records(self.state.camera.info)
         self._log_caps(self.state.camera.info)
+        self._log_hires(self.state.camera.info)
         if self.on_status:
             try:
                 self.on_status(dict(self.state.camera.info))
@@ -334,6 +337,23 @@ class CameraEvents:
             return
         self._caps_logged = line
         log.info("공기계%s 카메라 능력: %s", self.cam.label, line)
+
+    NOISE_LOG_S = 60.0
+
+    def _log_hires(self, info: dict, now: float | None = None):
+        """분석 출력 키우기(IFC-05 breath_hires): 상태·까닭·크기가 처음 오거나 바뀌면 INFO 한 줄.
+        움직임 감지 평상시 수준(motion_noise)은 켜기 전후를 견주려고, 그 상태가 바뀔 때와 그 뒤 약 1분에 한 번만 적는다.
+        검증한 값만 적고(state.hires_summary·noise_summary) 호흡 값은 적지 않는다. null 은 적지 않고 마지막 줄도 지우지 않는다"""
+        now = time.monotonic() if now is None else now
+        line = hires_summary(info.get("breath_hires"), info.get("analysis_size"))
+        changed = line is not None and line != self._hires_logged
+        if changed:
+            self._hires_logged = line
+            log.info("공기계%s 호흡 분석 크게: %s", self.cam.label, line)
+        noise = noise_summary(info.get("motion_noise"))
+        if noise is not None and (changed or now >= self._noise_next):
+            self._noise_next = now + self.NOISE_LOG_S
+            log.info("공기계%s 움직임 감지 평상시: %s", self.cam.label, noise)
 
     def _audit_app_records(self, info: dict):
         """IFC-05 last_auto_start·last_crash 가 새로 바뀌었으면 감사 로그에 한 번 남긴다(received_ms·ts_ms 기준)."""

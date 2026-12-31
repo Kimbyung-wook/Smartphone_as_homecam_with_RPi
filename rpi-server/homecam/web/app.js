@@ -1580,6 +1580,8 @@ function renderStatus(s, sys) {
       opt("호흡수 추정 처리", breathLoadText(c)),
       opt("호흡 움직임 진단", breathDiagText(c)),
       opt("호흡 판정 진단", breathEvalText(c)),
+      opt("호흡 분석 크게(시험용)", breathHiresText(c)),
+      opt("움직임 감지 평상시", motionNoiseText(c)),
       // 형식이 틀려 버린 호흡 메시지 수(RPi 가 켜진 뒤, 고른 공기계). 0이면 숨김
       opt("호흡 메시지 버림", Number.isInteger(s.breath_dropped) && s.breath_dropped > 0 ? `${s.breath_dropped}번(형식이 틀림)` : null),
       ["영상통화", c.call_active == null ? null : c.call_active ? "통화 중" : "없음"],
@@ -1704,6 +1706,56 @@ const BREATH_EVAL_NAME = {
   no_reference: "흔들림 기준 부족", invalid_value: "계산 오류",
 };
 const BREATH_RESTART_NAME = { motion: "뒤척임·흔들림", stale: "기준 영상 낡음", lost_at_start: "처음부터 놓침", few_points: "점 부족" };
+// 분석 출력 키우기(IFC-05 breath_hires, 관리자 시험판). 키가 없으면(옛 앱) 줄을 숨기고, null(카메라 꺼짐)은 "모름".
+// 아는 이름은 한국어로, 모양이 맞는 모르는 이름은 그대로, 그 밖의 글자·목록·dict 는 "?". 숫자는 범위를 검사한다
+const HIRES_STATE_NAME = { off: "꺼짐", standby: "기다림", active: "동작 중", scaled: "줄여서 동작", fallback: "되돌아감" };
+const HIRES_REASON_NAME = {
+  no_size: "맞는 크기 없음", not_supported: "기기가 구성을 지원하지 않음", config_failed: "세션 구성 실패",
+  no_frames: "큰 화면이 프레임을 주지 않음", low_fps: "분석 프레임 부족", error: "처리 중 오류",
+  remembered: "전에 실패한 크기뿐", thermal: "과열로 내려옴(앱을 다시 켜거나 설정을 껐다 켜야 다시 시도)",
+  no_roi: "측정 영역 없음", crop_over_cap: "영역이 처리 한도를 넘음",   // crop_over_cap: 지금 후보 크기에서는 나오지 않음(IFC-05)
+  too_slow: "분석이 버거워 한 단계 작게",
+};
+const HIRES_SHOW_MAX = 10;
+const safeName = (v, names) => (typeof v === "string" && /^[a-z_]{1,32}$/.test(v) ? (Object.hasOwn(names, v) ? names[v] : v) : "?");
+const numIn = (v, hi, nd = 1) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= hi ? `${+v.toFixed(nd)}` : null);
+const sizeIn = (v) => (Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x > 0 && x <= 100000) ? `${v[0]}x${v[1]}` : null);
+function breathHiresText(c) {
+  if (!("breath_hires" in c)) return null;
+  const h = c.breath_hires;
+  if (!h || typeof h !== "object" || Array.isArray(h)) return "모름";
+  const t = [safeName(h.state, HIRES_STATE_NAME)];
+  if (h.reason != null) t.push(`까닭: ${safeName(h.reason, HIRES_REASON_NAME)}`);
+  if (h.size != null) {
+    const sc = numIn(h.scale, 100, 2);
+    t.push(`큰 화면 ${sizeIn(h.size) || "?"}${sc ? `(${sc}배)` : ""}`);
+  }
+  if (c.analysis_size != null) t.push(`지금 분석 ${sizeIn(c.analysis_size) || "?"}`);
+  const af = numIn(h.analysis_fps, 1000), lf = numIn(h.lq_fps, 1000);
+  if (af || lf) t.push(`분석 ${af ?? "?"}fps / 저화질 ${lf ?? "?"}fps`);
+  const n = numIn(h.scaled_frames, 1e6, 0), avg = numIn(h.scale_ms_avg, 1e5), max = numIn(h.scale_ms_max, 1e5);
+  if (n && n !== "0") t.push(`줄이기 ${n}장 · 평균 ${avg ?? "?"}ms · 최대 ${max ?? "?"}ms`);
+  const kb = numIn(h.breath_copy_kb, 1e6);
+  if (kb) t.push(`호흡 복사 ${kb}kB`);
+  if (Array.isArray(h.remembered) && h.remembered.length) {
+    const r = h.remembered.slice(0, HIRES_SHOW_MAX).map((x) => {
+      const m = typeof x === "string" ? /^(\d{1,5}x\d{1,5}):([a-z_]{1,32})$/.exec(x) : null;
+      return m ? `${m[1]} ${safeName(m[2], HIRES_REASON_NAME)}` : "?";
+    });
+    if (h.remembered.length > HIRES_SHOW_MAX) r.push(`외 ${h.remembered.length - HIRES_SHOW_MAX}개`);
+    t.push(`기억한 실패: ${r.join(", ")}`);
+  }
+  return t.join(" · ");
+}
+// 움직임 감지 평상시 수준(IFC-05 motion_noise, 앞 10초). 키가 없으면 숨기고 null 은 "모름"
+function motionNoiseText(c) {
+  if (!("motion_noise" in c)) return null;
+  const m = c.motion_noise;
+  if (!m || typeof m !== "object" || Array.isArray(m)) return "모름";
+  const src = { camera: "카메라 640x480", scaled: "줄인 640x480" }[typeof m.source === "string" ? m.source : ""] || "?";
+  return `${src} · ${numIn(m.frames, 1e6, 0) ?? "?"}장 · 칸 차이 평균 ${numIn(m.cell_diff_avg, 255, 2) ?? "?"}`
+    + ` · 95% ${numIn(m.cell_diff_p95, 255, 2) ?? "?"} · 바뀐 칸 ${numIn(m.level_avg, 100, 2) ?? "?"}%`;
+}
 function breathEvalText(c) {
   const d = c.breath_diag;
   if (c.breath_enabled !== true || !d || typeof d !== "object" || Array.isArray(d)) return null;
@@ -1972,6 +2024,8 @@ const SETTINGS = [
   // 호흡수 추정(참고용, 공기계별 breath_enabled). 모르는 앱(옛 앱)이면 묶음이 나오지 않는다. 영역은 영상 위에서 그린다
   ["호흡수 추정 (참고용)", [
     ["breath_enabled", "호흡수 추정 켜기 (참고용, 의료기기 아님)"],
+    // 분석 출력 키우기(IFC-07 breath_hires, 관리자 시험판, 기본 끔). 상태에 breath_hires 키가 없는 옛 앱이면 숨긴다
+    ["breath_hires", "호흡 분석 화면 크게(시험용)"],
   ]],
   ["감지", [
     ["motion_enabled", "움직임 감지"],
@@ -1990,6 +2044,8 @@ const SETTINGS = [
     ["최소 여유 공간", one("min_free_gb", 2, [0.5, 1, 2, 4, 8], (v) => `${v} GB`)],
   ]],
 ];
+const BREATH_HIRES_NOTE = "작은 숨을 더 세밀하게 봅니다. 켜거나 끌 때, 켠 채로 호흡 측정을 켜거나 끌 때 실시간과 녹화가 잠깐 끊깁니다. "
+  + "측정 영역을 그려야 동작합니다.";
 // 목록 칸 하나. 값은 [필드 값들]을 JSON 으로 담고, 저장 때 필드별로 나눈다.
 // pick: 지금 고른 값(목록을 다시 만들 때). 없으면 공기계 설정 값
 function choiceSelect(spec, ctx, pick) {
@@ -2061,6 +2117,7 @@ async function settingsContext() {
     // 지금 렌즈가 지원하는 노이즈 제거 값과 실제로 쓰는 값(IFC-05). 모르면 null
     ctx.noise_modes = Array.isArray(c.noise_modes) ? c.noise_modes.filter((x) => typeof x === "string") : null;
     ctx.noise_now = typeof c.noise_mode === "string" ? c.noise_mode : null;
+    ctx.hiresKnown = "breath_hires" in c;   // 분석 출력 키우기를 아는 앱인지(IFC-05)
   } catch (_) {}
   return ctx;
 }
@@ -2378,6 +2435,7 @@ async function loadSettings() {
       let label, input;
       if (typeof b === "string") {   // 켜고 끄기
         if (settingsData[a] === undefined) continue;
+        if (a === "breath_hires" && !ctx.hiresKnown) continue;
         label = b; input = document.createElement("input"); input.type = "checkbox";
         input.checked = invert ? !settingsData[a] : !!settingsData[a];
         input.dataset.path = a; input.dataset.kind = invert ? "boolneg" : "bool";
@@ -2393,6 +2451,10 @@ async function loadSettings() {
       const row = document.createElement("label"); row.className = "field";
       const span = document.createElement("span"); span.textContent = label;
       row.append(span, input); fs.append(row);
+      if (a === "breath_hires") {
+        const p = document.createElement("p"); p.className = "note";
+        p.textContent = BREATH_HIRES_NOTE; fs.append(p);
+      }
       if (typeof b !== "string") {
         if (b.caps) capRows.push({ spec: b, row });
         if (b.str && b.modes) {

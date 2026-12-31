@@ -583,5 +583,82 @@ class CameraCapsTextTest(unittest.TestCase):
         self.assertNotIn("777", out[0])                                                   # query_ms 는 보이지 않음
 
 
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathHiresTextTest(unittest.TestCase):
+    """상태 탭 "호흡 분석 크게"·"움직임 감지 평상시": 옛 앱이면 숨김, null 은 모름, 까닭은 한국어(모르는 것은 그대로),
+    어느 칸에 글자·목록·dict·아주 큰 수가 와도 예외 없이 "?" """
+    HIRES = {"state": "active", "reason": None, "size": [1440, 1080], "scale": 2.25, "crop": [200, 96, 1040, 888],
+             "remembered": [], "analysis_fps": 30.0, "lq_fps": 30.0, "scaled_frames": 103, "scale_ms_avg": 2.1,
+             "scale_ms_max": 4.0, "breath_copy_kb": 902.0}
+    NOISE = {"source": "scaled", "frames": 100, "cell_diff_avg": 0.62, "cell_diff_p95": 1.9, "level_avg": 0.0}
+    BAD = ["level_3", "<b>x</b>", [1, 2], [[1]], {"a": 1}, {"toString": 1}, 10**30, -1, True, 1e308, ""]
+
+    def run_cases(self, cases):
+        s = app_src()
+        src = "".join(re.search(p, s, re.S | re.M).group(0) for p in (
+            r"^const HIRES_STATE_NAME = .*?;\n", r"^const HIRES_REASON_NAME = \{.*?^\};\n", r"^const HIRES_SHOW_MAX = .*?;\n",
+            r"^const safeName = .*?;\n", r"^const numIn = .*?;\n", r"^const sizeIn = .*?;\n",
+            r"^function breathHiresText\(c\) \{.*?^\}\n", r"^function motionNoiseText\(c\) \{.*?^\}\n"))
+        return run_node(src + "const run = (cs) => cs.map((c) => [breathHiresText(c), motionNoiseText(c)]);", cases)
+
+    def test_texts(self):
+        H = self.HIRES
+        out = self.run_cases([
+            {"breath_hires": H, "analysis_size": [1440, 1080], "motion_noise": self.NOISE},
+            {},
+            {"breath_hires": None, "analysis_size": None, "motion_noise": None},
+            {"breath_hires": {**H, "state": "fallback", "reason": "too_slow", "size": None, "scale": None, "scaled_frames": 0,
+                              "remembered": ["1440x1080:config_failed", "960x720:new_reason", "<x>", 5] + ["640x480:low_fps"] * 20},
+             "analysis_size": [640, 480]},
+            {"breath_hires": {"state": "standby", "reason": "brand_new"}},
+            {"breath_hires": {"state": "off", "reason": None, "size": None, "analysis_fps": 30.0, "lq_fps": 30.0,
+                              "scaled_frames": 0, "scale_ms_avg": None}, "analysis_size": [640, 480],
+             "motion_noise": {**self.NOISE, "source": "camera"}},
+            {"breath_hires": {"state": "fallback", "reason": "thermal"}},
+        ])
+        self.assertEqual(out[0][0], "동작 중 · 큰 화면 1440x1080(2.25배) · 지금 분석 1440x1080 · 분석 30fps / 저화질 30fps"
+                                    " · 줄이기 103장 · 평균 2.1ms · 최대 4ms · 호흡 복사 902kB")
+        self.assertEqual(out[0][1], "줄인 640x480 · 100장 · 칸 차이 평균 0.62 · 95% 1.9 · 바뀐 칸 0%")
+        self.assertEqual(out[1], [None, None])
+        self.assertEqual(out[2], ["모름", "모름"])
+        self.assertTrue(out[3][0].startswith("되돌아감 · 까닭: 분석이 버거워 한 단계 작게 · 지금 분석 640x480 · "), out[3][0])
+        self.assertIn("기억한 실패: 1440x1080 세션 구성 실패, 960x720 new_reason, ?, ?, 640x480 분석 프레임 부족", out[3][0])
+        self.assertTrue(out[3][0].endswith("외 14개"))
+        self.assertEqual(out[4][0], "기다림 · 까닭: brand_new")
+        self.assertEqual(out[6][0], "되돌아감 · 까닭: 과열로 내려옴(앱을 다시 켜거나 설정을 껐다 켜야 다시 시도)")
+        self.assertEqual(out[5][0], "꺼짐 · 지금 분석 640x480 · 분석 30fps / 저화질 30fps")
+        self.assertTrue(out[5][1].startswith("카메라 640x480 · "))
+
+    def test_bad_every_field(self):
+        cases = []
+        for k in self.HIRES:
+            cases += [{"breath_hires": {**self.HIRES, k: b}, "analysis_size": [1440, 1080], "motion_noise": self.NOISE} for b in self.BAD]
+        for k in self.NOISE:
+            cases += [{"breath_hires": self.HIRES, "analysis_size": [1440, 1080], "motion_noise": {**self.NOISE, k: b}} for b in self.BAD]
+        cases += [{"breath_hires": b, "analysis_size": b, "motion_noise": b} for b in self.BAD]
+        out = self.run_cases(cases)
+        self.assertEqual(len(out), len(cases))
+        for (h, m), c in zip(out, cases):
+            for t in (h, m):
+                self.assertIsInstance(t, str, c)
+                for bad in ("<", "[object", "undefined", "NaN", "Infinity", "e+"):
+                    self.assertNotIn(bad, t, (t, c))
+                self.assertLess(len(t), 400)
+
+
+class BreathHiresSettingTest(unittest.TestCase):
+    """설정 "호흡 분석 화면 크게(시험용)": 호흡 묶음에 있고, 상태에 키가 없는 옛 앱이면 숨기며, 설명 문구가 있다"""
+
+    def test_static(self):
+        s = app_src()
+        self.assertIn('["breath_hires", "호흡 분석 화면 크게(시험용)"]', s)
+        self.assertIn('ctx.hiresKnown = "breath_hires" in c;', s)
+        self.assertIn('if (a === "breath_hires" && !ctx.hiresKnown) continue;', s)
+        note = re.search(r'^const BREATH_HIRES_NOTE = (.*?);\n', s, re.S | re.M).group(1)
+        text = "".join(re.findall(r'"([^"]*)"', note))
+        self.assertEqual(text, "작은 숨을 더 세밀하게 봅니다. 켜거나 끌 때, 켠 채로 호흡 측정을 켜거나 끌 때 실시간과 녹화가 잠깐 끊깁니다. "
+                               "측정 영역을 그려야 동작합니다.")
+
+
 if __name__ == "__main__":
     unittest.main()
