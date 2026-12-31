@@ -29,7 +29,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         /** 찾을 범위 [왼쪽, 위, 너비, 높이](0~1). null이면 화면 전체 */
         val roi: FloatArray? = null,
         val maxPoints: Int = 300,
-        val minHz: Double = 0.3,
+        val minHz: Double = 0.2,
         val maxHz: Double = 1.5,
         /** 0.1초 사이 이보다 많이 움직인 점을 뒤척임으로 본다(px) */
         val movePx: Float = 1.5f,
@@ -122,6 +122,38 @@ class BreathEstimator(private val cfg: Config = Config()) {
     class MotionStat(val points: Int, val tracked: Int, val moved: Int, val lost: Int, val commonPx: Float, val limit: Int, val cause: String?)
 
     var lastMotion: MotionStat? = null
+        private set
+
+    /**
+     * 판정(1초에 한 번) 한 번의 재료(진단용, IFC-05 `breath_diag.last_eval`). 주파수는 호흡수와 같은 뜻이라 넣지 않는다.
+     * @property reason 판정 결과(`measuring`, `confirming` 또는 NO_SIGNAL의 까닭)
+     * @property valid 구간 내내 따라간 측정 점, [ampPts] 그중 제 봉우리 진폭이 [MIN_AMP_PX] 이상, [ratioPts] 그중 봉우리 비율도 [MIN_POINT_RATIO] 이상(무리 후보)
+     * @property ampMaxPx, [ampMedPx] 측정 점마다 호흡 대역 봉우리 진폭(px)의 최대·가운데값
+     * @property group 마지막으로 고른 무리의 점 수(없으면 0), [groupAmpPx] 그 무리의 숨 주기 진폭 평균(px)
+     * @property peakRatio 무리 신호의 봉우리 비율, [autocorr] 자기상관, [peakAtEdge] 봉우리가 호흡 대역 끝에 붙었는지
+     * @property explained 주성분이 설명한 몫(0~1), [excluded] 둘러싸이지 않아 뺀 무리 수
+     * @property recentShare 최근 4초 신호 크기 / 구간 전체(signal_faded 판정), [backPx] 공통 흔들림의 숨 주기 진폭(px)
+     * @property outsideShare 숨 후보 밖을 보는 점 중 숨 주기로 크게 움직인 점의 비율, [refAvg] 기준과 맞는 점 비율의 구간 평균
+     * @property stillAmpPx 무리 밖 점(측정 점과 둘레 기준 점)의 숨 주기 진폭 가운데값(px). 그 자리의 잡음 크기로 본다
+     * 계산하지 못한 단계는 null
+     */
+    class EvalStat(
+        val reason: String, val valid: Int, val ampPts: Int, val ratioPts: Int, val ampMaxPx: Double?, val ampMedPx: Double?,
+        val group: Int, val groupAmpPx: Double?, val peakRatio: Double?, val autocorr: Double?, val peakAtEdge: Boolean?,
+        val explained: Double?, val excluded: Int, val recentShare: Double?, val backPx: Double?, val outsideShare: Double?, val refAvg: Double,
+        val stillAmpPx: Double? = null,
+    )
+
+    /** 이번 0.1초 분석에서 판정했으면 그 재료, 아니면 null(진단용) */
+    var lastEval: EvalStat? = null
+        private set
+
+    /**
+     * 이번 0.1초 분석에서 측정 구간(15초)을 채우기 전에 점을 다시 골랐으면 그 까닭, 아니면 null(진단용).
+     * `motion`(뒤척임·흔들림), `stale`(점을 많이 놓쳐 기준 영상이 낡음), `lost_at_start`(고른 점을 처음부터 따라가지 못함),
+     * `few_points`(고른 점이 12개 미만이라 다시 찾음). 움직임 뒤 기다리는 동안 다시 고르는 것은 세지 않는다
+     */
+    var lastRestart: String? = null
         private set
     /** 마지막 0.1초 묶음의 평균 휘도(0~255)와 묶은 프레임 수(진단용) */
     var lastLuma = 0f
@@ -227,6 +259,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val ts = bucketStart + bucketTs / bucketN
         bucketN = 0
         lastMotion = null
+        lastEval = null
+        lastRestart = null
         return step(Pyramid.build(img), ts, bucketMotion).let { r ->
             if (r.state == State.MEASURING || r.watch.isNotEmpty()) r else r.withWatch(watchPoints())
         }.also { last = it }
@@ -240,7 +274,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             return waiting(ts)
         }
         if (nMeas < MIN_POINTS) {
-            if (t - refT >= 2) refresh(pyr, t)
+            if (t - refT >= 2) refresh(pyr, t, "few_points")
             return waiting(ts)
         }
         val wasOk = tr.ok.copyOf()
@@ -251,7 +285,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         if (s == null && cfg.separateLost && firstStep) {
             // 고른 점을 처음부터 따라가지 못함(어둡거나 무늬가 약함). 움직임이 아니라 잴 수 없음
             lastMotion = MotionStat(nMeas, okMeas(tr), 0, (0 until nMeas).count { wasOk[it] } - okMeas(tr), 0f, 0, null)
-            if (t - refT >= 2) refresh(pyr, t)
+            if (t - refT >= 2) refresh(pyr, t, "lost_at_start")
             streak = 0
             return unstable(ts)
         }
@@ -266,7 +300,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             moving = true
             lastMoveT = t
             streak = 0
-            refresh(pyr, t)
+            refresh(pyr, t, "motion")
             return Result(ts, State.MOVING, reason = "moving")
         }
         samples.addLast(s!!) // cause가 null이면 s도 null이 아니다
@@ -285,7 +319,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         if (okMeas(tr) < (if (cfg.separateLost) survivors else nMeas) * 0.6) {
             // 조명이 바뀌는 등으로 기준 영상이 낡았다
             val filled = t - samples.first().t >= MIN_WINDOW_S
-            refresh(pyr, t)
+            refresh(pyr, t, "stale")
             if (cfg.separateLost) {
                 staleRefreshes = if (filled) 0 else staleRefreshes + 1
                 if (staleRefreshes >= 2) return unstable(ts)
@@ -374,7 +408,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
     }
 
     /** 지금 영상을 새 기준으로 삼고 특징점을 다시 고른다. 모아 둔 신호는 버린다. */
-    private fun refresh(pyr: Pyramid, t: Double) {
+    private fun refresh(pyr: Pyramid, t: Double, why: String? = null) {
+        if (why != null && (samples.isEmpty() || t - samples.first().t < MIN_WINDOW_S)) lastRestart = why
         val r = cfg.roi
         val area = if (r == null) PxRect(0, 0, w, h)
         else PxRect((r[0] * w).toInt(), (r[1] * h).toInt(), ((r[0] + r[2]) * w).toInt(), ((r[1] + r[3]) * h).toInt())
@@ -500,18 +535,35 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun evaluate(tr: FlowTracker, ts: Long): Result {
         val t0 = samples.first().t
         val n = ((samples.last().t - t0) * RATE).toInt() + 1
-        val spec = Spectrum(n)
+        val spec = Spectrum(n, first)
+        // 진단 재료(lastEval). 계산한 단계까지만 채운다
+        val refAvg = samples.sumOf { it.ref.toDouble() } / samples.size
+        var dValid = 0; var dAmp = 0; var dRatio = 0; var dAmpMax: Double? = null; var dAmpMed: Double? = null
+        var dGroup = 0; var dGroupAmp: Double? = null; var dRatioPk: Double? = null; var dAc: Double? = null; var dEdge: Boolean? = null
+        var dExpl: Double? = null; var dRecent: Double? = null; var dBack: Double? = null; var dOut: Double? = null; var dStill: Double? = null
+        var excluded = 0
+        fun stat(reason: String) = EvalStat(reason, dValid, dAmp, dRatio, dAmpMax, dAmpMed, dGroup, dGroupAmp, dRatioPk, dAc, dEdge,
+            dExpl, excluded, dRecent, dBack, dOut, refAvg, dStill)
+        fun no(reason: String): Result { lastEval = stat(reason); return fail(ts, reason) }
         // 공통 흔들림을 믿을 수 있어야 한다. 기준이 된 점 대부분이 그 흔들림과 맞지 않는 때가 잦으면(침대와 방이 따로 움직이는 등) 잴 수 없다
-        if (samples.count { it.ref < REF_MIN_SHARE } > samples.size * 0.2) return fail(ts, "no_reference")
+        if (samples.count { it.ref < REF_MIN_SHARE } > samples.size * 0.2) return no("no_reference")
         val np = nMeas
         val sx = arrayOfNulls<FloatArray>(np)
         val sy = arrayOfNulls<FloatArray>(np)
         val hz = DoubleArray(np)
         val score = DoubleArray(np)
-        for (i in 0 until np) {
+        val amps = ArrayList<Double>()
+        val nAll = tr.points.size
+        val rx = arrayOfNulls<FloatArray>(nAll)
+        val ry = arrayOfNulls<FloatArray>(nAll)
+        for (i in 0 until nAll) {
             if (samples.count { it.x[i].isNaN() } > samples.size * 0.1) continue
-            val x = resample(n, t0) { it.x[i] }
-            val y = resample(n, t0) { it.y[i] }
+            rx[i] = resample(n, t0) { it.x[i] }
+            ry[i] = resample(n, t0) { it.y[i] }
+        }
+        for (i in 0 until np) {
+            val x = rx[i] ?: continue
+            val y = ry[i]!!
             val p = spec.power(x)
             val q = spec.power(y)
             for (k in p.indices) p[k] += q[k]
@@ -519,21 +571,22 @@ class BreathEstimator(private val cfg: Config = Config()) {
             sx[i] = x
             sy[i] = y
             hz[i] = pk.hz
-            if (sqrt(p[pk.index]) >= MIN_AMP_PX) score[i] = pk.ratio
+            val amp = sqrt(p[pk.index])
+            amps += amp
+            if (amp >= MIN_AMP_PX) { score[i] = pk.ratio; dAmp++; if (pk.ratio >= MIN_POINT_RATIO) dRatio++ }
         }
+        dValid = amps.size
+        if (amps.isNotEmpty()) { amps.sort(); dAmpMax = amps.last(); dAmpMed = amps[amps.size / 2] }
         // 따라가는 모든 점(측정 점 + 둘레 기준 점)의 움직임. 숨 후보가 정지한 점에 둘러싸였는지 볼 때 쓴다
-        val nAll = tr.points.size
         val ax = arrayOfNulls<FloatArray>(nAll)
         val ay = arrayOfNulls<FloatArray>(nAll)
         for (i in 0 until nAll) {
             if (i < np) { ax[i] = sx[i]; ay[i] = sy[i]; continue }
-            if (samples.count { it.x[i].isNaN() } > samples.size * 0.1) continue
-            ax[i] = resample(n, t0) { it.x[i] }
-            ay[i] = resample(n, t0) { it.y[i] }
+            ax[i] = rx[i]
+            ay[i] = ry[i]
         }
         // 숨 후보는 침대 안의 국소적인 움직임이라 사방이 정지한 점에 둘러싸인다. 방(카메라를 침대에 붙였을 때)은 화면 끝까지 이어져
         // 둘러싸이지 않는다. 둘러싸이지 않은 무리는 그 무리와 이어져 같은 주기로 움직이는 점까지 통째로 빼고 다시 고른다
-        var excluded = 0
         val layerPts = ArrayList<Int>()
         var group: List<Int>
         var pc: Pair<FloatArray, DoubleArray>
@@ -542,27 +595,44 @@ class BreathEstimator(private val cfg: Config = Config()) {
         while (true) {
             group = largestGroup(tr, hz, score)
             lastExcluded = excluded
-            if (group.size < MIN_GROUP) return fail(ts, "no_periodic_motion")
-            pc = principal(group.flatMap { listOf(sx[it]!!, sy[it]!!) }) ?: return fail(ts, "incoherent")
-            pk = peak(spec.power(pc.first)) ?: return fail(ts, "no_periodic_motion")
+            dGroup = group.size; dGroupAmp = null; dRatioPk = null; dEdge = null; dExpl = null
+            if (group.size < MIN_GROUP) return no("no_periodic_motion")
+            pc = principal(group.flatMap { listOf(sx[it]!!, sy[it]!!) }).also { dExpl = lastExplained } ?: return no("incoherent")
+            val pw = spec.power(pc.first)
+            pk = peak(pw) ?: return no("no_periodic_motion")
             val f = pk.hz
+            dRatioPk = pk.ratio
+            // 봉우리가 대역 끝 칸이거나 대역 아래(계산 범위)에 더 큰 힘이 있으면, 대역 밖의 숨이나 느린 흐름이 끝 숫자로 붙은 것일 수 있다
+            val f0 = first + pk.index * Spectrum.STEP
+            dEdge = f0 < cfg.minHz + Spectrum.STEP - 1e-9 || f0 > cfg.maxHz - Spectrum.STEP + 1e-9 ||
+                pw.indices.any { first + it * Spectrum.STEP < cfg.minHz - 1e-9 && pw[it] > pw[pk.index] }
+            if (dEdge == true) return no("no_periodic_motion")
             chest = group.map { hypot(spec.amplitude(sx[it]!!, f), spec.amplitude(sy[it]!!, f)) }.average()
+            dGroupAmp = chest
             val comp = component(tr, group, ax, ay, spec, f, max(0.1, 0.5 * chest)) ?: break
-            if (++excluded > MAX_EXCLUDED) return fail(ts, "no_reference")
+            if (++excluded > MAX_EXCLUDED) { excluded--; lastExcluded = excluded; return no("no_reference") }
             for (i in comp) { if (i < np) score[i] = 0.0; layerPts += i }
         }
         lastExcluded = excluded
+        run {
+            val inG = group.toHashSet()
+            val v = (0 until nAll).filter { ax[it] != null && it !in inG }.map { hypot(spec.amplitude(ax[it]!!, pk.hz), spec.amplitude(ay[it]!!, pk.hz)) }.sorted()
+            dStill = if (v.isEmpty()) null else v[v.size / 2]
+        }
         val signal = pc.first
         val ac = autocorrelation(signal, pk.hz)
-        if (pk.ratio < MIN_RATIO || ac < MIN_AUTOCORR) return fail(ts, "irregular")
+        dAc = ac
+        if (pk.ratio < MIN_RATIO || ac < MIN_AUTOCORR) return no("irregular")
 
         // 분석 구간 20초에는 이미 끝난 움직임도 들어 있다. 최근 신호가 약해지면 옛 숫자를 계속 보여 주지 않는다
         val recent = (RECENT_S * RATE).toInt()
-        if (rms(detrended(signal.copyOfRange(n - recent, n))) < 0.45 * rms(signal)) return fail(ts, "signal_faded")
+        dRecent = rms(detrended(signal.copyOfRange(n - recent, n))) / rms(signal)
+        if (dRecent!! < 0.45) return no("signal_faded")
 
         // 배경(카메라·침대)도 같은 주기로 흔들리면 흔들림이 새어 들어온 것인지 구별할 수 없다
         val back = hypot(spec.amplitude(resample(n, t0) { it.gx }, pk.hz), spec.amplitude(resample(n, t0) { it.gy }, pk.hz))
-        if (back > max(0.1, 0.5 * chest)) return fail(ts, "background_same_rhythm")
+        dBack = back
+        if (back > max(0.1, 0.5 * chest)) return no("background_same_rhythm")
         // 침대와 따로 노는 면(카메라를 침대에 붙였을 때의 방 등)이 숨과 같은 주기로 움직이면 숫자를 내지 않는다.
         // 그 면을 보는 점: 측정 영역 둘레의 기준 점, 뺀 면의 점, 영역이 없으면 화면 가장자리 띠의 점(숨 후보 무리도 포함).
         // 이 점들 가운데 [OUTSIDE_SHARE] 넘게 숨 주기로 가슴의 절반 넘게 움직이면, 숨 후보가 그 면이거나 그 면의 흔들림이 새어 든 것일 수 있다
@@ -577,7 +647,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
             hypot(spec.amplitude(resample(n, t0) { it.x[i] }, pk.hz), spec.amplitude(resample(n, t0) { it.y[i] }, pk.hz)) > outThr
         }
         lastOutsideShare = if (outside.isEmpty()) 0.0 else outMoving.toDouble() / outside.size
-        if (outMoving >= MIN_GROUP && lastOutsideShare > OUTSIDE_SHARE) return fail(ts, "background_same_rhythm")
+        dOut = lastOutsideShare
+        if (outMoving >= MIN_GROUP && lastOutsideShare > OUTSIDE_SHARE) return no("background_same_rhythm")
 
         streak = if (streak > 0 && abs(pk.hz - streakHz) < 0.12) streak + 1 else 1
         streakHz = pk.hz
@@ -601,6 +672,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         prevT0 = t0
         prevPts = pts
         prevVec = vec
+        lastEval = stat(if (streak < CONFIRM) "confirming" else "measuring")
         if (streak < CONFIRM) return Result(ts, State.WARMUP, reason = "confirming", region = region, points = pts)
         val peakAbs = sig.maxOf { abs(it) }
         val k = (WAVE_S * RATE).toInt().coerceAtMost(n)
@@ -649,6 +721,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
     /** 마지막 평가에서 숨 후보 밖을 보는 점 가운데 숨 주기로 크게 움직인 점의 비율. 진단·시험용 */
     var lastOutsideShare = 0.0
         private set
+
+    /** 마지막 주성분이 설명한 몫(진단용) */
+    private var lastExplained: Double? = null
 
     /** 마지막 평가에서 둘러싸이지 않아 뺀 무리 수. 진단·시험용 */
     var lastExcluded = 0
@@ -740,6 +815,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
      * @return 주성분 신호 s와 신호마다의 계수 c(길이 1). 신호 k ≈ c[k] × s
      */
     private fun principal(ch: List<FloatArray>): Pair<FloatArray, DoubleArray>? {
+        lastExplained = null
         val m = ch.size
         val n = ch[0].size
         val total = ch.sumOf { c -> c.sumOf { (it * it).toDouble() } }
@@ -767,6 +843,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             s = o
         }
         val explained = s.sumOf { (it * it).toDouble() } / total
+        lastExplained = explained
         return if (explained >= MIN_EXPLAINED) s to coef else null
     }
 
@@ -776,16 +853,16 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun peak(p: DoubleArray): Peak? {
         var k = -1
         for (i in 1 until p.size - 1) {
-            val f = Spectrum.hz(i)
+            val f = first + i * Spectrum.STEP
             if (f < cfg.minHz - 1e-9 || f > cfg.maxHz + 1e-9) continue
             if (p[i] >= p[i - 1] && p[i] >= p[i + 1] && (k < 0 || p[i] > p[k])) k = i
         }
         if (k < 0) return null
         var total = 0.0
         var part = 0.0
-        val f0 = Spectrum.hz(k)
+        val f0 = first + k * Spectrum.STEP
         for (i in p.indices) {
-            val f = Spectrum.hz(i)
+            val f = first + i * Spectrum.STEP
             total += p[i]
             if (abs(f - f0) <= PEAK_HALF_HZ || abs(f - 2 * f0) <= PEAK_HALF_HZ) part += p[i]
         }
@@ -813,14 +890,20 @@ class BreathEstimator(private val cfg: Config = Config()) {
     }
 
     /** 한(Hann) 창을 씌운 직접 푸리에 변환. 표본이 200개뿐이라 필요한 주파수만 계산한다. */
-    private class Spectrum(private val n: Int) {
+    /** 스펙트럼을 계산하는 가장 낮은 주파수. 호흡 대역 아래 끝보다 0.1Hz 낮게 잡아, 대역 끝에서 아래로 더 커지는 흐름을 봉우리로 보지 않는다 */
+    private val first = Math.round((cfg.minHz - 0.1) / Spectrum.STEP) * Spectrum.STEP
+
+    private class Spectrum(private val n: Int, private val first: Double) {
+        /** [first]~3.0Hz */
+        private val count = ((LAST - first) / STEP).roundToInt() + 1
+        private fun hz(k: Int) = first + k * STEP
         private val win = DoubleArray(n) { 0.5 - 0.5 * cos(2 * PI * it / (n - 1)) }
         private val gain = 2 / win.sum()
-        private val c = Array(COUNT) { k -> FloatArray(n) { (win[it] * cos(2 * PI * hz(k) * it / RATE)).toFloat() } }
-        private val s = Array(COUNT) { k -> FloatArray(n) { (win[it] * sin(2 * PI * hz(k) * it / RATE)).toFloat() } }
+        private val c = Array(count) { k -> FloatArray(n) { (win[it] * cos(2 * PI * hz(k) * it / RATE)).toFloat() } }
+        private val s = Array(count) { k -> FloatArray(n) { (win[it] * sin(2 * PI * hz(k) * it / RATE)).toFloat() } }
 
         /** 주파수마다 진폭(px)의 제곱 */
-        fun power(x: FloatArray) = DoubleArray(COUNT) { k ->
+        fun power(x: FloatArray) = DoubleArray(count) { k ->
             var a = 0f
             var b = 0f
             val ck = c[k]
@@ -841,9 +924,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
         companion object {
             const val STEP = 0.025
-            private const val FIRST = 0.2
-            private const val COUNT = 113 // 0.2~3.0Hz
-            fun hz(i: Int) = FIRST + i * STEP
+            private const val LAST = 3.0
         }
     }
 

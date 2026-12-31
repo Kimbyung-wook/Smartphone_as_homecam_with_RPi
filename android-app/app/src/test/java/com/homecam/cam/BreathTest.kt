@@ -77,6 +77,13 @@ private class Scene(
     val fieldY: ((Double, Float, Float) -> Float)? = null,
     /** 가슴·배 타원의 크기 배율(가까이서 찍으면 크다) */
     val chestScale: Float = 1f,
+    /**
+     * 숨에 따른 옷의 움직임 모양. 0: 가운데가 가장 큰 위아래 이동, 1: 몸통 전체가 똑같이 위아래 이동,
+     * 2: 위에서 찍을 때 가슴이 카메라 쪽으로 오르내려 화면 가운데에서 바깥쪽으로 퍼지는 움직임(가장 큰 점이 [chest] px)
+     */
+    val profile: Int = 0,
+    /** 잡음을 이웃 화소와 섞어(실제 카메라처럼 덩어리진 잡음) 쓴다. 화소 하나의 표준편차는 [noise] 그대로 */
+    val noiseCorr: Boolean = false,
 ) {
     private val bed = Texture(seed, contrast)
     private val cloth = Texture(seed + 100, contrast * 0.6f)
@@ -92,6 +99,19 @@ private class Scene(
         val g = light(t)
         val cov = cover?.invoke(t)?.toFloat() ?: 0f
         val n0 = rnd.nextInt(MASK)
+        val nz = if (!noiseCorr) null else FloatArray(W * H) { GAUSS[(n0 + it) and MASK] }.let { a ->
+            // 가로세로 [1,1,1]/3을 두 번: 표준편차가 0.235배가 되므로 되돌린다
+            var g = a
+            repeat(2) {
+                val o = FloatArray(W * H)
+                for (y in 0 until H) for (x in 0 until W) o[y * W + x] = (g[y * W + max(0, x - 1)] + g[y * W + x] + g[y * W + min(W - 1, x + 1)]) / 3
+                val o2 = FloatArray(W * H)
+                for (y in 0 until H) for (x in 0 until W) o2[y * W + x] = (o[max(0, y - 1) * W + x] + o[y * W + x] + o[min(H - 1, y + 1) * W + x]) / 3
+                g = o2
+            }
+            for (i in g.indices) g[i] *= 4.26f
+            g
+        }
         for (y in 0 until H) for (x in 0 until W) {
             val k = depth?.invoke(x.toFloat(), y.toFloat()) ?: 1f
             val sx = x - cx * k - (fieldX?.invoke(t, x.toFloat(), y.toFloat()) ?: 0f)
@@ -101,8 +121,12 @@ private class Scene(
             val r = ex * ex + ey * ey
             // 가운데가 가장 크게 움직이고 가장자리로 갈수록 작다
             val v = if (chest != null && r < 1f && ey < -1f + 2f * cov) blanket.at(sx, sy)
-            else if (chest != null && r < 1f) cloth.at(sx - b, sy - c * exp(-r)) else bed.at(sx, sy)
-            out[y * W + x] = (v * g + GAUSS[(n0 + y * W + x) and MASK] * noise).toInt().coerceIn(0, 255).toByte()
+            else if (chest != null && r < 1f) when (profile) {
+                1 -> cloth.at(sx - b, sy - c)
+                2 -> { val k2 = c * exp(-r) / (0.4289f * 60 * chestScale); cloth.at(sx - b - k2 * (sx - b - 160), sy - k2 * (sy - 120)) }
+                else -> cloth.at(sx - b, sy - c * exp(-r))
+            } else bed.at(sx, sy)
+            out[y * W + x] = (v * g + (nz?.get(y * W + x) ?: GAUSS[(n0 + y * W + x) and MASK]) * noise).toInt().coerceIn(0, 255).toByte()
         }
         val k = smooth?.invoke(t)?.toFloat() ?: 0f
         if (k > 0f) {
@@ -809,6 +833,67 @@ class BreathMotionTest {
         assertEquals(9, j.getInt("limit"))
         val by = j.getJSONObject("moving_by")
         assertEquals(1, by.getInt("lost")); assertEquals(1, by.getInt("few_points")); assertEquals(0, by.getInt("detector"))
+        assertEquals(0, j.getInt("evals"))
+        assertTrue(j.isNull("last_eval"))
+        assertEquals(1, j.getJSONObject("step_by").getInt("collecting"))
+    }
+}
+
+/** 판정 단계 진단(IFC-05 `breath_diag`의 `eval_by`·`last_eval` 등) */
+class BreathEvalDiagTest {
+    private fun run(scene: Scene, seconds: Double, est: BreathEstimator = BreathEstimator()): Pair<List<BreathEstimator.EvalStat>, BreathDiag> {
+        val d = BreathDiag(windowMs = 10_000)
+        val evals = ArrayList<BreathEstimator.EvalStat>()
+        for (i in 0 until (seconds * 30).toInt()) {
+            val t = i / 30.0
+            val r = est.addFrame(scene.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong()) ?: continue
+            est.lastEval?.let { evals += it }
+            d.add(r, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart)
+            d.onFrame()
+            d.roll((t * 1000).toLong())
+        }
+        return evals to d
+    }
+
+    @Test fun breathingShowsMeasuringWithGroupAmplitude() {
+        val (ev, d) = run(Scene(wave(0.7, 0.8)), 32.0)
+        // 15초부터 1초마다 판정. 진단은 10초 구간마다 끊으므로 마지막 구간은 20~30초
+        assertTrue("${ev.size}", ev.size in 14..19)
+        val m = ev.last()
+        assertEquals("measuring", m.reason)
+        assertTrue(m.group >= 4)
+        assertTrue("${m.groupAmpPx}", m.groupAmpPx!! in 0.2..1.0)
+        assertTrue(m.ratioPts in m.group..m.ampPts)
+        assertTrue(m.ampPts <= m.valid)
+        assertEquals(false, m.peakAtEdge)
+        assertTrue(m.autocorr!! >= 0.5 && m.peakRatio!! >= 0.6 && m.recentShare!! >= 0.45)
+        assertTrue(m.refAvg > 0.8)
+        val j = d.last!!
+        assertTrue(j.getInt("evals") >= 9)
+        assertEquals(j.getInt("evals"), j.getJSONObject("eval_by").let { b -> BreathDiag.EVAL_REASONS.sumOf { b.getInt(it) } })
+        val le = j.getJSONObject("last_eval")
+        assertEquals("measuring", le.getString("reason"))
+        // 주파수(호흡수와 같은 뜻)는 내지 않는다
+        for (k in le.keys()) assertFalse(k, k.contains("hz") || k.contains("bpm") || k.contains("freq"))
+    }
+
+    @Test fun emptyBedShowsWhereItStopped() {
+        val (ev, d) = run(Scene(), 25.0)
+        assertTrue(ev.isNotEmpty())
+        assertTrue(ev.none { it.reason == "measuring" || it.reason == "confirming" })
+        assertTrue(ev.all { it.reason in BreathDiag.EVAL_REASONS })
+        assertEquals("no_periodic_motion", ev.last().reason)
+        assertTrue(ev.last().group < 4)
+        assertNull(ev.last().groupAmpPx)
+        assertTrue(d.last!!.getJSONObject("eval_by").getInt("no_periodic_motion") >= 5)
+    }
+
+    @Test fun restartBeforeWindowIsCounted() {
+        // 8초마다 크게 뒤척이면 15초를 채우지 못한다
+        val (ev, d) = run(Scene(wave(0.7, 0.8), bodyShift = { t -> if (t % 8.0 < 0.3) 10.0 * (t % 8.0) / 0.3 else 0.0 }), 30.0)
+        assertTrue(ev.isEmpty())
+        assertTrue(d.last!!.getJSONObject("restart_by").getInt("motion") >= 1)
+        assertTrue(d.last!!.getJSONObject("step_by").getInt("moving") >= 1)
     }
 }
 
@@ -1309,3 +1394,94 @@ class BreathRoomShape0Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(0
 class BreathRoomShape1Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(1) }
 class BreathRoomShape2Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(2) }
 class BreathRoomShape3Test { @Test fun emptyBedNeverMeasures() = RoomShape.run(3) }
+
+/** 실제 숨처럼 들숨이 짧고 날숨이 길며, 숨마다 길이(jitter)와 크기가 조금씩 다르다 */
+private class FieldBreath(val hz: Double, val amp: Double, val jitter: Double, seed: Long) : (Double) -> Double {
+    private val st = ArrayList<Double>(); private val du = ArrayList<Double>(); private val am = ArrayList<Double>()
+    init {
+        val rnd = Random(seed)
+        var t = -30.0
+        while (t < 120) {
+            val d = (1 / hz) * (1 + jitter * rnd.nextGaussian()).coerceIn(0.6, 1.6)
+            st += t; du += d; am += amp * (1 + 0.2 * rnd.nextGaussian()).coerceIn(0.5, 1.5); t += d
+        }
+    }
+    private fun k(x: Double) = st.binarySearch(x).let { if (it < 0) -it - 2 else it }.coerceIn(0, st.size - 1)
+    override fun invoke(x: Double): Double {
+        val k = k(x)
+        val ph = ((x - st[k]) / du[k]).coerceIn(0.0, 1.0)
+        val s = if (ph < 0.4) (1 - kotlin.math.cos(PI * ph / 0.4)) / 2 else (1 + kotlin.math.cos(PI * (ph - 0.4) / 0.6)) / 2
+        return am[k] * (2 * s - 1)
+    }
+    private fun phase(x: Double) = k(x) + ((x - st[k(x)]) / du[k(x)]).coerceIn(0.0, 1.0)
+    /** 최근 20초의 실제 호흡수(분당) */
+    fun rate(t: Double) = (phase(t) - phase(t - 20)) * 3
+}
+
+/**
+ * 실기 수준 잡음(잡음1)에서의 안전 시험. 장면 320x240의 1px는 분석 영상 640x480의 2px다.
+ * - 잡음1: 화소 잡음 6에 이웃 화소와 섞은 잡음. 점마다 1초 흔들림이 약 0.1px(640 기준)로 실기(가운데값 0.10px)와 같다
+ * - 한계: 잡음1에서는 진폭 0.5px 미만(640 기준)의 숨을 잴 수 없다(주성분이 잡음에 묻혀 `incoherent`). 0.2px 이하는 어떤 방법으로도 이 잡음에서 숨과 잡음을 가르지 못했다
+ * - 이웃 점 평균으로 잡음을 줄이는 안은 이 잡음에서 빈 침대에 숫자를 내서 넣지 않았다. 그때 숫자가 나온 두 장면을 여기서 계속 지킨다
+ */
+class BreathFieldNoiseTest {
+    private val roi = floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f)
+    private fun noisy(chest: ((Double) -> Double)?, seed: Long, profile: Int = 0, contrast: Float = 25f,
+                      fieldX: ((Double, Float, Float) -> Float)? = null, fieldY: ((Double, Float, Float) -> Float)? = null) =
+        Scene(chest, noise = 6.0, noiseCorr = true, seed = seed, profile = profile, contrast = contrast, fieldX = fieldX, fieldY = fieldY)
+
+    @Test
+    fun noiseOnlyNeverMeasures() {
+        for (seed in 0L until 4L) for (r in listOf<FloatArray?>(null, roi, floatArrayOf(0f, 0f, 1f, 1f))) {
+            val rs = noisy(null, 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f).run(60.0, BreathEstimator(BreathEstimator.Config(roi = r)))
+            assertTrue("씨앗 $seed 영역 ${r?.toList()}: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+
+    /** 영역 아래 1/3과 그 밖이 0.45Hz로 아주 작게(0.6px, 640 기준) 흔들리는 빈 침대. 이웃 평균을 켜면 씨앗 10개 중 5개에서 숫자가 나왔다 */
+    @Test
+    fun emptyBedWithFaintSwayInPartOfRoi() {
+        val w = 2 * PI * 0.45
+        for (seed in 0L until 10L) {
+            val rs = noisy(null, 1000L + seed, contrast = 35f,
+                fieldX = { t, _, y -> if (y < 156f) 0f else (0.3 * (sin(w * t) + 0.25 * sin(2 * w * t))).toFloat() },
+                fieldY = { t, _, y -> if (y < 156f) 0f else (0.2 * sin(w * t + 0.6)).toFloat() })
+                .run(26.0, BreathEstimator(BreathEstimator.Config(roi = floatArrayOf(.2f, .2f, .6f, .6f))))
+            assertTrue("씨앗 $seed: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+
+    /** 영역 바로 바깥 테두리가 0.7Hz로 크게(6px, 640 기준) 흔들리는 빈 침대. 이웃 평균을 켜면 점 4~5개짜리 무리로 숫자가 나왔다 */
+    @Test
+    fun emptyBedWithShakingBorderOutsideRoi() {
+        val w = 2 * PI * 0.7
+        val bed = { x: Float, y: Float -> x in 16f..304f && y in 12f..228f }
+        for (seed in 0L until 10L) for (nz in listOf(1.0 to false, 6.0 to true)) {
+            fun k(y: Float) = if (y > 130f) 1.6f else 1f
+            val rs = Scene(null, noise = nz.first, noiseCorr = nz.second, seed = 1000L + seed, contrast = 35f,
+                fieldX = { t, x, y -> if (bed(x, y)) 0f else (3.0 * (sin(w * t) + 0.25 * sin(2 * w * t))).toFloat() * k(y) },
+                fieldY = { t, x, y -> if (bed(x, y)) 0f else (1.0 * sin(w * t + 0.6)).toFloat() * k(y) })
+                .run(26.0, BreathEstimator(BreathEstimator.Config(roi = floatArrayOf(.45f, .4f, .5f, .55f))))
+            assertTrue("씨앗 $seed 잡음 ${nz.first}: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+
+    /** 범위(0.2Hz) 아래의 숨이 범위 끝 숫자(분당 12회)로 붙지 않는다. 낮은 잡음에서 0.17Hz 숨이 12로 붙던 장면을 포함한다 */
+    @Test
+    fun breathBelowBandIsNotSnappedToEdge() {
+        for (hz in listOf(0.15, 0.17)) for (a in listOf(0.1, 0.5, 1.0)) for (nz in listOf(2.0 to false, 6.0 to true)) for (p in 0..1) {
+            val br = FieldBreath(hz, a / 2, 0.1, 99)
+            val rs = Scene(br, noise = nz.first, noiseCorr = nz.second, profile = p).run(50.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
+            assertTrue("${hz}Hz ${a}px 잡음 ${nz.first} 모양 $p: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+
+    /** 한계 기록: 잡음1에서 0.3px(640 기준) 숨은 잡지 못한다. 이 시험이 깨지면 한계가 바뀐 것이니 빈 침대 안전 시험을 모두 다시 확인하고 이 시험을 고친다 */
+    @Test
+    fun faintBreathUnderFieldNoiseIsBeyondLimit() {
+        for (hz in listOf(0.4, 0.7)) for (p in 0..1) {
+            val rs = noisy(FieldBreath(hz, 0.3 / 2, 0.1, 300L), 1L, profile = p).run(45.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
+            assertTrue("${hz}Hz 모양 $p: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+}

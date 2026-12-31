@@ -143,7 +143,7 @@ class BreathWorker(
             val res = est.addFrame(f.data, f.w, f.h, f.rowStride, f.pixelStride, f.tsNs, ext)
             if (res != null) {
                 load.onStep((System.nanoTime() - t0) / 1e6)
-                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames)
+                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart)
                 val st = BreathReport.state(res).first.name
                 if (s.live) state = st
                 val now = System.currentTimeMillis()

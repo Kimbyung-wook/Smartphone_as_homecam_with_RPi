@@ -201,6 +201,11 @@ class BreathDiag(private val windowMs: Long = 10_000) {
     private var limit = 0
     private var moving = 0
     private val by = LinkedHashMap<String, Int>()
+    private val stepBy = LinkedHashMap<String, Int>()
+    private val evalBy = LinkedHashMap<String, Int>()
+    private val restartBy = LinkedHashMap<String, Int>()
+    private var evals = 0
+    private var lastEval: BreathEstimator.EvalStat? = null
     private var lumaSum = 0.0
     private var lumaMin = Float.MAX_VALUE
     private var bucketFrames = 0L
@@ -212,9 +217,14 @@ class BreathDiag(private val windowMs: Long = 10_000) {
     /**
      * 0.1초 분석 한 번의 결과와 판정 재료
      * @param luma 그 묶음의 평균 휘도(0~255), [bucketN] 묶은 프레임 수
+     * @param eval 이번에 판정했으면 그 재료([BreathEstimator.lastEval]), [restart] 측정 구간을 채우기 전에 다시 시작한 까닭([BreathEstimator.lastRestart])
      */
-    fun add(r: BreathEstimator.Result, m: BreathEstimator.MotionStat?, luma: Float = 0f, bucketN: Int = 0) {
+    fun add(r: BreathEstimator.Result, m: BreathEstimator.MotionStat?, luma: Float = 0f, bucketN: Int = 0,
+            eval: BreathEstimator.EvalStat? = null, restart: String? = null) {
         steps++
+        if (eval != null) { evals++; evalBy[eval.reason] = (evalBy[eval.reason] ?: 0) + 1; lastEval = eval }
+        else r.reason?.let { if (it in STEP_REASONS) stepBy[it] = (stepBy[it] ?: 0) + 1 }
+        restart?.let { restartBy[it] = (restartBy[it] ?: 0) + 1 }
         lumaSum += luma
         if (luma < lumaMin) lumaMin = luma
         bucketFrames += bucketN
@@ -252,14 +262,21 @@ class BreathDiag(private val windowMs: Long = 10_000) {
             put("moving_by", org.json.JSONObject().apply {
                 for (k in CAUSES) put(k, by[k] ?: 0)
             })
+            put("step_by", org.json.JSONObject().apply { for (k in STEP_REASONS) put(k, stepBy[k] ?: 0) })
+            put("evals", evals)
+            put("eval_by", org.json.JSONObject().apply { for (k in EVAL_REASONS) put(k, evalBy[k] ?: 0) })
+            put("restart_by", org.json.JSONObject().apply { for (k in RESTARTS) put(k, restartBy[k] ?: 0) })
+            put("last_eval", lastEval?.let(::evalJson) ?: JSONObject.NULL)
         }
         start = nowMs
         steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0
         lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; by.clear()
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
+        stepBy.clear(); evalBy.clear(); restartBy.clear(); evals = 0; lastEval = null
     }
 
     fun clear() {
+        stepBy.clear(); evalBy.clear(); restartBy.clear(); evals = 0; lastEval = null
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
         last = null
         start = Long.MIN_VALUE
@@ -269,5 +286,35 @@ class BreathDiag(private val windowMs: Long = 10_000) {
 
     companion object {
         val CAUSES = listOf("moved", "lost", "common", "few_points", "detector")
+        /** 판정 전에 멈춘 0.1초 분석의 까닭 */
+        val STEP_REASONS = listOf("collecting", "few_features", "too_dark", "unstable_features", "moving")
+        val EVAL_REASONS = listOf("measuring", "confirming", "no_periodic_motion", "incoherent", "irregular", "signal_faded",
+            "background_same_rhythm", "no_reference")
+        val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points")
+
+        private fun r2(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL
+        private fun r3(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 1000) / 1000.0 } ?: JSONObject.NULL
+
+        /** 주파수(호흡수와 같은 뜻)는 넣지 않는다. 대역 끝에 붙었는지만 낸다 */
+        fun evalJson(e: BreathEstimator.EvalStat) = org.json.JSONObject().apply {
+            put("reason", e.reason)
+            put("valid_points", e.valid)
+            put("amp_points", e.ampPts)
+            put("ratio_points", e.ratioPts)
+            put("amp_max_px", r3(e.ampMaxPx))
+            put("amp_median_px", r3(e.ampMedPx))
+            put("group", e.group)
+            put("group_amp_px", r3(e.groupAmpPx))
+            put("peak_ratio", r2(e.peakRatio))
+            put("peak_at_edge", e.peakAtEdge ?: JSONObject.NULL)
+            put("autocorr", r2(e.autocorr))
+            put("explained", r2(e.explained))
+            put("excluded", e.excluded)
+            put("recent_share", r2(e.recentShare))
+            put("back_px", r3(e.backPx))
+            put("outside_share", r2(e.outsideShare))
+            put("ref_avg", r2(e.refAvg))
+            put("still_amp_px", r3(e.stillAmpPx))
+        }
     }
 }

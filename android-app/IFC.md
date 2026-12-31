@@ -144,7 +144,7 @@ flowchart LR
   |---|---|
   | `ts_ms` | 보낸 시각(다른 이벤트와 같은 벽시계, ms) |
   | `state` | `WARMUP`(모으는 중, 최소 15초), `MEASURING`(주기가 뚜렷함), `MOVING`(뒤척임·큰 흔들림), `NO_SIGNAL`(잴 수 없음. 호흡이 없다는 뜻이 아님), `OFF`(끔) |
-  | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null |
+  | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null<br>재는 범위는 0.2~1.5Hz(분당 12~90회). 봉우리가 범위 끝 칸이거나 범위 아래에 더 큰 힘이 있으면 숫자를 내지 않는다(`no_periodic_motion`)<br>한계: 점마다 잡음이 실기 수준(약 0.1px)이면 진폭 0.5px 미만(640x480 분석 화소)의 숨은 잴 수 없다 |
   | `confidence` | 0~1. 주기가 얼마나 뚜렷한지이며 호흡이 맞을 확률이 아니다 |
   | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`, `unstable_features`(점이 잡음에 흔들려 믿고 따라갈 수 없음), `too_dark`(같은 까닭인데 평균 휘도가 40 미만), `no_reference`(흔들림의 기준을 믿을 수 없음: 기준이 된 점 대부분이 공통 흔들림과 맞지 않는 때가 잦거나, 정지한 점에 둘러싸이지 않은 움직임을 네 번 넘게 빼야 함), `invalid_value`(계산 오류로 숫자가 유한하지 않음). `MEASURING`이면 null |
   | `warmup_left_s` | `WARMUP`·`collecting`일 때만: 이대로 가만히 있으면 측정 구간(15초)이 찰 때까지 남은 초(0~15, 소수 1자리). 모아 둔 첫 표본의 시각으로 센다. 움직임이나 점 다시 고르기로 구간이 처음부터 시작하면 15로 돌아간다. 구간이 차도 숫자는 확인(`confirming`)을 거친 뒤에 나온다. 그 밖의 상태, `confirming`, 아직 점을 고르기 전에는 null |
@@ -325,6 +325,38 @@ flowchart LR
       - `common`: 공통 이동이 4.5px 초과
       - `few_points`: 따라간 점이 12개 미만
       - `detector`: 기존 움직임 감지(IFC-07 `breath_*` 참고)
+    - `step_by`: 판정 전에 멈춘 0.1초 분석의 결과별 횟수. `collecting`(측정 구간 15초를 모으는 중), `few_features`(고른 점이 12개 미만), `too_dark`, `unstable_features`, `moving`
+    - `evals`: 판정(측정 구간이 찬 뒤 1초에 한 번) 횟수. `eval_by`: 판정 결과별 횟수. `measuring`, `confirming`(숫자를 내기 전 확인 중), 그 밖은 IFC-07 `breath` 메시지의 `reason`과 같다
+    - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수
+      - `motion`: 뒤척임·흔들림(`MOVING`을 일으킨 0.1초마다 센다)
+      - `stale`: 점을 많이 놓쳐 기준 영상이 낡음
+      - `lost_at_start`: 고른 점을 처음부터 따라가지 못함
+      - `few_points`: 고른 점이 12개 미만이라 다시 찾음
+    - `last_eval`: 이 구간 마지막 판정의 재료. 이 구간에 판정이 없으면 null. 계산하기 전에 멈춘 단계의 값은 null. 주파수는 호흡수와 같은 뜻이라 넣지 않는다
+      ```json
+      {"reason": "irregular", "valid_points": 280, "amp_points": 120, "ratio_points": 30, "amp_max_px": 0.41, "amp_median_px": 0.05,
+       "group": 18, "group_amp_px": 0.12, "peak_ratio": 0.48, "peak_at_edge": false, "autocorr": 0.31, "explained": 0.72,
+       "excluded": 0, "recent_share": null, "back_px": null, "outside_share": null, "ref_avg": 0.93, "still_amp_px": 0.04}
+      ```
+      | 필드 | 뜻 | 숫자를 내는 조건 |
+      |---|---|---|
+      | `reason` | 판정 결과 | `measuring` |
+      | `valid_points` | 구간 내내 따라간 측정 점 수 | |
+      | `amp_points` | 그중 호흡 대역 봉우리 진폭이 0.03px 이상인 점 | |
+      | `ratio_points` | 그중 봉우리 비율도 0.4 이상인 점(무리 후보) | |
+      | `amp_max_px`, `amp_median_px` | 측정 점마다 호흡 대역 봉우리 진폭(px)의 최대·가운데값 | |
+      | `group` | 마지막으로 고른 무리의 점 수 | 4 이상 |
+      | `group_amp_px` | 그 무리의 숨 주기 진폭 평균(px) | |
+      | `peak_ratio` | 무리 신호에서 봉우리(와 2배 주파수)가 차지하는 비율 | 0.6 이상 |
+      | `peak_at_edge` | 봉우리가 호흡 대역 끝 칸이거나 대역 아래에 더 큰 힘이 있는지. 대역 밖의 숨이나 느린 흐름이 끝 숫자로 붙은 것일 수 있음 | false(true면 `no_periodic_motion`) |
+      | `autocorr` | 한 주기 뒤 신호와의 자기상관 | 0.5 이상 |
+      | `explained` | 무리 점들의 움직임 중 주성분 하나가 설명한 몫 | 0.5 이상(아니면 `incoherent`) |
+      | `excluded` | 정지한 점에 둘러싸이지 않아 뺀 무리 수 | 4 이하(넘으면 `no_reference`) |
+      | `recent_share` | 최근 4초 신호 크기 / 구간 전체 | 0.45 이상(아니면 `signal_faded`) |
+      | `back_px` | 공통 흔들림의 숨 주기 진폭(px) | 0.1과 `group_amp_px`의 절반 중 큰 값 이하 |
+      | `outside_share` | 숨 후보 밖을 보는 점 중 숨 주기로 크게 움직인 점의 비율 | 0.15 이하(또는 그런 점이 4개 미만) |
+      | `ref_avg` | 공통 흔들림과 맞는 점(0.5px 안) 비율의 구간 평균 | 0.5 미만인 시각이 20% 이하(아니면 `no_reference`) |
+      | `still_amp_px` | 무리 밖 점의 숨 주기 진폭 가운데값(px). 그 자리의 잡음 크기. `group_amp_px`와 견줌 | (조건 아님) |
   - `breath_stabilization_off`: 호흡 측정 때문에 끈 손떨림 보정(`video`, `optical`). 끄지 않았거나 렌즈가 지원하지 않으면 빈 배열
 - `breath_view`: 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq": [x, y, w, h], "hq": […]}(그 영상 기준 0~1). `stream_fov`에서 계산한 값이다. 영상 밖으로 잘린 쪽은 0~1을 벗어난다. 카메라가 꺼져 있으면 null
   - S21U 주 카메라(추정): lq [0, −0.0625, 1, 1.125], hq [0, −0.1667, 1, 1.3333]
@@ -665,6 +697,8 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2026-12-31 | 호흡: 재는 범위 아래 끝을 0.3Hz에서 0.2Hz(분당 12회)로 넓힘(사용자 요청, PM 결정). 범위 끝에 붙은 봉우리는 숫자를 내지 않음. IFC-05 `last_eval`에 `still_amp_px` 추가. 실기 잡음에서 0.5px 미만은 잴 수 없다는 한계를 적음 |
+| 2026-12-31 | IFC-05 `breath_diag`에 판정 단계 진단 `step_by`·`evals`·`eval_by`·`restart_by`·`last_eval` 추가(실기에서 숫자가 나오지 않는 원인을 가리려고, PM 요청). 주파수는 넣지 않음 |
 | 2026-12-30 | 호흡: 거치대를 침대에 붙였을 때 방의 흔들림을 숨으로 재지 않게 함(숨 후보가 정지한 점에 둘러싸여야 함, 숨 후보 밖의 같은 주기 검사, `no_reference`). 영역 둘레를 흔들림의 기준으로 씀. 흔들림으로 설명되는 기존 감지의 판정으로는 멈추지 않음. 유한하지 않은 값은 보내지 않음(`invalid_value`, BRS-05) |
 | 2026-12-30 | 호흡 메시지에 `roi`·`watch`·`tracks`(측정 근거 표시) 추가. 측정 영역이 있으면 영역 밖의 움직임으로 측정을 멈추지 않음(사용자 결정) |
 | 2026-12-30 | 호흡 메시지에 `warmup_left_s`(측정 구간이 찰 때까지 남은 초) 추가(사용자 요청) |
