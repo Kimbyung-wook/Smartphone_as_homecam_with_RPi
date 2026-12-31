@@ -1815,7 +1815,7 @@ const BREATH_EVAL_NAME = {
   background_same_rhythm: "배경도 같은 리듬", unstable_features: "점 흔들림(잡음)", too_dark: "너무 어두움",
   no_reference: "흔들림 기준 부족", invalid_value: "계산 오류",
 };
-const BREATH_RESTART_NAME = { motion: "뒤척임·흔들림", stale: "기준 영상 낡음", lost_at_start: "처음부터 놓침", few_points: "점 부족" };
+const BREATH_RESTART_NAME = { motion: "뒤척임·흔들림", stale: "기준 영상 낡음", lost_at_start: "처음부터 놓침", few_points: "점 부족", bad_reference: "기준 화면 어긋남" };
 // 분석 출력 키우기(IFC-05 breath_hires, 관리자 시험판). 키가 없으면(옛 앱) 줄을 숨기고, null(카메라 꺼짐)은 "모름".
 // 아는 이름은 한국어로, 모양이 맞는 모르는 이름은 그대로, 그 밖의 글자·목록·dict 는 "?". 숫자는 범위를 검사한다
 const HIRES_STATE_NAME = { off: "꺼짐", standby: "기다림", active: "동작 중", scaled: "줄여서 동작", fallback: "되돌아감" };
