@@ -68,7 +68,7 @@ section.tab.on { display: block; }
   transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
-/* 진짜 전체 화면(시험용): RPi가 영상 자체에 회전·반전을 넣어 보낸다(app.js nat). CSS 로는 돌리지 않는다 */
+/* 진짜 전체 화면: RPi가 영상 자체에 회전·반전을 넣어 보낸다(app.js nat). CSS 로는 돌리지 않는다 */
 .rotatable.nat-rot > video.rot-target { transform: translate(-50%, -50%); width: 100cqw; height: 100cqh; }
 /* 90°·270° 전체 보기: app.js canvasView 가 돌린 영상을 그려 video 위에 덮는다. 누르기는 밑의 video·틀로 간다 */
 .player canvas.rot-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none;
@@ -382,6 +382,11 @@ body.grid-on #player, body.grid-on .callbar, body.grid-on .timeline-wrap, body.g
 .lock-ico { display: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -2px; margin-right: 4px; }
 .guest-bar .lock-ico { display: inline-block; flex: none; width: 16px; height: 16px; margin: 0; }
 body.guest .guest-bar { display: flex; }
+/* 손님: 진짜 전체 화면 끄기(이 기기만) */
+.guest-opt { display: none; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin: 6px 16px 0; font-size: 13px; color: var(--muted); }
+.guest-opt label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
+body.guest .guest-opt { display: flex; }
+body.grid-on .guest-opt { display: none; }
 body.guest nav.tabs .lock-ico { display: inline-block; }
 body.guest .callbar, body.guest .timeline-wrap, body.guest .events, body.guest .pill-det,
 body.guest #pill-call, body.guest #btn-focus { display: none !important; }

@@ -69,7 +69,7 @@ const camSel = {
     breathView.clear();
     timeline.reset();
     renderEventList();
-    player.live();
+    liveWithView();
     pollState();
     if ($("tab-settings").classList.contains("on")) loadSettings();
   },
@@ -404,53 +404,94 @@ const livePause = {
     pipCtl.render();
   },
 };
-// ---------------- 진짜 전체 화면(시험용, 이 기기만) ----------------
-// 돌린 영상(90°·270°)을 CSS 로 돌리지 않고, RPi가 실시간 init 의 트랙 행렬(tkhd)에 회전·반전을 넣어 보낸다(/api/live?rot=&fh=&fv=,
-// live.orient_init). 브라우저가 행렬대로 돌려 그리므로(PC Chrome 159 확인: videoWidth/Height 가 바뀌고 PiP 창도 세로) 영상 틀 자체를
-// 진짜 전체 화면으로 열고 팝업 화면(PiP)으로도 똑바로 넘길 수 있다. 0.3.33 의 화면 덮기(주소 표시줄이 남음)를 대신할 후보.
+// ---------------- 진짜 전체 화면(이 기기만, 기본 켬) ----------------
+// 돌린 영상(90°·180°·270°, 반전)을 CSS 로 돌리지 않고, RPi가 실시간 init 의 트랙 행렬(tkhd)에 회전·반전을 넣어 보낸다(/api/live?rot=&fh=&fv=,
+// live.orient_init). 브라우저가 행렬대로 돌려 그리므로(PC Chrome 159, 스마트폰 팝업 화면, 갤럭시 탭 전체 화면 확인) 영상 틀 자체를
+// 진짜 전체 화면으로 열고 팝업 화면(PiP)으로도 똑바로 넘길 수 있다. 0.3.33 의 화면 덮기(주소 표시줄이 남음)를 대신한다(사용자 결정 0.3.38)
+// - 기본: 저장한 값이 없으면 켬(확인한 환경, NAT_SURE). 끄면 이 기기에 "0"을 저장한다. 손님도 보기 탭에서 끌 수 있다(서버 설정은 그대로)
+// - 회전 0°이고 반전이 없으면 rot 를 요청하지 않는다(전과 같은 연결·같은 화면)
 // - 한 대 실시간만. 격자·녹화 재생·통화는 지금 방식(CSS 회전) 그대로
-// - 같은 연결 안에서는 회전을 바꿀 수 없다(Chrome 은 새 init 의 회전을 따르지 않음). 회전·반전이 바뀌면 다시 연결한다
+// - 같은 연결 안에서는 회전을 바꿀 수 없다(Chrome 은 새 init 의 회전을 따르지 않음). 회전·반전이 바뀌면 다시 연결한다.
+//   회전 "자동"으로 바뀐 것(공기계 자세)은 NAT_SETTLE_MS 동안 그대로일 때만 다시 연결한다(자세가 흔들려도 자주 끊지 않게). 직접 고른 값은 바로
 // - RPi가 넣지 못하면(X-Homecam-Rot 없음) 그 연결은 지금 방식으로 보인다
 // - 좌표(초점·측정 영역·호흡 점)는 viewGeom 이 CSS 회전과 같은 값으로 바꿔 주므로 두 번 돌지 않는다
-// - 진짜 전체 화면에서 데이터는 오는데 프레임이 4초 넘게 멈추면 이번 페이지에서는 끄고 지금 방식(화면 덮기)으로 돌아온다(natWatch).
-//   화면에 그리는 단계(오버레이)에서만 까맣게 되는 것은 JS 로 알 수 없다(그때는 사용자가 끈다)
+// - 이번 페이지에서 지금 방식으로 돌아오는 때(broken)
+//   - "ignored": 90°·270°인데 videoWidth·videoHeight 가 돌리기 전 크기(X-Homecam-Size)와 같은 방향(브라우저가 행렬을 따르지 않음)
+//   - "stall": 진짜 전체 화면에서 데이터는 오는데 프레임이 4초 넘게 멈춤(natWatch)
+//   - 화면에 그리는 단계(오버레이)에서만 까맣게 되는 것, 180°·반전만 무시하는 것은 JS 로 알 수 없다(그때는 사용자가 끈다)
 const NAT_KEY = "homecam.realfull";
+const NAT_SETTLE_MS = 2000;
+// 확인한 환경: Chromium 계열(Chrome, 삼성 인터넷 등)이고 MediaSource 가 있음. 아이폰·아이패드(모든 브라우저가 WebKit, 영상 틀 전체 화면이 없고
+// ManagedMediaSource), 맥 사파리, 파이어폭스는 확인하지 못해 기본 끔(설정에서 켤 수는 있음)
+const NAT_SURE = (() => {
+  const ua = navigator.userAgent || "", brands = navigator.userAgentData && navigator.userAgentData.brands;
+  // brands 는 HTTPS 에서만 있고 비어 있을 수 있다(UA 바꾸기 등). 없거나 비면 UA 글자로 본다
+  const chromium = Array.isArray(brands) && brands.length ? brands.some((b) => /Chromium/.test(b.brand)) : /Chrome\/|SamsungBrowser\//.test(ua);
+  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return chromium && !apple && typeof window.MediaSource === "function";
+})();
 const nat = {
-  on: (() => { try { return localStorage.getItem(NAT_KEY) === "1"; } catch (_) { return false; } })(),
-  broken: false,   // 이번 페이지에서 프레임이 멈춰 지금 방식으로 돌아옴
-  act: null,       // { rot, fx, fy, gen }: 지금 실시간 연결이 행렬 회전으로 받는 값
+  sure: NAT_SURE,
+  on: (() => { try { const v = localStorage.getItem(NAT_KEY); return v === "1" || (v !== "0" && NAT_SURE); } catch (_) { return NAT_SURE; } })(),
+  broken: null,    // 이번 페이지에서 지금 방식으로 돌아온 까닭("ignored"·"stall")
+  act: null,       // { rot, fx, fy, gen, size }: 지금 실시간 연결이 행렬 회전으로 받는 값. size: 돌리기 전 [w, h]
   asked: null,     // 지금 연결을 요청할 때 고른 값(key). 바뀌면 다시 연결
+  pend: undefined, timer: 0,   // 자동 회전이 바뀌어 기다리는 key(NAT_SETTLE_MS)
   want() { return this.on && !this.broken; },
-  key() { return this.want() ? `${viewRot.rot},${viewRot.fx},${viewRot.fy}` : null; },
+  key() {
+    if (!this.want() || (viewRot.rot === 0 && viewRot.fx === 1 && viewRot.fy === 1)) return null;
+    return `${viewRot.rot},${viewRot.fx},${viewRot.fy}`;
+  },
   query() {
     this.asked = this.key();
     return this.asked ? `&rot=${viewRot.rot}&fh=${viewRot.fx < 0 ? 1 : 0}&fv=${viewRot.fy < 0 ? 1 : 0}` : "";
   },
   cur() { const a = this.act; return a && player.mode === "live" && a.gen === player.gen ? a : null; },
-  set(h, gen) {
+  set(h, gen, size) {
     const m = typeof h === "string" ? /^(0|90|180|270),([01]),([01])$/.exec(h) : null;
-    this.act = m ? { rot: +m[1], fx: m[2] === "1" ? -1 : 1, fy: m[3] === "1" ? -1 : 1, gen } : null;
+    const z = typeof size === "string" ? /^([1-9]\d{0,4}),([1-9]\d{0,4})$/.exec(size) : null;
+    this.act = m ? { rot: +m[1], fx: m[2] === "1" ? -1 : 1, fy: m[3] === "1" ? -1 : 1, gen, size: z ? [+z[1], +z[2]] : null } : null;
     this.render();
   },
   render() {
     playerEl.classList.toggle("nat-rot", !!this.cur());
     fitAll(); pipCtl.render();
   },
-  // 회전·반전·켜기가 바뀌면 연결 중인 실시간을 다시 붙인다
-  check() {
+  // 브라우저가 행렬 회전을 따랐는지(90°·270°만 알 수 있음): 영상 크기를 처음 알았을 때와 바뀔 때
+  verify() {
+    const a = this.cur(), vw = video.videoWidth, vh = video.videoHeight;
+    if (!a || !a.size || a.rot % 180 === 0 || a.size[0] === a.size[1] || !vw || !vh || vw === vh) return;
+    if ((vw > vh) !== (a.size[0] > a.size[1])) return;   // 가로·세로가 바뀌었다: 따랐다
+    this.fallback("ignored");
+  },
+  fallback(why) {
+    this.broken = why; this.act = null; this.note();
+    diag.add("realfull-fallback", { why, rot: viewRot.rot }); fullDiag.mark("nat-fallback");
+    this.render(); this.check(true);   // 지금 방식으로 다시 연결
+  },
+  wait(k) {
+    clearTimeout(this.timer); this.timer = 0; this.pend = k;
+    if (k !== undefined) this.timer = setTimeout(() => { this.pend = undefined; this.timer = 0; this.check(true); }, NAT_SETTLE_MS);
+  },
+  // 회전·반전·켜기가 바뀌면 연결 중인 실시간을 다시 붙인다. now: 기다리지 않음(직접 바꿈, 켜고 끔, 되돌아옴)
+  check(now) {
     pipCtl.render();
-    if (player.mode !== "live" || livePause.on || call.pc || !player.abort) return;
-    if (this.asked !== this.key()) player.live();
+    const k = this.key();
+    if (player.mode !== "live" || livePause.on || call.pc || !player.abort || this.asked === k) return this.wait(undefined);
+    if (now === true || viewRot.choice !== "auto") { this.wait(undefined); diag.add("realfull-reconnect", { from: this.asked, to: k }); return player.live(); }
+    if (this.pend !== k) this.wait(k);   // 자동 회전: 같은 값이 NAT_SETTLE_MS 동안 그대로면 다시 연결(매 상태마다 다시 재지 않음)
   },
   setOn(on) {
-    this.on = on; this.broken = false;
-    try { on ? localStorage.setItem(NAT_KEY, "1") : localStorage.removeItem(NAT_KEY); } catch (_) { /* 이 화면만 */ }
+    this.on = on; this.broken = null;
+    try { localStorage.setItem(NAT_KEY, on ? "1" : "0"); } catch (_) { /* 이 화면만 */ }
+    for (const id of ["real-full", "real-full-guest"]) { const el = document.getElementById(id); if (el) el.checked = on; }
     diag.add("realfull", { on });
-    this.note(); this.check();
+    this.note(); this.check(true);
   },
   note() {
-    const n = document.getElementById("real-full-note");
-    if (n) n.textContent = this.broken ? "전체 화면에서 영상이 멈춰 이번에는 지금 방식으로 돌아왔습니다(새로 고침하면 다시 시도)" : "";
+    const t = this.broken === "stall" ? "전체 화면에서 영상이 멈춰 이번에는 지금 방식으로 돌아왔습니다(새로 고침하면 다시 시도)"
+      : this.broken === "ignored" ? "이 브라우저는 영상 회전 정보를 따르지 않아 이번에는 지금 방식으로 보입니다(새로 고침하면 다시 시도)" : "";
+    for (const n of document.querySelectorAll(".real-full-note")) n.textContent = t;
   },
 };
 // 데이터는 오는데 프레임이 멈추면(진짜 전체 화면 + 행렬 회전) 지금 방식으로 돌아온다
@@ -480,12 +521,10 @@ const natWatch = {
   },
   async fallback() {
     clearInterval(this.timer); this.timer = null;
-    nat.broken = true; nat.note();
-    diag.add("realfull-fallback", { rot: viewRot.rot }); fullDiag.mark("nat-fallback");
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
     try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
+    nat.fallback("stall");   // 지금 방식으로 다시 연결
     if (viewRot.side && !bigView.isFull()) bigView.enterPseudo();
-    nat.check();   // 지금 방식으로 다시 연결
   },
 };
 // 팝업 화면(PiP, 화면 속 화면). 똑바로 나올 때만 버튼을 보인다: 행렬 회전을 받는 중이거나 돌리지도 뒤집지도 않은 영상.
@@ -581,7 +620,7 @@ const player = {
       return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
     }
     const mime = r.headers.get("X-Homecam-Mime") || "";
-    nat.set(r.headers.get("X-Homecam-Rot"), gen);
+    nat.set(r.headers.get("X-Homecam-Rot"), gen, r.headers.get("X-Homecam-Size"));
     if (nat.asked) diag.add("realfull-live", { asked: nat.asked, got: r.headers.get("X-Homecam-Rot") });
     const supported = MS.isTypeSupported(mime);
     diag.info.mime = mime; diag.info.mse = MS === window.MediaSource ? "MediaSource" : "ManagedMediaSource";
@@ -2850,7 +2889,7 @@ const fullDiag = {
       for (const k of evs) window.removeEventListener(k, on);
       for (const k of vevs) video.removeEventListener(k, vmark);
       const head = { stage: "full", end: why, mode: bigView.via || "none", trial: fullMode.name,
-        realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off", ua: navigator.userAgent.slice(0, 200),
+        realfull: nat.on ? (nat.broken ? `fallback-${nat.broken}` : nat.cur() ? "matrix" : "css") : "off", sure: nat.sure, ua: navigator.userAgent.slice(0, 200),
         dpr: window.devicePixelRatio, rvfc: typeof video.requestVideoFrameCallback === "function",
         canvas: { draws: canvasView.draws, total: canvasView.total, rv: canvasView.rv, hides: canvasView.hides, broken: canvasView.broken },
         s: smp, m: this.marks };
@@ -2877,7 +2916,7 @@ const viewRot = {
   rot: 0, side: false, applied: false, choice: "auto", fx: 1, fy: 1, flipH: false, flipV: false,
   apply(v) {
     if (!v) return;
-    queueMicrotask(() => nat.check());   // 진짜 전체 화면(시험용): 회전·반전이 바뀌면 다시 연결
+    queueMicrotask(() => nat.check());   // 진짜 전체 화면: 회전·반전이 바뀌면 다시 연결(자동 회전은 잠깐 기다림)
     const sel = $("rotation");
     this.choice = v.rotation;
     if (document.activeElement !== sel) sel.value = String(v.rotation);
@@ -2918,6 +2957,7 @@ async function putView(body, undo) {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     viewRot.apply(j);
+    nat.check(true);   // 직접 바꿈: 진짜 전체 화면이면 기다리지 않고 다시 연결
     note.textContent = "✓ 저장했습니다";
     clearTimeout(viewRot.noteTimer);
     viewRot.noteTimer = setTimeout(() => { note.textContent = ""; }, 4000);
@@ -3963,9 +4003,12 @@ for (const v of [video, $("call-remote")]) {
 }
 for (const ev of ["fullscreenchange", "webkitfullscreenchange", "orientationchange"]) window.addEventListener(ev, () => requestAnimationFrame(fitAll));
 
-// 진짜 전체 화면(시험용)·팝업 화면(PiP)
-$("real-full").checked = nat.on;
-$("real-full").addEventListener("change", (e) => nat.setOn(e.target.checked));
+// 진짜 전체 화면(설정 탭, 손님은 보기 탭)·팝업 화면(PiP)
+for (const id of ["real-full", "real-full-guest"]) {
+  $(id).checked = nat.on;
+  $(id).addEventListener("change", (e) => nat.setOn(e.target.checked));
+}
+video.addEventListener("loadedmetadata", () => nat.verify()); video.addEventListener("resize", () => nat.verify());
 $("btn-pip").addEventListener("click", (e) => { e.stopPropagation(); pipCtl.toggle(); });
 $("btn-pip").addEventListener("dblclick", (e) => e.stopPropagation());
 video.addEventListener("enterpictureinpicture", () => {
@@ -3990,7 +4033,19 @@ nat.note();
 // ---------------- 시작 ----------------
 // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.
 // 격자를 기억하고 있으면 한 대 실시간을 붙이지 않고, 상태를 읽은 뒤 grid.sync 가 격자나 한 대 실시간을 연다
-if (grid.want()) grid.pending = true; else player.live();
+// 진짜 전체 화면이면 회전이 연결에 들어가므로 보기 설정(회전)을 먼저 읽고 붙인다. 읽기 전에 붙이면 돌린 영상은 곧 다시 연결해야 한다.
+// 0.8초 넘게 걸리면 기다리지 않는다(첫 화면이 가장 급함. 늦게 오면 nat.check 가 다시 붙인다)
+async function liveWithView() {
+  if (nat.want()) {
+    const want = camSel.id;
+    const j = await Promise.race([apiJson("/api/view").catch(() => null), new Promise((r) => setTimeout(() => r(null), 800))]);
+    if (camSel.id !== want) return;   // 그사이 다른 공기계를 고름(그쪽 호출이 붙인다)
+    if (call.pc || grid.on) return;   // 그사이 통화나 격자를 시작함
+    if (j) viewRot.apply(j);
+  }
+  player.live();
+}
+if (grid.want()) grid.pending = true; else liveWithView();
 timeline.ensure();
 timeline.draw();
 pollState();

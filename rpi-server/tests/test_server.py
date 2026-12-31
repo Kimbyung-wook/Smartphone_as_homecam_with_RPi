@@ -1032,7 +1032,8 @@ class ServerTest(unittest.TestCase):
 
     @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
     def test_live_orient(self):
-        """진짜 전체 화면(시험용): rot·fh·fv 를 주면 그 연결의 init 행렬만 돌려 보내고 X-Homecam-Rot 로 알린다. 없으면 원본"""
+        """진짜 전체 화면: rot·fh·fv 를 주면 그 연결의 init 행렬만 돌려 보내고 X-Homecam-Rot 로, 돌리기 전 크기를 X-Homecam-Size 로
+        알린다. 없으면 원본. rot=0·반전 없음은 원본과 같은 init(웹은 이때 rot 를 붙이지 않지만, 붙여도 바뀌는 것이 없음)"""
         import struct
         from homecam import live
         ck = self.login()
@@ -1042,8 +1043,14 @@ class ServerTest(unittest.TestCase):
             c.request("GET", "/api/live?q=lq" + qs, headers=ck)
             r = c.getresponse()
             out = (r.status, r.getheader("X-Homecam-Rot"), r.read(300_000) if r.status == 200 else r.read())
+            sizes.append(r.getheader("X-Homecam-Size"))
             c.close()
             return out
+
+        sizes = []
+
+        def init_of(data):
+            return data[:data.index(b"moof") - 4]
 
         def matrix(data):
             s0 = next(live.find(data, [b"moov", b"trak", b"tkhd"]))[0]
@@ -1056,6 +1063,12 @@ class ServerTest(unittest.TestCase):
         F = 1 << 16
         self.assertEqual(matrix(turned)[:2] + matrix(turned)[3:5], (0, -F, -F, 0))
         self.assertIn(b"moof", turned)                   # 조각은 그대로 이어진다
+        w, h = live.track_size(plain)
+        self.assertEqual((sizes[0], sizes[1]), (None, f"{w},{h}"))   # 돌리기 전 크기(웹이 브라우저가 따랐는지 봄)
+        self.assertGreater(w, h)                          # 흉내 공기계는 가로 영상
+        st, rot, zero = get("&rot=0&fh=0&fv=0")
+        self.assertEqual((st, rot), (200, "0,0,0"))
+        self.assertEqual(init_of(zero), init_of(plain))   # 0°·반전 없음: init 이 바이트까지 같다
         self.assertEqual(get("&rot=45")[0], 400)
         self.assertEqual(get("&rot=abc")[0], 400)
         st, rot, again = get("")                         # 다른 시청자·다음 연결은 원본 그대로

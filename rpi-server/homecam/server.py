@@ -1302,8 +1302,9 @@ class Handler(BaseHTTPRequestHandler):
         relay = self.unit.live.get(q)
         if relay is None:
             return self.send_json(400, {"ok": False})
-        # 웹 "진짜 전체 화면(시험용)": rot(0·90·180·270)·fh·fv(0/1)를 주면 이 시청 연결의 init 행렬에 회전·반전을 넣어 보낸다
-        # (live.orient_init). 넣었으면 X-Homecam-Rot 로 알리고, 못 넣으면(공기계 행렬이 이미 돌아감) 원본 그대로 보낸다
+        # 웹 "진짜 전체 화면": rot(0·90·180·270)·fh·fv(0/1)를 주면 이 시청 연결의 init 행렬에 회전·반전을 넣어 보낸다
+        # (live.orient_init). 넣었으면 X-Homecam-Rot 로 알리고 X-Homecam-Size 로 돌리기 전 크기를 알린다(웹이 브라우저가
+        # 행렬을 따랐는지 맞춰 봄). 못 넣으면(공기계 행렬이 이미 돌아감) 원본 그대로 보낸다
         orient = None
         if "rot" in self.query:
             r = self._int_q("rot")
@@ -1333,8 +1334,11 @@ class Handler(BaseHTTPRequestHandler):
                 if first is not None and live.is_init(first):
                     fixed = live.orient_init(first, *orient)
                     if fixed is not None:
+                        size = live.track_size(first)
                         first = fixed
                         self.send_header("X-Homecam-Rot", "%d,%d,%d" % (orient[0], orient[1], orient[2]))
+                        if size:
+                            self.send_header("X-Homecam-Size", "%d,%d" % size)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()

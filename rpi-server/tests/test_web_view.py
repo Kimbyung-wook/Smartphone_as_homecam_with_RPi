@@ -664,7 +664,7 @@ class BreathHiresSettingTest(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "node 가 없음")
 class RealFullGeomTest(unittest.TestCase):
-    """진짜 전체 화면(시험용): 행렬 회전이면 video 상자·videoWidth/Height 가 이미 돌린 값이다. viewGeom 이 그것을 CSS 회전 모형으로
+    """진짜 전체 화면: 행렬 회전이면 video 상자·videoWidth/Height 가 이미 돌린 값이다. viewGeom 이 그것을 CSS 회전 모형으로
     바꿔 초점·측정 영역·호흡 점이 CSS 회전 때와 같은 화면 점에 오는지(회전 4 × 반전 4 × 점)"""
 
     def test_same_points_as_css(self):
@@ -721,7 +721,7 @@ const run = (cases) => cases.map((steps) => {
 
 
 class RealFullRulesTest(unittest.TestCase):
-    """진짜 전체 화면(시험용)·PiP 규칙: 기본 꺼짐(이 기기만), 켰을 때만 행렬 회전을 요청, 그 연결에만 적용.
+    """진짜 전체 화면·PiP 규칙: 기본 켬(확인한 환경, 이 기기만), 켰을 때만 행렬 회전을 요청, 그 연결에만 적용.
     PiP 는 똑바로 나올 때만, PiP 중에는 가려져도 끊지 않는다"""
 
     def test_rules(self):
@@ -729,12 +729,12 @@ class RealFullRulesTest(unittest.TestCase):
         css = (WEB / "style.css").read_text(encoding="utf-8")
         html = (WEB / "index.html").read_text(encoding="utf-8")
         nat = re.search(r"^const nat = \{.*?^\};", s, re.S | re.M).group(0)
-        self.assertIn('localStorage.getItem(NAT_KEY) === "1"', nat)                     # 기본 꺼짐, 이 기기만
+        self.assertIn('return v === "1" || (v !== "0" && NAT_SURE);', nat)              # 기본 켬(확인한 환경), 이 기기만
         self.assertIn("want() { return this.on && !this.broken; }", nat)
         self.assertIn('return this.asked ? `&rot=', nat)                                 # 켰을 때만 요청
         self.assertIn('a.gen === player.gen', nat)                                       # 그 연결에만
         self.assertIn("/api/live?q=${this.liveQ}${nat.query()}", s)
-        self.assertIn('nat.set(r.headers.get("X-Homecam-Rot"), gen);', s)
+        self.assertIn('nat.set(r.headers.get("X-Homecam-Rot"), gen, r.headers.get("X-Homecam-Size"));', s)
         self.assertNotIn("nat.query()", re.search(r"^class LiveCell|^const grid = \{.*?^\};", s, re.S | re.M).group(0))
         self.assertIn("fitVideo(playerEl, video, nat.cur() ? 0 : viewRot.rot)", s)       # CSS 회전 없이 상자 맞춤
         self.assertIn("fullMode.canvas && !nat.cur();", s)                               # canvas 를 쓰지 않음
@@ -749,10 +749,138 @@ class RealFullRulesTest(unittest.TestCase):
         self.assertIn("if (bigView.isReal()) setTimeout(cut, HIDE_WAIT_MS); else cut();", s)
         self.assertIn("if (!(pipCtl.inPip() && player.abort)) player.live();", s)
         self.assertIn('diag.add("pip-enter"', s); self.assertIn('diag.add("pip-leave"', s)
-        self.assertIn('realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off"', s)
+        self.assertIn('realfull: nat.on ? (nat.broken ? `fallback-${nat.broken}` : nat.cur() ? "matrix" : "css") : "off"', s)
         self.assertIn('id="real-full"', html); self.assertIn('id="btn-pip"', html)
+        # 이름에 "시험용"이 없고, 손님도 보기 탭에서 끈다(이 기기만). 관리자 칸과 같은 값
+        self.assertIn('<label for="real-full">진짜 전체 화면</label>', html)
+        self.assertNotIn("진짜 전체 화면(시험용)", html + s + css)
+        self.assertIn('id="real-full-guest"', html)
+        self.assertIn("body.guest .guest-opt { display: flex; }", css)
+        self.assertIn('for (const id of ["real-full", "real-full-guest"])', s)
+        self.assertIn('localStorage.setItem(NAT_KEY, on ? "1" : "0")', nat)              # 끄면 "0"(다음에도 끔)
+        # 격자 보기에는 rot 요청이 없다(LiveCell). 통화 중에는 다시 연결하지 않는다
+        self.assertIn("call.pc", re.search(r"^  check\(now\) \{.*?^  \},", nat, re.S | re.M).group(0))
         self.assertRegex(html, r'id="btn-pip"[^>]*hidden')
 
+
+
+def nat_factory():
+    """app.js 의 NAT_KEY ~ nat 를 그대로 꺼내, 기기(UA·저장값)와 화면 상태를 바꿔 가며 만드는 node 함수."""
+    s = app_src()
+    src = re.search(r"^const NAT_KEY = .*?^const nat = \{.*?^\};\n", s, re.S | re.M).group(0)
+    return """
+function make(env) {
+  const navigator = env.nav, window = { MediaSource: env.mse ? function () {} : undefined };
+  const store = {}; if (env.saved != null) store["homecam.realfull"] = env.saved;
+  const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const timers = []; let now = 0;
+  const setTimeout = (f, ms) => { timers.push({ f, at: now + ms, id: timers.length + 1 }); return timers.length; };
+  const clearTimeout = (id) => { const t = timers.find((x) => x.id === id); if (t) t.f = null; };
+  const advance = (ms) => { const end = now + ms; for (;;) { const t = timers.filter((x) => x.f && x.at <= end).sort((a, b) => a.at - b.at)[0];
+    if (!t) break; now = t.at; const f = t.f; t.f = null; f(); } now = end; };
+  const viewRot = { rot: 0, fx: 1, fy: 1, choice: "auto" };
+  const player = { mode: "live", gen: 1, abort: {}, lives: 0, live() { this.lives++; nat.query(); } };
+  const livePause = { on: false }, call = { pc: null }, pipCtl = { render() {} }, diag = { add() {} }, fullDiag = { mark() {} };
+  const playerEl = { classList: { toggle() {} } }, fitAll = () => {}, video = { videoWidth: 0, videoHeight: 0 };
+  const document = { querySelectorAll: () => [], getElementById: () => null };
+""" + src + """
+  return { nat, viewRot, player, livePause, video, store, advance, NAT_SURE };
+}
+"""
+
+
+UA = {
+    "android_chrome": {"userAgent": "Mozilla/5.0 (Linux; Android 14; SM-S908N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+                       "userAgentData": {"brands": [{"brand": "Chromium"}, {"brand": "Google Chrome"}]}, "maxTouchPoints": 5},
+    "samsung": {"userAgent": "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0 Safari/537.36",
+                "maxTouchPoints": 5},
+    "pc_chrome": {"userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                  "userAgentData": {"brands": [{"brand": "Chromium"}]}, "maxTouchPoints": 0},
+    "iphone_safari": {"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "maxTouchPoints": 5},
+    "iphone_chrome": {"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1", "maxTouchPoints": 5},
+    "ipad_desktop": {"userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "maxTouchPoints": 5},
+    "mac_safari": {"userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "maxTouchPoints": 0},
+    "chrome_empty_brands": {"userAgent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0 Mobile Safari/537.36",
+                            "userAgentData": {"brands": []}, "maxTouchPoints": 5},
+    "firefox": {"userAgent": "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", "maxTouchPoints": 5},
+}
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class RealFullDefaultTest(unittest.TestCase):
+    """기본 켬(확인한 Chromium 계열만), 저장한 값이 우선(끄면 "0"), 0°·반전 없음은 rot 를 붙이지 않음(전과 같은 연결)."""
+
+    def test_default_and_saved(self):
+        script = nat_factory() + """
+const run = (cases) => cases.map(([nav, saved, mse]) => { const e = make({ nav, saved, mse }); return [e.NAT_SURE, e.nat.on]; });"""
+        names = list(UA)
+        cases = [[UA[n], None, True] for n in names] + [[UA["android_chrome"], "0", True], [UA["android_chrome"], "1", True],
+                                                         [UA["iphone_safari"], "1", False], [UA["android_chrome"], None, False]]
+        out = run_node(script, cases)
+        sure = dict(zip(names, out))
+        for n in ("android_chrome", "samsung", "pc_chrome", "chrome_empty_brands"):
+            self.assertEqual(sure[n], [True, True], n)        # 확인한 환경: 저장한 값이 없으면 켬
+        for n in ("iphone_safari", "iphone_chrome", "ipad_desktop", "mac_safari", "firefox"):
+            self.assertEqual(sure[n], [False, False], n)      # 확인하지 못한 환경: 기본 끔
+        self.assertEqual(out[len(names):], [[True, False], [True, True], [False, True], [False, False]])   # 저장값 우선, MSE 없음은 끔
+
+    def test_query_and_store(self):
+        script = nat_factory() + """
+const run = () => { const e = make({ nav: %s, saved: null, mse: true }), out = [];
+  for (const [rot, fx, fy] of [[0, 1, 1], [90, 1, 1], [0, -1, 1], [180, 1, -1]]) { Object.assign(e.viewRot, { rot, fx, fy }); out.push(e.nat.query()); }
+  Object.assign(e.viewRot, { rot: 0, fx: 1, fy: 1 }); e.nat.setOn(false); out.push(e.store["homecam.realfull"]);
+  Object.assign(e.viewRot, { rot: 90 }); out.push(e.nat.query());
+  e.nat.setOn(true); out.push(e.store["homecam.realfull"], e.nat.query());
+  return out; };""" % json.dumps(UA["android_chrome"])
+        self.assertEqual(run_node(script, []), ["", "&rot=90&fh=0&fv=0", "&rot=0&fh=1&fv=0", "&rot=180&fh=0&fv=1",
+                                                "0", "", "1", "&rot=90&fh=0&fv=0"])
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class RealFullReconnectTest(unittest.TestCase):
+    """회전 "자동"으로 자세가 바뀌면 2초 동안 그대로일 때만 다시 연결한다(흔들려도 자주 끊지 않음). 직접 바꾸면 바로.
+    정지·통화 중에는 다시 연결하지 않는다. 90°·270°에서 브라우저가 행렬을 따르지 않으면 이번 페이지는 지금 방식으로."""
+
+    def run_steps(self, steps, choice="auto", paused=False, pc=False):
+        script = nat_factory() + """
+const run = (c) => { const e = make({ nav: %s, saved: null, mse: true });
+  Object.assign(e.viewRot, { rot: 90, choice: c.choice }); e.player.live(); e.player.lives = 0;
+  e.livePause.on = c.paused;
+  for (const [rot, ms, now] of c.steps) { e.viewRot.rot = rot; e.nat.check(now); e.advance(ms); }
+  return [e.player.lives, e.nat.asked]; };""" % json.dumps(UA["android_chrome"])
+        if pc:
+            assert "call = { pc: null }" in script
+            script = script.replace("call = { pc: null }", "call = { pc: {} }")
+        return run_node(script, {"steps": steps, "choice": choice, "paused": paused})
+
+    def test_settle(self):
+        # 상태는 1초마다 온다(그때마다 check). 90 → 270 → 90 으로 흔들리면 다시 연결하지 않는다
+        self.assertEqual(self.run_steps([[270, 1000, None], [90, 1000, None], [270, 1000, None], [90, 3000, None]]), [0, "90,1,1"])
+        # 270 이 그대로면 2초 뒤 한 번만
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 6), [1, "270,1,1"])
+        # 0° 로 바뀌면(rot 없이) 한 번
+        self.assertEqual(self.run_steps([[0, 1000, None]] * 4), [1, None])
+        # 직접 고른 각도·직접 바꿈(now)은 바로
+        self.assertEqual(self.run_steps([[270, 0, None]], choice=180), [1, "270,1,1"])
+        self.assertEqual(self.run_steps([[270, 0, True]]), [1, "270,1,1"])
+        # 정지·통화 중에는 다시 연결하지 않는다
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 4, paused=True)[0], 0)
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 4, pc=True)[0], 0)
+
+    def test_verify(self):
+        script = nat_factory() + """
+const run = (cases) => cases.map(([rot, size, vw, vh]) => { const e = make({ nav: %s, saved: null, mse: true });
+  e.viewRot.rot = rot; e.player.live(); e.nat.set(`${rot},0,0`, 1, size); e.player.lives = 0;
+  e.video.videoWidth = vw; e.video.videoHeight = vh; e.nat.verify();
+  return [e.nat.broken, e.player.lives, e.nat.asked, !!e.nat.cur()]; });""" % json.dumps(UA["android_chrome"])
+        out = run_node(script, [[90, "720,480", 480, 720], [90, "720,480", 720, 480], [270, "720,480", 720, 480],
+                                [180, "720,480", 720, 480], [90, None, 720, 480], [90, "720,480", 0, 0]])
+        self.assertEqual(out[0], [None, 0, "90,1,1", True])          # 따름: 가로·세로가 바뀜
+        self.assertEqual(out[1], ["ignored", 1, None, False])        # 따르지 않음: 지금 방식으로 다시 연결
+        self.assertEqual(out[2], ["ignored", 1, None, False])
+        self.assertEqual(out[3], [None, 0, "180,1,1", True])         # 180° 는 크기로 알 수 없음(확인한 환경만 기본 켬)
+        self.assertEqual(out[4], [None, 0, "90,1,1", True])          # 크기를 모르면 그대로(옛 RPi)
+        self.assertEqual(out[5], [None, 0, "90,1,1", True])          # 아직 크기를 모름
 
 
 @unittest.skipUnless(NODE, "node 가 없음")
