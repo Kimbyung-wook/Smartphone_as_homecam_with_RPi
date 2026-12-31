@@ -884,6 +884,152 @@ const run = (cases) => cases.map(([rot, size, vw, vh]) => { const e = make({ nav
 
 
 @unittest.skipUnless(NODE, "node 가 없음")
+class BreathTwoLineTest(unittest.TestCase):
+    """영상 위 호흡 배지 두 줄. 첫 줄: 측정 중이면 "호흡 추정 32회/분", 아니면 지난 값을 회색·작게 "(40초 전)"과 함께
+    (사용자 결정 2027-01-01. 예전의 "MEASURING 이 아니면 숫자를 지운다"를 바꿈. 시점 없이 숫자만 보이는 때는 없음), 잰 값이 없으면 "— 회/분".
+    둘째 줄: 상태·지난 시간("마지막 측정"은 첫 줄에 지난 값이 있으면 뺌)·"참고용"(·"시험 설정")"""
+
+    def fns(self):
+        s = app_src()
+        return "".join(re.search(rf"^function {n}\(.*?^\}}\n", s, re.S | re.M).group(0) for n in ("breathAgo", "agoText", "breathLast"))
+
+    def test_ago(self):
+        out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([s, x]) => breathAgo(s, x));",
+                       [[{"kind": "measured", "ago_ms": 40000}, 0], [{"kind": "moved", "ago_ms": 9500}, 600],
+                        [{"kind": "measured", "ago_ms": 0}, 0], [{"kind": "moved", "ago_ms": 125000}, 0],
+                        [{"kind": "measured", "ago_ms": 3900000}, 0], [{"kind": "measured", "ago_ms": 7200000}, 0], [None, 0],
+                        [{"kind": "x", "ago_ms": 1}, 0], [{"kind": "moved", "ago_ms": -5}, 0], [{"kind": "moved"}, 0],
+                        [{"kind": "moved", "ago_ms": 1000}, -5000]])
+        self.assertEqual(out, ["마지막 측정 40초 전", "마지막 움직임 10초 전", "마지막 측정 0초 전", "마지막 움직임 2분 전",
+                               "마지막 측정 1시간 5분 전", "마지막 측정 2시간 전", "", "", "", "", "마지막 움직임 1초 전"])
+
+    def test_last(self):
+        out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([l, x]) => breathLast(l, x));",
+                       [[{"bpm": 31.6, "tuned": False, "ago_ms": 40000}, 0], [{"bpm": 32, "tuned": True, "ago_ms": 59000}, 2500],
+                        [{"bpm": 32, "ago_ms": 3900000}, 0], [None, 0], [{"bpm": "32", "ago_ms": 1}, 0], [{"bpm": 32}, 0]])
+        self.assertEqual(out, [{"text": "호흡 추정 32회/분 (40초 전)", "tuned": False},
+                               {"text": "호흡 추정 32회/분 (1분 전)", "tuned": True},     # 60초가 지나도 남고 화면에서 늘어남
+                               {"text": "호흡 추정 32회/분 (1시간 5분 전)", "tuned": False}, None, None, None])
+
+    def test_badge(self):
+        s = app_src()
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn('<span class="breath-rate" id="breath-rate"><span class="sr-only" id="breath-rate-sr"></span><span id="breath-rate-text"></span></span>'
+                      '<span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span>'
+                      '<span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span>', html)
+        for line in ('const old = c && !num ? breathLast(c.last, extra) : null;',
+                     'const rate = num ? `호흡 추정 ${Math.round(c.bpm)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
+                     'const tuned = num ? c.tuned === true : !!old && old.tuned;',
+                     'let main = num ? BREATH_TEXT.MEASURING : why || (c && BREATH_TEXT[c.state]) || "", left = "";',
+                     'const ago = c && !num && !(old && c.since?.kind === "measured") ? breathAgo(c.since, extra) : "";',
+                     'setText($("breath-rate-text"), rate); setText($("breath-rate-sr"), old ? "지난 값: " : "");',   # 화면 읽기: 지난 값
+                     '$("breath-rate").classList.toggle("old", !!old);',
+                     'setText($("breath-note"), ` · 참고용${tuned ? " · 시험 설정" : ""}`);',                          # 참고용은 늘
+                     '$("breath-ref").hidden = !c;',
+                     'return { state: "OFFLINE", since: b.since };',                                                    # 끊기면 지난 값 없음
+                     'OFFLINE: "호흡 연결 끊김, 직접 확인"'):
+            self.assertIn(line, s)
+        self.assertIn(".breath-rate.old { font-weight: 400; font-size: .86em; color: #b9b9b9; }", css)   # 색만이 아니라 크기·굵기도
+        for bad in ("확인됨", "정상", "안전"):
+            self.assertNotIn(bad, re.search(r"^function breathAgo.*?^const BREATH_NO_SIGNAL = .*?;\n", s, re.S | re.M).group(0))
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathTuneTest(unittest.TestCase):
+    """호흡 측정 시험 설정(breath_tune): 기본값·범위·빠른 선택은 공기계의 breath_tune_spec 에서 읽는다(계약 2027-01-01).
+    웹에는 이름·설명·증가 단위만. 웹이 모르는 키·spec 에 없는(틀린) 키의 칸은 숨기고, 그 저장 값은 그대로 둔다.
+    칸 → 보낼 값(바꾼 값만, 없으면 null), 범위·순서·주기 수(cycles) 검사. "시험 설정"은 둘째 줄, "참고용, 의료기기 아님"은 그대로"""
+
+    @staticmethod
+    def spec():
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
+        import camsim
+        return camsim
+
+    def src(self):
+        s = app_src()
+        return (re.search(r"^const TUNE = \[.*?^const tuneForm = \{.*?^\};\n", s, re.S | re.M).group(0)
+                + re.search(r"^function canonJson\(v\) \{.*?^\}\n", s, re.S | re.M).group(0))
+
+    def test_same_keys_as_sim(self):
+        camsim = self.spec()
+        out = run_node(self.src() + "\nconst run = () => TUNE.map((t) => t.k);", [])
+        self.assertEqual(set(out), set(camsim.BREATH_TUNE))                     # 웹이 이름을 가진 키 = 계약 키
+
+    def test_rows_from_spec(self):
+        camsim = self.spec()
+        spec = camsim.tune_spec()
+        script = self.src() + "\nconst run = (specs) => specs.map((sp) => { const r = tuneRows(sp); return r && r.map((t) => [t.k, t.def, t.min ?? null, t.max ?? null, !!t.int, !!t.bool]); });"
+        broken = json.loads(json.dumps(spec))
+        broken["keys"]["confirm"] = {"type": "int", "default": 3, "min": 5, "max": 1}     # 틀린 키: 숨김
+        broken["keys"]["future_key"] = {"type": "int", "default": 1, "min": 0, "max": 2}  # 웹이 모름: 숨김
+        del broken["keys"]["calm_s"]                                                       # spec 에 없음: 숨김
+        out = run_node(script, [spec, broken, None, {"keys": []}, {}])
+        self.assertEqual(out[0][0], ["points", 300, 100, 600, True, False])
+        self.assertEqual(out[0][-1], ["join", False, None, None, False, True])
+        self.assertEqual(len(out[0]), len(camsim.BREATH_TUNE))
+        keys = [r[0] for r in out[1]]
+        self.assertFalse({"confirm", "future_key", "calm_s"} & set(keys))
+        self.assertEqual(out[2:], [None, None, None])                             # spec 없음·틀림: 앱 업데이트 안내
+
+    def test_value(self):
+        camsim = self.spec()
+        spec = camsim.tune_spec()
+        script = self.src() + """
+const run = ([spec, cases]) => { const list = tuneRows(spec); return cases.map(([vals, keep]) => {
+  tuneForm.rows = list.map((t) => ({ t, input: { value: vals[t.k] === undefined ? "" : String(vals[t.k]) } }));
+  tuneForm.keep = keep || {}; tuneForm.defs = Object.fromEntries(list.map((t) => [t.k, t.def]));
+  return tuneForm.value();
+}); };
+"""
+        out = run_node(script, [spec, [[{}], [{"confirm": 2, "min_amp_px": "0.02", "join": "true"}], [{"join": "false"}],
+                                       [{"confirm": 0}], [{"confirm": 2.5}], [{"points": 601}], [{"move_px": 0.5}],
+                                       [{"window_min_s": 20, "window_max_s": 12}], [{"window_min_s": 18, "window_max_s": 30}],
+                                       [{"bpm_min": 30, "bpm_max": 40}], [{"bpm_min": 40, "bpm_max": 40}],
+                                       [{"window_min_s": 10, "bpm_min": 11}], [{"window_min_s": 10, "bpm_min": 12}],
+                                       [{"bpm_min": "abc"}], [{}, {"future_key": 1}], [{"confirm": 2}, {"future_key": 1}]]])
+        self.assertEqual(out[0], {"obj": None, "msg": ""})                                      # 모두 기본 = null
+        self.assertEqual(out[1], {"obj": {"min_amp_px": 0.02, "confirm": 2, "join": True}, "msg": ""})
+        self.assertEqual(out[2]["obj"], {"join": False})
+        for i in (3, 4, 5, 6, 13):
+            self.assertIn("범위를 벗어난 값", out[i]["msg"], i)
+        self.assertIn("모으는 시간은", out[7]["msg"])
+        self.assertEqual(out[8]["msg"], "")
+        self.assertEqual(out[9]["msg"], "")
+        self.assertEqual(out[10]["msg"], "범위를 벗어난 값: 호흡수 범위(최소)")   # 지금 범위로는 순서 오류보다 범위 오류가 먼저
+        self.assertEqual(out[11]["msg"], "모으는 시간이 짧아 숨이 두 번도 들어가지 않습니다. 모으는 시간이나 최소 호흡수를 올려 주세요")
+        self.assertEqual(out[12]["msg"], "")                                                    # 10초 × 12회/분 / 60 = 2
+        self.assertEqual(out[14]["obj"], {"future_key": 1})                                     # 칸 없는 저장 값은 그대로 보냄
+        self.assertEqual(out[15]["obj"], {"future_key": 1, "confirm": 2})
+        # 웹의 검사가 camsim(앱 흉내)의 오류와 같은지: 웹이 통과시키면 camsim 도 통과, 웹이 막으면 camsim 도 막음
+        cases = [{"confirm": 2}, {"window_min_s": 20, "window_max_s": 12}, {"bpm_min": 40, "bpm_max": 40},
+                 {"window_min_s": 10, "bpm_min": 11}, {"window_min_s": 10, "bpm_min": 12}, {"points": 601}]
+        web = run_node(script, [spec, [[c] for c in cases]])
+        for c, w in zip(cases, web):
+            self.assertEqual(w["msg"] == "", camsim.tune_error(c) is None, c)
+        same = run_node(self.src() + "\nconst run = () => [canonJson({ b: 1, a: 2 }) === canonJson({ a: 2, b: 1 }), canonJson(null), canonJson({})];", [])
+        self.assertEqual(same, [True, "null", "{}"])
+
+    def test_text_and_rules(self):
+        s = app_src()
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('setText($("breath-note"), ` · 참고용${tuned ? " · 시험 설정" : ""}`);', s)   # 시험 설정은 둘째 줄
+        self.assertIn("참고용, 의료기기 아님", html)                                            # 그대로
+        self.assertIn('const TUNE_WARN = "기준을 느슨하게 하면 빈 침대에서도 숫자가 나올 수 있습니다";', s)
+        self.assertIn('const TUNE_SLOW_WARN = "12보다 낮추면 숨이 아닌 느린 흔들림도 숫자가 될 수 있습니다";', s)
+        self.assertIn("if (hint) hint.hidden = !(on && Number(input.value) < TUNE_SLOW_BPM);", s)
+        self.assertIn("const tuneList = settingsData.breath_tune !== undefined ? tuneRows(settingsData.breath_tune_spec) : null;", s)
+        self.assertIn("호흡 측정 시험 설정은 공기계 앱을 업데이트해야 쓸 수 있습니다", s)
+        self.assertIn('if ("breath_tune" in out && tuneForm.bad) return updateSaveBar(', s)
+        self.assertIn('const TUNE_PRESETS = [["큰 숨", "big_breath"], ["작은 숨", "small_breath"]];', s)
+        self.assertIn('if (vals === null) b.title = "값 준비 중";', s)
+        self.assertNotIn('"breath_tune_spec"', s.replace('settingsData.breath_tune_spec', ''))  # spec 은 저장할 때 보내지 않음(data-path 없음)
+        self.assertNotIn("breath_tune", html)                                                   # 설정 탭(관리자)에서만 만든다
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
 class CinemaFullOneTest(unittest.TestCase):
     """시네마 뷰와 전체 보기는 하나만(사용자 요청). bigView 를 그대로 불러 가짜 DOM 에서 누르는 길마다 본다.
     결과: [시네마, 전체 보기, 시네마 aria-pressed, 전체 aria-pressed, 기억 값]"""

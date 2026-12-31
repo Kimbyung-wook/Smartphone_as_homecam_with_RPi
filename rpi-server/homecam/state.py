@@ -87,6 +87,9 @@ class CameraLink:
 
     def update(self, status: dict):
         self.info = {k: status.get(k) for k in CAMERA_INFO_KEYS if k in status} or self.info
+        self.breath.note_uptime(status.get("uptime_s"))   # 앱이 다시 시작하면 호흡 지난 시간 기록을 지운다
+        if "lens_id" in status or "zoom" in status:   # 렌즈·줌이 바뀌면 지난 호흡수를 지운다(공기계에서 바꾼 것 포함)
+            self.breath.note_lens(status.get("lens_id"), status.get("zoom"))
 
     def ok(self) -> bool | None:
         now = self.clock()

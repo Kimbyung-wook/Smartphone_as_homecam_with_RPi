@@ -64,10 +64,11 @@
       </div>
       <div class="label live wait" id="label" role="status"><span class="beat" aria-hidden="true"></span><span id="label-text">실시간</span><span id="label-clock" aria-hidden="true"></span></div>
       <!-- 감지 배지: 보고 있는 공기계가 감지 중일 때만(실시간, 관리자). 왼쪽 위 표시 밑 -->
-      <!-- 호흡 배지: 감지 배지 아래 줄(겹치지 않게 한 묶음으로 쌓음). 숫자가 있으면 "참고용, 의료기기 아님"을 늘 같이 -->
+      <!-- 호흡 배지: 감지 배지 아래 줄(겹치지 않게 한 묶음으로 쌓음). 첫 줄 호흡수(측정 중이 아니면 지난 값을 회색으로 잰 시점과 함께,
+           잰 값이 없으면 "— 회/분"), 둘째 줄 상태·지난 시간·"참고용"(·"시험 설정"). "참고용, 의료기기 아님"을 늘 같이 -->
       <div class="tl-badges">
         <div class="det-badges" id="det-badges" aria-live="polite" hidden><span class="det-badge motion" id="det-motion" hidden>움직임</span><span class="det-badge sound" id="det-sound" hidden>소리</span></div>
-        <div class="breath-badge" id="breath-badge" hidden><span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span><span id="breath-left" aria-hidden="true"></span></span><span class="breath-ref" id="breath-ref" hidden>참고용, 의료기기 아님</span></div>
+        <div class="breath-badge" id="breath-badge" hidden><span class="breath-rate" id="breath-rate"><span class="sr-only" id="breath-rate-sr"></span><span id="breath-rate-text"></span></span><span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span><span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span><span class="breath-ref" id="breath-ref" hidden>참고용, 의료기기 아님</span></div>
       </div>
       <div class="focus-hint" id="focus-hint" hidden></div>
       <div class="focus-mark" id="focus-mark" hidden></div>

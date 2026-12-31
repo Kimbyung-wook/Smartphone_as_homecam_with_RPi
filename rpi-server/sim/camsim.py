@@ -10,6 +10,10 @@
 - POST /sim/update-approve          시뮬레이터 전용: 사람이 공기계에서 "업데이트"를 누른 흉내
 - GET  /lenses                      렌즈 목록. 설정 lens_id·zoom, 상태 lens_id·zoom·lens_missing
 - POST /sim/lens-remove {"id"}      시뮬레이터 전용: 렌즈 하나를 쓸 수 없게 됨(lens_missing 흉내)
+- POST /sim/breath 의 move_cause: MOVING 까닭(moved·common·…, null 이면 보내지 않음)
+- POST /sim/tune-old {"old": bool, "no_spec": bool}  시뮬레이터 전용: breath_tune 을 모르는 앱, spec 이 없는 앱 흉내
+- POST /sim/tune-presets {"big_breath": {...}, ...}  시뮬레이터 전용: 빠른 선택 값
+- POST /sim/breath 의 moved_ago: false 면 moved_ago_ms 를 보내지 않음(옛 앱)
 - POST /sim/orientation {"rotation", "state"?, "source"?} 시뮬레이터 전용: 공기계 자세 흉내
   (status upright_rotation(null 가능), orientation_state, orientation_source)
 - 초점(IFC-07): 설정 focus_mode(auto/point/far)·focus_x·focus_y, 렌즈 focus_modes·af_regions·manual_focus,
@@ -103,7 +107,74 @@ CONFIG_FIELDS = {
     "breath_enabled": (False, None, None), "breath_roi": (None, None, None),
     # 분석 출력 키우기(관리자 시험판, 기본 끔). 켬 + 호흡 켬 + 영역 있음이면 active(가짜 값)
     "breath_hires": (False, None, None),
+    # 호흡 측정 시험 설정(관리자): null 또는 바꾼 값만 담은 객체(BREATH_TUNE). 호흡 메시지에 tuned 참·거짓
+    "breath_tune": (None, None, None),
 }
+# breath_tune 의 키·종류·기본값·범위(앱 담당 계약 2027-01-01). 앱은 GET /config 의 breath_tune_spec(읽기 전용)으로 알려 준다
+BREATH_TUNE = {
+    "points": ("int", 300, 100, 600), "move_px": ("float", 1.5, 1.0, 4.0), "move_share": ("float", 0.03, 0.01, 0.15),
+    "window_min_s": ("float", 15.0, 10.0, 20.0), "window_max_s": ("float", 20.0, 12.0, 40.0),
+    "min_amp_px": ("float", 0.03, 0.01, 0.10), "min_ratio": ("float", 0.6, 0.4, 0.8), "min_autocorr": ("float", 0.5, 0.3, 0.7),
+    "ref_min_share": ("float", 0.5, 0.3, 0.7), "calm_s": ("float", 2.0, 0.5, 5.0), "confirm": ("int", 3, 1, 5),
+    "bpm_min": ("int", 12, 10, 30), "bpm_max": ("int", 90, 40, 150),
+    "join": ("bool", False, None, None),   # 앱 기본은 미정. 흉내는 거짓
+}
+# 빠른 선택(앱이 정함). 흉내는 빈 객체(웹 버튼은 "값 준비 중"). POST /sim/tune-presets 로 바꿀 수 있다
+SIM_TUNE_PRESETS: dict = {}
+SIM_TUNE_OLD = False   # True: breath_tune 을 모르는 앱(설정에 키 없음, 보내면 unknown_field)
+SIM_TUNE_NO_SPEC = False   # True: breath_tune 은 알지만 spec 을 주지 않는 앱(웹은 앱 업데이트 안내)
+
+
+def tune_spec() -> dict:
+    """GET /config 의 breath_tune_spec(읽기 전용)."""
+    keys = {}
+    for k, (kind, d, lo, hi) in BREATH_TUNE.items():
+        keys[k] = {"type": kind, "default": d} if kind == "bool" else {"type": kind, "default": d, "min": lo, "max": hi}
+    return {"version": 1, "keys": keys,
+            "rules": ["window_min_s <= window_max_s", "bpm_min < bpm_max", "window_min_s * bpm_min / 60 >= 2"],
+            "presets": {k: dict(v) for k, v in SIM_TUNE_PRESETS.items()}}
+
+
+def tune_merged(v) -> dict:
+    """기본값에 바꾼 값을 덮은 실제 값."""
+    out = {k: d for k, (_, d, _, _) in BREATH_TUNE.items()}
+    out.update(v or {})
+    return out
+
+
+def tune_changed(v) -> bool:
+    """기본값과 다른 값이 하나라도 있는지(SSE breath 의 tuned)."""
+    return any(x != BREATH_TUNE[k][1] for k, x in (v or {}).items() if k in BREATH_TUNE)
+
+
+def tune_error(v) -> str | None:
+    """breath_tune 검사(앱 흉내). 오류 코드 또는 None."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        return "bad_tune:breath_tune"
+    for k, x in v.items():
+        if k not in BREATH_TUNE:
+            return f"bad_tune:{k}"
+        kind, _, lo, hi = BREATH_TUNE[k]
+        if kind == "bool":
+            if not isinstance(x, bool):
+                return f"bad_tune:{k}"
+            continue
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x:
+            return f"bad_tune:{k}"
+        if kind == "int" and x != int(x):
+            return f"bad_tune:{k}"
+        if not lo <= x <= hi:
+            return f"bad_tune:{k}"
+    m = tune_merged(v)   # 순서 규칙은 기본값과 합친 실제 값으로 본다
+    if m["window_min_s"] > m["window_max_s"]:
+        return "tune_order:window"
+    if m["bpm_min"] >= m["bpm_max"]:
+        return "tune_order:bpm"
+    if m["window_min_s"] * m["bpm_min"] / 60 < 2:
+        return "tune_order:cycles"   # 모으는 시간에 숨이 두 번도 들어가지 않음
+    return None
 BREATH_WARMUP_S = 5.0   # 실제 앱은 최소 15초. 시험이 빨리 끝나게 짧게
 BREATH_STATES = ("WARMUP", "MEASURING", "MOVING", "NO_SIGNAL")
 NIGHT_MODES = ("off", "on", "auto")
@@ -185,6 +256,8 @@ def config_error(body: dict) -> str | None:
     for k, v in body.items():
         if k == "version":
             continue
+        if k == "breath_tune_spec" and not SIM_TUNE_OLD and not SIM_TUNE_NO_SPEC:
+            return f"bad_tune:{k}"   # 읽기 전용
         if k not in CONFIG_FIELDS:
             return f"unknown_field:{k}"
         default, lo, hi = CONFIG_FIELDS[k]
@@ -229,6 +302,12 @@ def config_error(body: dict) -> str | None:
                                       and all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0 <= x <= 1 for x in v)
                                       and v[2] >= 0.05 and v[3] >= 0.05 and v[0] + v[2] <= 1 and v[1] + v[3] <= 1):
                 return "bad_roi:breath_roi"   # 앱(IFC-07)과 같은 코드
+        elif k == "breath_tune":
+            if SIM_TUNE_OLD:
+                return f"unknown_field:{k}"
+            err = tune_error(v)
+            if err:
+                return err
         elif k == "focus_af":
             if v not in FOCUS_AF:
                 return "bad_focus_af"
@@ -315,6 +394,9 @@ class FakeCamera:
         self.breath_pause = False
         self.breath_bpm = 30.0
         self.breath_reason: str | None = None   # NO_SIGNAL·WARMUP 까닭을 고정(예: too_dark, confirming)
+        self.breath_move_cause: str | None = "moved"   # MOVING 을 일으킨 까닭(move_cause). None 이면 보내지 않음(옛 앱)
+        self.breath_moved_at: float | None = None      # 마지막 영역 안 움직임(moved) 시각. moved_ago_ms 로 보낸다
+        self.breath_send_moved_ago = True              # False: moved_ago_ms 를 보내지 않는 옛 앱
         self.media_offset = False   # 켜면 실시간 fMP4 시각을 이 흉내를 켠 뒤 시간으로(실제 앱처럼 연결마다 같은 기준)
         threading.Thread(target=self._breath_loop, name="sim-breath", daemon=True).start()
 
@@ -332,7 +414,8 @@ class FakeCamera:
         pts = [[round(x + w * (i + 0.5) / 4, 4), round(y + h * (j + 0.5) / 3, 4)] for j in range(3) for i in range(4)]
         ev = {"ts_ms": int(now * 1000), "state": st, "bpm": None, "confidence": 0.0, "reason": None,
               "region": list(roi) if roi else None, "points": pts, "vectors": [], "wave": None, "frame": [640, 480],
-              "roi": list(roi) if roi else None}   # roi: 적용 중인 측정 영역(OFF 를 뺀 모든 상태)
+              "roi": list(roi) if roi else None,   # roi: 적용 중인 측정 영역(OFF 를 뺀 모든 상태)
+              "tuned": tune_changed(self.config.get("breath_tune"))}   # 기본값과 다른 시험 설정이 하나라도 있을 때만
         # watch: 따라가는 점(영역, 없으면 화면 전체의 격자 5×4). MEASURING 에서는 빈 배열. tracks: MEASURING 이 아니면 null
         wx, wy, ww, wh = roi if roi else (0.0, 0.0, 1.0, 1.0)
         ev["watch"] = [] if st == "MEASURING" else [[round(wx + ww * (i + 0.5) / 5, 4), round(wy + wh * (j + 0.5) / 4, 4)]
@@ -364,12 +447,18 @@ class FakeCamera:
             ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave, vectors=vectors, tracks=tracks)
         elif st == "MOVING":
             ev["reason"] = "moving"
+            if self.breath_move_cause:
+                ev["move_cause"] = self.breath_move_cause   # moved(영역 안 움직임)·common(통째 흔들림) 등
+            if self.breath_move_cause == "moved":
+                self.breath_moved_at = now
         elif st == "NO_SIGNAL":
             ev["reason"] = self.breath_reason or "no_periodic_motion"
         else:   # WARMUP: 측정 구간이 찰 때까지 남은 초(warmup_left_s). reason 을 confirming 으로 고정하면 확인 단계 흉내
             ev["reason"] = self.breath_reason or "collecting"
             if ev["reason"] == "collecting":
                 ev["warmup_left_s"] = round(max(0.0, BREATH_WARMUP_S - (now - self.breath_since)), 1)
+        if self.breath_send_moved_ago:   # 마지막 영역 안 움직임 뒤 지난 ms(메시지를 만든 때 기준). 없었으면 null
+            ev["moved_ago_ms"] = None if self.breath_moved_at is None else max(0, int((now - self.breath_moved_at) * 1000))
         return ev
 
     def _breath_loop(self):
@@ -378,7 +467,7 @@ class FakeCamera:
             time.sleep(1.0)
             on = bool(self.config.get("breath_enabled"))
             if was_on and not on:
-                self.breath_since = None
+                self.breath_since = self.breath_moved_at = None
                 if not self.breath_pause:
                     self.publish("breath", {"ts_ms": now_ms(), "state": "OFF"})   # 끈 순간 한 번
             was_on = on
@@ -847,9 +936,11 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/status":
                 return self.send_json(200, cam.status())
             if path == "/config":
-                if SIM_NIGHT_OLD or SIM_NIGHT_V026:   # 조도 소스를 모르는 앱
-                    return self.send_json(200, {k: v for k, v in cam.config.items() if k != "night_source"})
-                return self.send_json(200, cam.config)
+                drop = ({"night_source"} if SIM_NIGHT_OLD or SIM_NIGHT_V026 else set()) | ({"breath_tune"} if SIM_TUNE_OLD else set())
+                out = {k: v for k, v in cam.config.items() if k not in drop}
+                if not SIM_TUNE_OLD and not SIM_TUNE_NO_SPEC:
+                    out["breath_tune_spec"] = tune_spec()   # 읽기 전용(설정으로 저장하지 않음)
+                return self.send_json(200, out)
             if path == "/lenses" and SIM_LENSES:
                 if not LENSES_READY:
                     return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})
@@ -936,9 +1027,12 @@ def make_handler(cam: FakeCamera, token: str):
                 if "record_audio" in body:
                     print(f"[sim] 소리 녹음 = {'켬' if cam.config['record_audio'] else '끔(무음)'}")
                     cam.publish("status", cam.status())
-                if "breath_enabled" in body or "breath_roi" in body:
-                    print(f"[sim] 호흡수 추정 = {'켬' if cam.config['breath_enabled'] else '끔'}, 영역 {cam.config['breath_roi']}")
-                    if "breath_roi" in body:
+                if body.get("breath_tune") == {}:
+                    cam.config["breath_tune"] = None   # 빈 객체는 null(모두 기본)
+                if "breath_enabled" in body or "breath_roi" in body or "breath_tune" in body:
+                    print(f"[sim] 호흡수 추정 = {'켬' if cam.config['breath_enabled'] else '끔'}, 영역 {cam.config['breath_roi']}"
+                          f"{', 시험 설정' if cam.config.get('breath_tune') else ''}")
+                    if "breath_roi" in body or "breath_tune" in body:
                         cam.breath_since = None   # 영역을 바꾸면 처음부터(실제 앱 reset)
                     cam.publish("status", cam.status())
                 if "call_accept" in body:
@@ -1001,6 +1095,16 @@ def make_handler(cam: FakeCamera, token: str):
                 print(f"[sim] 밝기 = {SIM_LUX} lux{'' if SIM_LUX_SENSOR else ' (센서 없음)'}, 야간 {'켬' if st['night_active'] else '끔'}")
                 cam.publish("status", st)
                 return self.send_json(200, {"lux": SIM_LUX, "night_active": st["night_active"]})
+            if path == "/sim/tune-old" and isinstance(body, dict) and isinstance(body.get("old"), bool):
+                global SIM_TUNE_OLD, SIM_TUNE_NO_SPEC
+                SIM_TUNE_OLD = body["old"]   # breath_tune 을 모르는 앱 흉내
+                if isinstance(body.get("no_spec"), bool):
+                    SIM_TUNE_NO_SPEC = body["no_spec"]   # breath_tune 은 알지만 spec 이 없는 앱
+                return self.send_json(200, {"old": SIM_TUNE_OLD, "no_spec": SIM_TUNE_NO_SPEC})
+            if path == "/sim/tune-presets" and isinstance(body, dict):
+                SIM_TUNE_PRESETS.clear()
+                SIM_TUNE_PRESETS.update({k: v for k, v in body.items() if isinstance(v, dict)})
+                return self.send_json(200, tune_spec()["presets"])
             if path == "/sim/auto-start" and isinstance(body, dict) and body.get("case") in ("ok", "blocked", None):
                 # ok: 업데이트 뒤 자동 시작 성공 / blocked: "다른 앱 위에 표시" 권한이 없어 막혀 사람이 켬
                 global AUTO_START, CRASH, START_REASON
@@ -1047,6 +1151,13 @@ def make_handler(cam: FakeCamera, token: str):
                     global BREATH_WARMUP_S
                     BREATH_WARMUP_S = float(body["warmup_s"])
                     cam.breath_since = None
+                if isinstance(body.get("moved_ago"), bool):
+                    cam.breath_send_moved_ago = body["moved_ago"]   # False: moved_ago_ms 없는 옛 앱
+                if "move_cause" in body:
+                    mc = body["move_cause"]
+                    if mc is not None and mc not in ("moved", "common", "few_points", "detector", "lost"):
+                        return self.send_json(400, {"ok": False, "error": "bad_move_cause"})
+                    cam.breath_move_cause = mc
                 if "reason" in body:
                     r = body["reason"]
                     if r is not None and not (isinstance(r, str) and re.fullmatch(r"[a-z_]{1,32}", r)):
