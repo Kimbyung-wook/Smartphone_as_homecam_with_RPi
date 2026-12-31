@@ -31,6 +31,7 @@ from .audit import AuditLog, session_id
 from .breath import guest_view as breath_guest_view, guest_view_rect as breath_guest_rect
 from .auth import LoginLimiter, Sessions, token_equal, verify_password
 from .camclient import CameraClient, CameraEvents, CameraUnavailable
+from . import live
 from .live import LiveRelay
 from .ota import Ota
 from .viewprefs import ViewPrefs
@@ -1238,6 +1239,14 @@ class Handler(BaseHTTPRequestHandler):
         relay = self.unit.live.get(q)
         if relay is None:
             return self.send_json(400, {"ok": False})
+        # 웹 "진짜 전체 화면(시험용)": rot(0·90·180·270)·fh·fv(0/1)를 주면 이 시청 연결의 init 행렬에 회전·반전을 넣어 보낸다
+        # (live.orient_init). 넣었으면 X-Homecam-Rot 로 알리고, 못 넣으면(공기계 행렬이 이미 돌아감) 원본 그대로 보낸다
+        orient = None
+        if "rot" in self.query:
+            r = self._int_q("rot")
+            if r not in (0, 90, 180, 270):
+                return self.send_json(400, {"ok": False, "error": "bad_rot"})
+            orient = (r, self.query.get("fh", ["0"])[0] == "1", self.query.get("fv", ["0"])[0] == "1")
         viewer = relay.join()
         reason = "브라우저가 끊음"
         started = None
@@ -1251,6 +1260,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("X-Homecam-Mime", viewer.mime)
+            first = None
+            if orient:
+                # init 은 join 때(또는 처음 올 때) 맨 앞에 들어 있다. 헤더에 결과를 실으려고 먼저 하나 꺼내 고친다
+                try:
+                    first = viewer.take(timeout=8)
+                except Exception:
+                    first = None
+                if first is not None and live.is_init(first):
+                    fixed = live.orient_init(first, *orient)
+                    if fixed is not None:
+                        first = fixed
+                        self.send_header("X-Homecam-Rot", "%d,%d,%d" % (orient[0], orient[1], orient[2]))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
@@ -1260,11 +1281,17 @@ class Handler(BaseHTTPRequestHandler):
             self.audit("live_start", sid=self.sid, q=q, cam=self.cam_field)
             ended = False
             while not ended:
-                try:
-                    item = viewer.take(timeout=15)
-                except Exception:
-                    reason = "15초 동안 영상 조각 없음"
-                    break
+                if first is not None:
+                    item, first = first, None
+                else:
+                    try:
+                        item = viewer.take(timeout=15)
+                    except Exception:
+                        reason = "15초 동안 영상 조각 없음"
+                        break
+                    if orient and item is not None and live.is_init(item):
+                        # 공기계가 다시 연결해 init 이 새로 오면 같은 회전을 넣는다(못 넣으면 원본: 웹은 다음 연결 때 CSS 로)
+                        item = live.orient_init(item, *orient) or item
                 if item is None:
                     reason = "서버가 끊음"
                     break

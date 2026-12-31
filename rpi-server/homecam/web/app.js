@@ -401,6 +401,113 @@ const livePause = {
     const g = $("grid-pause");
     g.textContent = this.on ? "모두 재개" : "모두 정지";
     g.setAttribute("aria-pressed", String(this.on));
+    pipCtl.render();
+  },
+};
+// ---------------- 진짜 전체 화면(시험용, 이 기기만) ----------------
+// 돌린 영상(90°·270°)을 CSS 로 돌리지 않고, RPi가 실시간 init 의 트랙 행렬(tkhd)에 회전·반전을 넣어 보낸다(/api/live?rot=&fh=&fv=,
+// live.orient_init). 브라우저가 행렬대로 돌려 그리므로(PC Chrome 159 확인: videoWidth/Height 가 바뀌고 PiP 창도 세로) 영상 틀 자체를
+// 진짜 전체 화면으로 열고 팝업 화면(PiP)으로도 똑바로 넘길 수 있다. 0.3.33 의 화면 덮기(주소 표시줄이 남음)를 대신할 후보.
+// - 한 대 실시간만. 격자·녹화 재생·통화는 지금 방식(CSS 회전) 그대로
+// - 같은 연결 안에서는 회전을 바꿀 수 없다(Chrome 은 새 init 의 회전을 따르지 않음). 회전·반전이 바뀌면 다시 연결한다
+// - RPi가 넣지 못하면(X-Homecam-Rot 없음) 그 연결은 지금 방식으로 보인다
+// - 좌표(초점·측정 영역·호흡 점)는 viewGeom 이 CSS 회전과 같은 값으로 바꿔 주므로 두 번 돌지 않는다
+// - 진짜 전체 화면에서 데이터는 오는데 프레임이 4초 넘게 멈추면 이번 페이지에서는 끄고 지금 방식(화면 덮기)으로 돌아온다(natWatch).
+//   화면에 그리는 단계(오버레이)에서만 까맣게 되는 것은 JS 로 알 수 없다(그때는 사용자가 끈다)
+const NAT_KEY = "homecam.realfull";
+const nat = {
+  on: (() => { try { return localStorage.getItem(NAT_KEY) === "1"; } catch (_) { return false; } })(),
+  broken: false,   // 이번 페이지에서 프레임이 멈춰 지금 방식으로 돌아옴
+  act: null,       // { rot, fx, fy, gen }: 지금 실시간 연결이 행렬 회전으로 받는 값
+  asked: null,     // 지금 연결을 요청할 때 고른 값(key). 바뀌면 다시 연결
+  want() { return this.on && !this.broken; },
+  key() { return this.want() ? `${viewRot.rot},${viewRot.fx},${viewRot.fy}` : null; },
+  query() {
+    this.asked = this.key();
+    return this.asked ? `&rot=${viewRot.rot}&fh=${viewRot.fx < 0 ? 1 : 0}&fv=${viewRot.fy < 0 ? 1 : 0}` : "";
+  },
+  cur() { const a = this.act; return a && player.mode === "live" && a.gen === player.gen ? a : null; },
+  set(h, gen) {
+    const m = typeof h === "string" ? /^(0|90|180|270),([01]),([01])$/.exec(h) : null;
+    this.act = m ? { rot: +m[1], fx: m[2] === "1" ? -1 : 1, fy: m[3] === "1" ? -1 : 1, gen } : null;
+    this.render();
+  },
+  render() {
+    playerEl.classList.toggle("nat-rot", !!this.cur());
+    fitAll(); pipCtl.render();
+  },
+  // 회전·반전·켜기가 바뀌면 연결 중인 실시간을 다시 붙인다
+  check() {
+    pipCtl.render();
+    if (player.mode !== "live" || livePause.on || call.pc || !player.abort) return;
+    if (this.asked !== this.key()) player.live();
+  },
+  setOn(on) {
+    this.on = on; this.broken = false;
+    try { on ? localStorage.setItem(NAT_KEY, "1") : localStorage.removeItem(NAT_KEY); } catch (_) { /* 이 화면만 */ }
+    diag.add("realfull", { on });
+    this.note(); this.check();
+  },
+  note() {
+    const n = document.getElementById("real-full-note");
+    if (n) n.textContent = this.broken ? "전체 화면에서 영상이 멈춰 이번에는 지금 방식으로 돌아왔습니다(새로 고침하면 다시 시도)" : "";
+  },
+};
+// 데이터는 오는데 프레임이 멈추면(진짜 전체 화면 + 행렬 회전) 지금 방식으로 돌아온다
+const NAT_STALL_S = 4;
+const natWatch = {
+  timer: null, frames: -1, end: -1, stuck: 0,
+  sample() {
+    const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+    const b = video.buffered, end = b && b.length ? b.end(b.length - 1) : -1;
+    return { frames: q ? q.totalVideoFrames : -1, end };
+  },
+  sync() {
+    const want = bigView.isReal() && !!nat.cur();
+    if (!want) { clearInterval(this.timer); this.timer = null; return; }
+    if (this.timer) return;
+    Object.assign(this, this.sample(), { stuck: 0 });
+    this.timer = setInterval(() => this.tick(), 1000);
+  },
+  tick() {
+    if (!(bigView.isReal() && nat.cur())) return this.sync();
+    const s = this.sample();
+    const moving = s.frames !== this.frames, fed = s.end > this.end + 0.2;
+    const idle = video.paused || livePause.on || document.hidden || s.frames < 0;
+    this.stuck = !idle && !moving && fed ? this.stuck + 1 : 0;
+    this.frames = s.frames; this.end = s.end;
+    if (this.stuck >= NAT_STALL_S) this.fallback();
+  },
+  async fallback() {
+    clearInterval(this.timer); this.timer = null;
+    nat.broken = true; nat.note();
+    diag.add("realfull-fallback", { rot: viewRot.rot }); fullDiag.mark("nat-fallback");
+    const ex = document.exitFullscreen || document.webkitExitFullscreen;
+    try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
+    if (viewRot.side && !bigView.isFull()) bigView.enterPseudo();
+    nat.check();   // 지금 방식으로 다시 연결
+  },
+};
+// 팝업 화면(PiP, 화면 속 화면). 똑바로 나올 때만 버튼을 보인다: 행렬 회전을 받는 중이거나 돌리지도 뒤집지도 않은 영상.
+// CSS 로 돌린 영상은 PiP 창이 원본 방향(옆으로 누움)으로 나온다(PC Chrome 확인)
+const pipCtl = {
+  ok() { return !!document.pictureInPictureEnabled && typeof video.requestPictureInPicture === "function"; },
+  inPip() { return !!document.pictureInPictureElement && document.pictureInPictureElement === video; },
+  upright() { return !!nat.cur() || (viewRot.rot === 0 && viewRot.fx === 1 && viewRot.fy === 1); },
+  render() {
+    const b = document.getElementById("btn-pip");
+    if (!b) return;
+    const show = this.ok() && (this.inPip()
+      || (player.mode === "live" && !livePause.on && !grid.on && !call.pc && this.upright()));
+    b.hidden = !show;
+    b.setAttribute("aria-pressed", String(this.inPip()));
+  },
+  async toggle() {
+    try {
+      if (this.inPip()) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch (e) { diag.add("pip-fail", { name: e && e.name }); }
+    this.render();
   },
 };
 const player = {
@@ -427,6 +534,7 @@ const player = {
     this.gen++;
     if (this.abort) { this.abort.abort(); this.abort = null; }
     if (this.objUrl) { URL.revokeObjectURL(this.objUrl); this.objUrl = null; }
+    nat.render();   // 행렬 회전은 그 연결에만(녹화 재생·정지는 지금 방식)
   },
 
   async live() {
@@ -460,7 +568,7 @@ const player = {
     this.timing = { gen, mark, T };
     let r;
     try {
-      r = await api(`/api/live?q=${this.liveQ}`, { signal: ctl.signal });
+      r = await api(`/api/live?q=${this.liveQ}${nat.query()}`, { signal: ctl.signal });
     } catch (e) {
       if (gen === this.gen && e.message !== "login") this.scheduleRetry("실시간 영상에 연결할 수 없습니다");
       return;
@@ -473,6 +581,8 @@ const player = {
       return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
     }
     const mime = r.headers.get("X-Homecam-Mime") || "";
+    nat.set(r.headers.get("X-Homecam-Rot"), gen);
+    if (nat.asked) diag.add("realfull-live", { asked: nat.asked, got: r.headers.get("X-Homecam-Rot") });
     const supported = MS.isTypeSupported(mime);
     diag.info.mime = mime; diag.info.mse = MS === window.MediaSource ? "MediaSource" : "ManagedMediaSource";
     diag.info.supported = supported;
@@ -2557,7 +2667,7 @@ function fitVideo(box, v, rot) {
   // 크기를 모르면(메타데이터 전) CSS 기본값(틀 크기 + object-fit)으로 둔다
   v.style.width = f ? `${f.w}px` : ""; v.style.height = f ? `${f.h}px` : "";
 }
-const fitAll = () => { fitVideo(playerEl, video, viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); canvasView.update(); };
+const fitAll = () => { fitVideo(playerEl, video, nat.cur() ? 0 : viewRot.rot); fitVideo($("call"), $("call-remote"), viewRot.rot); canvasView.update(); };
 
 // ---------------- 90°·270° 전체 보기: canvas 로 그리기 ----------------
 // 0.3.33 부터 기본으로는 쓰지 않는다(돌린 영상 전체 보기는 화면 덮기 + CSS 회전, bigView 위 fullMode 설명). 시험 값 ?fullmode=real 일 때만.
@@ -2584,7 +2694,7 @@ const canvasView = {
   want() {
     return !this.broken && typeof video.requestVideoFrameCallback === "function"
       && bigView.isFull() && viewRot.side && video.videoWidth > 0 && video.videoHeight > 0
-      && bigView.isReal() && fullMode.canvas;   // 진짜 전체 화면(시험 값 ?fullmode=real)에서만. 화면 덮기는 CSS 회전 그대로
+      && bigView.isReal() && fullMode.canvas && !nat.cur();   // 진짜 전체 화면(시험 값 ?fullmode=real)에서만. 화면 덮기는 CSS 회전 그대로
   },
   update() {
     if (!this.want()) { if (this.on) this.stop(); return; }
@@ -2695,6 +2805,7 @@ const fullDiag = {
       o: so ? `${so.type}/${so.angle}` : null, win: [innerWidth, innerHeight],
       box: r(playerEl), vs: [video.style.width, video.style.height], vr: r(video),
       vf: [video.videoWidth, video.videoHeight], rot: viewRot.rot, flip: [viewRot.fx, viewRot.fy],
+      nat: nat.cur() ? [nat.cur().rot, nat.cur().fx, nat.cur().fy] : null, pip: pipCtl.inPip(),
       cv: canvasView.on && canvasView.draws > 0 ? r(canvasView.el) : 0, meta: canvasView.meta || this.meta || null,
     };
   },
@@ -2733,7 +2844,8 @@ const fullDiag = {
       this.running = false; clearInterval(iv); clearTimeout(timer);
       for (const k of evs) window.removeEventListener(k, on);
       for (const k of vevs) video.removeEventListener(k, vmark);
-      const head = { stage: "full", end: why, mode: bigView.via || "none", trial: fullMode.name, ua: navigator.userAgent.slice(0, 200),
+      const head = { stage: "full", end: why, mode: bigView.via || "none", trial: fullMode.name,
+        realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off", ua: navigator.userAgent.slice(0, 200),
         dpr: window.devicePixelRatio, rvfc: typeof video.requestVideoFrameCallback === "function",
         canvas: { draws: canvasView.draws, total: canvasView.total, rv: canvasView.rv, hides: canvasView.hides, broken: canvasView.broken },
         s: smp, m: this.marks };
@@ -2760,6 +2872,7 @@ const viewRot = {
   rot: 0, side: false, applied: false, choice: "auto", fx: 1, fy: 1, flipH: false, flipV: false,
   apply(v) {
     if (!v) return;
+    queueMicrotask(() => nat.check());   // 진짜 전체 화면(시험용): 회전·반전이 바뀌면 다시 연결
     const sel = $("rotation");
     this.choice = v.rotation;
     if (document.activeElement !== sel) sel.value = String(v.rotation);
@@ -2849,13 +2962,33 @@ const bigView = {
     try { localStorage.setItem("homecam.cinema", on ? "1" : "0"); } catch (_) { /* 저장 못 해도 동작 */ }
     fitAll();   // ResizeObserver 를 기다리지 않고 바로 맞춘다(화면이 가려진 동안에는 관찰이 늦다)
   },
+  // 시네마 뷰와 전체 보기는 하나만 켠다(사용자 요청). want: 마지막으로 고른 것("full" | "cinema" | null)
+  // - 시네마에서 전체 보기: 시네마를 끄고 전체 보기. 나오면 보통 화면(시네마로 되돌리지 않음, 기억 값도 끔)
+  // - 전체 보기에서 시네마: 전체 보기를 나오고 시네마. 켜진 것을 다시 누르면 보통 화면
+  // - 둘 다 켜진 채가 되면(전체 화면이 늦게 됨 등) sync 가 마지막으로 고른 것만 남긴다
+  want: null,
+  // 시네마 뷰 버튼·t 키
+  async toggleCinema() {
+    if (this.isFull()) {
+      this.want = "cinema";
+      await this.exitFull(true);
+      if (this.isFull()) { this.want = "full"; return; }   // 나오지 못함: 전체 보기 그대로
+      if (this.want === "cinema") this.setCinema(true);    // 그사이 전체 보기를 다시 눌렀으면 따르지 않는다
+      return;
+    }
+    const on = !this.isCinema();
+    this.want = on ? "cinema" : null;
+    this.setCinema(on);
+  },
   isFull() {
     const fs = document.fullscreenElement || document.webkitFullscreenElement;
     return this.pseudo || fs === playerEl;
   },
   isReal() { return (document.fullscreenElement || document.webkitFullscreenElement) === playerEl; },
   async enterFull() {
-    if (viewRot.side && fullMode.side === "pseudo") return this.enterPseudo();
+    this.want = "full";
+    if (this.isCinema()) this.setCinema(false);   // 시네마를 끄고 전체 보기(나오면 보통 화면)
+    if (viewRot.side && fullMode.side === "pseudo" && !nat.cur()) return this.enterPseudo();
     const req = playerEl.requestFullscreen || playerEl.webkitRequestFullscreen;
     if (!req) return this.enterPseudo();
     // 앱 안 브라우저(웹뷰)는 요청에 답하지 않기도 한다. 1.5초 안에 안 되면 화면을 덮는 방식으로 대신한다
@@ -2863,18 +2996,20 @@ const bigView = {
     let r;
     try { r = await Promise.race([Promise.resolve(req.call(playerEl, { navigationUI: "hide" })), wait]); }
     catch (_) { r = "error"; }
-    if (r === "timeout" || r === "error") { if (!this.isFull()) this.enterPseudo(); return; }
+    // 실패하거나 늦으면 화면 덮기로. 그사이 시네마를 골랐으면 덮지 않는다(둘 다 꺼진 채 남지 않음: 시네마가 켜져 있음)
+    if (r === "timeout" || r === "error") { if (!this.isFull() && this.want === "full") this.enterPseudo(); return; }
     this.lockOrientation();
   },
   // 전체 보기 중 회전이 바뀌어 돌린 영상이 되면, 진짜 전체 화면에서 화면 덮기로 옮긴다(나오기에는 누르기가 필요 없음).
   // 반대(화면 덮기 중 가로 영상이 됨)는 그대로 둔다: 진짜 전체 화면에 들어가려면 누르기가 필요하고, 화면 덮기도 제대로 보인다
   async reconcile() {
-    if (!(viewRot.side && fullMode.side === "pseudo" && this.isReal())) return;
+    if (!(viewRot.side && fullMode.side === "pseudo" && this.isReal() && !nat.cur())) return;
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
     try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
     if (!this.isReal() && !this.pseudo) this.enterPseudo();
   },
-  async exitFull() {
+  async exitFull(keep) {
+    if (!keep) this.want = null;
     if (this.pseudo) return this.exitPseudo(false);
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
     try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
@@ -2916,9 +3051,15 @@ const bigView = {
       document.body.classList.remove("pseudo-full-on");
     }
     const full = this.isFull();
+    // 시네마 뷰와 전체 보기가 둘 다 켜졌으면 마지막으로 고른 것만 남긴다
+    if (full && this.isCinema()) {
+      if (this.want === "cinema") { this.exitFull(true); return; }   // 나오면 다시 sync 가 불린다
+      this.setCinema(false);
+    }
     this.via = !full ? null : this.pseudo ? "pseudo" : "player";
     fitAll();
     if (full && !this.wasFull) fullDiag.start();   // 들어간 뒤 15초 배치 진단
+    natWatch.sync();
     this.wasFull = full;
     $("btn-full").setAttribute("aria-pressed", String(full));
     const label = full ? "전체 보기 나가기 (f, Esc)" : "전체 보기 (f, 영상 두 번 누르기)";
@@ -2932,7 +3073,7 @@ const bigView = {
 document.addEventListener("fullscreenchange", () => bigView.sync());
 document.addEventListener("webkitfullscreenchange", () => bigView.sync());
 window.addEventListener("popstate", () => bigView.exitPseudo(true));
-$("btn-cinema").addEventListener("click", () => bigView.setCinema(!bigView.isCinema()));
+$("btn-cinema").addEventListener("click", () => bigView.toggleCinema());
 $("btn-full").addEventListener("click", () => bigView.toggleFull());
 // 영상 두 번 누르기(마우스·터치 같이)
 let lastTap = { t: 0, x: 0, y: 0 };
@@ -2951,6 +3092,14 @@ playerEl.addEventListener("pointerup", (e) => {
 // 아래 두 함수는 DOM 을 쓰지 않는다(tests/test_web_view.py 가 node 로 회전 4가지 × 반전 4가지를 시험)
 // v: { dx, dy: 누른 점 - 영상 상자 가운데(화면 px), W, H: 돌리기 전 영상 상자 크기, vw, vh: 프레임 크기, rot, fx, fy }
 // CSS 는 scale(fx, fy) rotate(rot) 이므로 보이는 점 = 반전(회전(영상 점)). 반전은 자기 자신이 역이다
+// 좌표 계산(viewToFrame·frameToView)에 줄 값. CSS 회전이면 그대로. 행렬 회전(nat)이면 video 상자·videoWidth/Height 가 이미
+// 돌린 뒤 값이므로 90°·270°일 때 가로세로를 바꿔 "돌리기 전 상자·프레임"으로 만든다. 가운데는 같아 결과가 CSS 회전과 같다
+// W, H: video 상자(offsetWidth/Height), vw, vh: videoWidth/Height. a: 행렬 회전 값(없으면 nat.cur())
+function viewGeom(W, H, vw, vh, a = nat.cur()) {
+  if (!a) return { W, H, vw, vh, rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy };
+  const side = a.rot % 180 !== 0;
+  return side ? { W: H, H: W, vw: vh, vh: vw, rot: a.rot, fx: a.fx, fy: a.fy } : { W, H, vw, vh, rot: a.rot, fx: a.fx, fy: a.fy };
+}
 function viewToFrame(v) {
   const a = (-v.rot * Math.PI) / 180, x = v.dx * v.fx, y = v.dy * v.fy;
   const lx = x * Math.cos(a) - y * Math.sin(a), ly = x * Math.sin(a) + y * Math.cos(a);
@@ -3005,8 +3154,7 @@ const focusPick = {
     const vw = video.videoWidth, vh = video.videoHeight, W = video.offsetWidth, H = video.offsetHeight;
     if (!vw || !vh || !W || !H) return null;
     const r = video.getBoundingClientRect();   // 돌리고 뒤집은 뒤의 상자. 가운데는 돌리거나 뒤집어도 같다
-    const f = viewToFrame({ dx: cx - (r.left + r.width / 2), dy: cy - (r.top + r.height / 2), W, H, vw, vh,
-                            rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy });
+    const f = viewToFrame({ dx: cx - (r.left + r.width / 2), dy: cy - (r.top + r.height / 2), ...viewGeom(W, H, vw, vh) });
     if (!f) return null;
     const x = f.x, y = Math.min(1, Math.max(0, 0.5 + (f.y - 0.5) * this.hqScale()));   // 보는 화질 → 저화질 기준
     return { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 };
@@ -3017,7 +3165,7 @@ const focusPick = {
     if (typeof x !== "number" || typeof y !== "number" || !vw || !vh || !W || !H) return null;
     y = 0.5 + (y - 0.5) / this.hqScale();   // 저화질 기준 → 보는 화질. 고화질에서 잘린 곳이면 표시하지 않는다
     if (y < 0 || y > 1) return null;
-    const d = frameToView(x, y, { W, H, vw, vh, rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy });
+    const d = frameToView(x, y, viewGeom(W, H, vw, vh));
     const r = video.getBoundingClientRect();
     return { cx: r.left + r.width / 2 + d.dx, cy: r.top + r.height / 2 + d.dy };
   },
@@ -3064,7 +3212,7 @@ document.addEventListener("keydown", (e) => {
   if (e.target.closest("input, select, textarea, [contenteditable]")) return;
   if (!$("tab-view").classList.contains("on") || call.pc) return;
   const k = e.key.toLowerCase();
-  if (k === "t" && !bigView.isFull()) { e.preventDefault(); bigView.setCinema(!bigView.isCinema()); }
+  if (k === "t") { e.preventDefault(); bigView.toggleCinema(); }
   else if (k === "f") { e.preventDefault(); bigView.toggleFull(); }
   else if (k === "escape" && bigView.pseudo) bigView.exitPseudo(false);
 });
@@ -3170,6 +3318,11 @@ const breathView = {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw || !vh) return null;
     const base = { vw, vh, rot: viewRot.rot, fx: viewRot.fx, fy: viewRot.fy };
+    if (nat.cur()) {   // 행렬 회전: 보이는 상자·프레임을 돌리기 전 값으로(viewGeom)
+      const W0 = video.offsetWidth, H0 = video.offsetHeight, r = video.getBoundingClientRect();
+      if (!W0 || !H0) return null;
+      return { ...viewGeom(W0, H0, vw, vh), cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+    }
     if (canvasView.on && canvasView.draws > 0 && canvasView.el) {   // 90°·270° 전체 보기: 돌린 그림을 담은 canvas
       const r = canvasView.el.getBoundingClientRect();
       return { ...base, cx: r.left + r.width / 2, cy: r.top + r.height / 2, W: r.height, H: r.width };
@@ -3792,6 +3945,30 @@ for (const v of [video, $("call-remote")]) {
 }
 for (const ev of ["fullscreenchange", "webkitfullscreenchange", "orientationchange"]) window.addEventListener(ev, () => requestAnimationFrame(fitAll));
 
+// 진짜 전체 화면(시험용)·팝업 화면(PiP)
+$("real-full").checked = nat.on;
+$("real-full").addEventListener("change", (e) => nat.setOn(e.target.checked));
+$("btn-pip").addEventListener("click", (e) => { e.stopPropagation(); pipCtl.toggle(); });
+$("btn-pip").addEventListener("dblclick", (e) => e.stopPropagation());
+video.addEventListener("enterpictureinpicture", () => {
+  diag.add("pip-enter", { realfull: nat.cur() ? "matrix" : "css", rot: viewRot.rot, full: bigView.via || "none" });
+  pipCtl.render();
+});
+video.addEventListener("leavepictureinpicture", () => {
+  diag.add("pip-leave", { hidden: document.hidden });
+  pipCtl.render();
+  if (document.hidden && player.mode === "live" && !grid.on && !call.pc) player.stopLive();   // 가려진 채 PiP 를 닫으면 끊는다(돌아오면 다시 붙음)
+});
+// PiP 창·알림의 재생/일시 정지 버튼: 실시간이면 정지/재개(영상 받기를 실제로 끊고 다시 붙임), 녹화 재생이면 그대로
+if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
+  try {
+    navigator.mediaSession.setActionHandler("pause", () => { if (player.mode === "live" && !grid.on) livePause.set(true); else video.pause(); });
+    navigator.mediaSession.setActionHandler("play", () => {
+      if (player.mode === "live" && !grid.on) livePause.set(false); else video.play().catch(() => {});
+    });
+  } catch (_) { /* 지원하지 않는 동작 */ }
+}
+nat.note();
 // ---------------- 시작 ----------------
 // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.
 // 격자를 기억하고 있으면 한 대 실시간을 붙이지 않고, 상태를 읽은 뒤 grid.sync 가 격자나 한 대 실시간을 연다
@@ -3799,11 +3976,17 @@ if (grid.want()) grid.pending = true; else player.live();
 timeline.ensure();
 timeline.draw();
 pollState();
+const HIDE_WAIT_MS = 1500;
 document.addEventListener("visibilitychange", () => {
   if (call.pc) return;   // 통화 중에는 실시간 영상을 다시 붙이지 않는다
   if (grid.on) return grid.pause(document.hidden);
   if (grid.pending) return;
-  if (document.hidden && player.mode === "live") player.stopLive();
-  else if (!document.hidden && player.mode === "live") player.live();
+  // 팝업 화면(PiP) 중에는 가려져도 끊지 않는다(그대로 보는 중). 돌아왔을 때 연결이 살아 있으면 다시 붙이지 않는다
+  // 진짜 전체 화면에서 홈으로 나가면 브라우저가 가려짐을 먼저 알리고 PiP 를 뒤에 열 수 있어, 잠깐 기다렸다가 PiP 가 아니면 끊는다
+  if (document.hidden && player.mode === "live") {
+    const cut = () => { if (document.hidden && player.mode === "live" && !pipCtl.inPip()) player.stopLive(); };
+    if (bigView.isReal()) setTimeout(cut, HIDE_WAIT_MS); else cut();
+  }
+  else if (!document.hidden && player.mode === "live") { if (!(pipCtl.inPip() && player.abort)) player.live(); }
 });
 call.refreshButton();

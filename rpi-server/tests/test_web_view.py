@@ -426,10 +426,11 @@ class CanvasViewTest(unittest.TestCase):
         """돌린 영상(90°·270°) 전체 보기는 화면 덮기 + canvas 없음(0.3.32 탭 까만 화면). 가로 영상은 진짜 전체 화면.
         옛 방식은 시험 값 ?fullmode=real·real-nocanvas 로만"""
         s = app_src()
-        self.assertIn('if (viewRot.side && fullMode.side === "pseudo") return this.enterPseudo();', s)
+        # 진짜 전체 화면(시험용, 행렬 회전)을 켜지 않으면(기본) 0.3.33 그대로 화면 덮기
+        self.assertIn('if (viewRot.side && fullMode.side === "pseudo" && !nat.cur()) return this.enterPseudo();', s)
         self.assertIn('return { side: "pseudo", canvas: false, name: null };', s)
         self.assertIn('if (v === "real") return { side: "real", canvas: true, name: v };', s)
-        self.assertIn("&& bigView.isReal() && fullMode.canvas;", s)                       # 화면 덮기에서는 canvas 를 안 씀
+        self.assertIn("&& bigView.isReal() && fullMode.canvas && !nat.cur();", s)         # 화면 덮기에서는 canvas 를 안 씀
         self.assertIn("if (bigView.isFull()) { bigView.reconcile(); bigView.lockOrientation(); }", s)   # 전체 보기 중 회전
         self.assertNotIn("docFull", s)
 
@@ -658,6 +659,185 @@ class BreathHiresSettingTest(unittest.TestCase):
         text = "".join(re.findall(r'"([^"]*)"', note))
         self.assertEqual(text, "작은 숨을 더 세밀하게 봅니다. 켜거나 끌 때, 켠 채로 호흡 측정을 켜거나 끌 때 실시간과 녹화가 잠깐 끊깁니다. "
                                "측정 영역을 그려야 동작합니다.")
+
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class RealFullGeomTest(unittest.TestCase):
+    """진짜 전체 화면(시험용): 행렬 회전이면 video 상자·videoWidth/Height 가 이미 돌린 값이다. viewGeom 이 그것을 CSS 회전 모형으로
+    바꿔 초점·측정 영역·호흡 점이 CSS 회전 때와 같은 화면 점에 오는지(회전 4 × 반전 4 × 점)"""
+
+    def test_same_points_as_css(self):
+        s = app_src()
+        src = (re.search(r"^function viewGeom\(.*?^\}\n", s, re.S | re.M).group(0)
+               + re.search(r"^function viewToFrame\(v\) \{.*?^\}\n", s, re.S | re.M).group(0)
+               + re.search(r"^function frameToView\(x, y, v\) \{.*?^\}\n", s, re.S | re.M).group(0))
+        script = "const viewRot = { rot: 999, fx: 9, fy: 9 }; const nat = { cur: () => null };\n" + src + """
+const run = (cases) => cases.map(({ rot, fx, fy, W, H, vw, vh, x, y }) => {
+  const css = frameToView(x, y, { W, H, vw, vh, rot, fx, fy });
+  const side = rot % 180 !== 0;
+  // 행렬 회전: 보이는 상자 = 돌린 상자, videoWidth/Height = 돌린 프레임
+  const g = viewGeom(side ? H : W, side ? W : H, side ? vh : vw, side ? vw : vh, { rot, fx, fy });
+  const n = frameToView(x, y, g);
+  const back = viewToFrame({ dx: n.dx, dy: n.dy, ...g });
+  return [css.dx, css.dy, n.dx, n.dy, back && back.x, back && back.y];
+});"""
+        cases = [dict(rot=r, fx=-1 if h else 1, fy=-1 if v else 1, W=W, H=H, vw=vw, vh=vh, x=x, y=y)
+                 for r in ROTS for h, v in FLIPS for (W, H, vw, vh) in ((1600, 1000, 1280, 720), (363, 545, 720, 480))
+                 for x, y in POINTS]
+        for c, (cx, cy, nx, ny, bx, by) in zip(cases, run_node(script, cases)):
+            with self.subTest(**{k: c[k] for k in ("rot", "fx", "fy", "W", "x", "y")}):
+                self.assertAlmostEqual(cx, nx, places=6); self.assertAlmostEqual(cy, ny, places=6)
+                self.assertAlmostEqual(bx, c["x"], places=6); self.assertAlmostEqual(by, c["y"], places=6)
+        # 행렬 회전이 아니면 지금 값(viewRot) 그대로
+        out = run_node(script.split("const run")[0] + "const run = () => viewGeom(10, 20, 30, 40);", [])
+        self.assertEqual(out, {"W": 10, "H": 20, "vw": 30, "vh": 40, "rot": 999, "fx": 9, "fy": 9})
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class NatWatchTest(unittest.TestCase):
+    """진짜 전체 화면에서 데이터는 오는데 프레임이 4초 멈추면 지금 방식으로 돌아온다. 데이터가 안 오거나(네트워크) 정지·가림이면 아니다"""
+
+    def test_tick(self):
+        s = app_src()
+        src = re.search(r"^const NAT_STALL_S = .*?;\n", s, re.M).group(0) + re.search(r"^const natWatch = \{.*?^\};\n", s, re.S | re.M).group(0)
+        script = """
+let frames = 0, end = 0, fell = 0;
+const video = { paused: false, getVideoPlaybackQuality: () => ({ totalVideoFrames: frames }),
+  get buffered() { return { length: 1, end: () => end }; } };
+const bigView = { isReal: () => true }; const nat = { cur: () => ({ rot: 90 }) }; const livePause = { on: false };
+const document = { hidden: false };
+""" + src + """
+natWatch.fallback = () => { fell++; };
+const run = (cases) => cases.map((steps) => {
+  frames = 0; end = 0; fell = 0; natWatch.frames = 0; natWatch.end = 0; natWatch.stuck = 0;
+  for (const [df, de, paused] of steps) { frames += df; end += de; video.paused = !!paused; natWatch.tick(); }
+  return fell;
+});"""
+        stuck = [(0, 1, 0)] * 4
+        out = run_node(script, [stuck, [(0, 1, 0)] * 3 + [(1, 1, 0)] + [(0, 1, 0)] * 3, [(0, 0, 0)] * 6,
+                                [(0, 1, 1)] * 6, [(30, 1, 0)] * 6])
+        self.assertEqual(out, [1, 0, 0, 0, 0])
+
+
+class RealFullRulesTest(unittest.TestCase):
+    """진짜 전체 화면(시험용)·PiP 규칙: 기본 꺼짐(이 기기만), 켰을 때만 행렬 회전을 요청, 그 연결에만 적용.
+    PiP 는 똑바로 나올 때만, PiP 중에는 가려져도 끊지 않는다"""
+
+    def test_rules(self):
+        s = app_src()
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        nat = re.search(r"^const nat = \{.*?^\};", s, re.S | re.M).group(0)
+        self.assertIn('localStorage.getItem(NAT_KEY) === "1"', nat)                     # 기본 꺼짐, 이 기기만
+        self.assertIn("want() { return this.on && !this.broken; }", nat)
+        self.assertIn('return this.asked ? `&rot=', nat)                                 # 켰을 때만 요청
+        self.assertIn('a.gen === player.gen', nat)                                       # 그 연결에만
+        self.assertIn("/api/live?q=${this.liveQ}${nat.query()}", s)
+        self.assertIn('nat.set(r.headers.get("X-Homecam-Rot"), gen);', s)
+        self.assertNotIn("nat.query()", re.search(r"^class LiveCell|^const grid = \{.*?^\};", s, re.S | re.M).group(0))
+        self.assertIn("fitVideo(playerEl, video, nat.cur() ? 0 : viewRot.rot)", s)       # CSS 회전 없이 상자 맞춤
+        self.assertIn("fullMode.canvas && !nat.cur();", s)                               # canvas 를 쓰지 않음
+        self.assertIn('fullMode.side === "pseudo" && !nat.cur()) return this.enterPseudo();', s)   # 진짜 전체 화면
+        self.assertIn(".rotatable.nat-rot > video.rot-target { transform: translate(-50%, -50%);", css)
+        self.assertIn('queueMicrotask(() => nat.check());', s)                           # 회전이 바뀌면 다시 연결
+        pip = re.search(r"^const pipCtl = \{.*?^\};", s, re.S | re.M).group(0)
+        self.assertIn("upright() { return !!nat.cur() || (viewRot.rot === 0 && viewRot.fx === 1 && viewRot.fy === 1); }", pip)
+        self.assertIn("!livePause.on && !grid.on && !call.pc && this.upright()", pip)
+        # 가려지면 끊되 PiP 중이면 끊지 않는다. 진짜 전체 화면에서는 PiP 가 늦게 열릴 수 있어 기다렸다가 다시 본다(그 밖에는 바로)
+        self.assertIn('if (document.hidden && player.mode === "live" && !pipCtl.inPip()) player.stopLive();', s)
+        self.assertIn("if (bigView.isReal()) setTimeout(cut, HIDE_WAIT_MS); else cut();", s)
+        self.assertIn("if (!(pipCtl.inPip() && player.abort)) player.live();", s)
+        self.assertIn('diag.add("pip-enter"', s); self.assertIn('diag.add("pip-leave"', s)
+        self.assertIn('realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off"', s)
+        self.assertIn('id="real-full"', html); self.assertIn('id="btn-pip"', html)
+        self.assertRegex(html, r'id="btn-pip"[^>]*hidden')
+
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class CinemaFullOneTest(unittest.TestCase):
+    """시네마 뷰와 전체 보기는 하나만(사용자 요청). bigView 를 그대로 불러 가짜 DOM 에서 누르는 길마다 본다.
+    결과: [시네마, 전체 보기, 시네마 aria-pressed, 전체 aria-pressed, 기억 값]"""
+
+    def test_paths(self):
+        s = app_src()
+        bv = re.search(r"^const bigView = \{.*?^\};\n", s, re.S | re.M).group(0)
+        script = """
+const sets = () => { const x = new Set(); return { contains: (k) => x.has(k), add: (k) => x.add(k), remove: (k) => x.delete(k),
+  toggle: (k, on) => (on ? x.add(k) : x.delete(k)) }; };
+const els = {}; const $ = (id) => els[id] || (els[id] = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, classList: sets() });
+let fsEl = null, mode = "ok", pendingRes = null;
+const document = { body: { classList: sets() }, get fullscreenElement() { return fsEl; },
+  exitFullscreen: async () => { fsEl = null; bigView.sync(); } };
+const playerEl = { classList: sets(), requestFullscreen() {
+  if (mode === "ok") { fsEl = playerEl; bigView.sync(); return Promise.resolve(); }
+  if (mode === "fail") return Promise.reject(new Error("no"));
+  return new Promise(() => {});   // late: 답하지 않음(뒤에 손으로 전체 화면이 됨)
+} };
+const history = { state: null, pushState(st) { this.state = st; }, back() { this.state = null; bigView.exitPseudo(true); } };
+const localStorage = { v: {}, setItem(k, v) { this.v[k] = v; }, getItem(k) { return this.v[k] ?? null; } };
+const screen = {}; const viewRot = { side: false }; const fullMode = { side: "pseudo" };
+const fitAll = () => {}; const fullDiag = { start() {} }; const natWatch = { sync() {} }; const nat = { cur: () => null };
+const lockTarget = () => null;
+const setTimeout = (f) => globalThis.setTimeout(f, 1);
+const tick = () => new Promise((r) => globalThis.setTimeout(r, 20));
+""" + bv + """
+const st = () => [bigView.isCinema(), bigView.isFull(), $("btn-cinema").attrs["aria-pressed"] ?? "false",
+  $("btn-full").attrs["aria-pressed"] ?? "false", localStorage.v["homecam.cinema"] ?? null];
+const reset = (m) => { mode = m; fsEl = null; bigView.pseudo = false; bigView.want = null; bigView.wasFull = false;
+  document.body.classList.remove("cinema"); localStorage.v = {}; for (const k in els) els[k].attrs = {}; };
+async function scenario(name) {
+  const out = [];
+  if (name === "cinema->full->exit") {
+    reset("ok"); await bigView.toggleCinema(); out.push(st());
+    await bigView.toggleFull(); out.push(st());
+    await bigView.toggleFull(); out.push(st());
+  } else if (name === "full->cinema->cinema") {
+    reset("ok"); await bigView.toggleFull(); out.push(st());
+    await bigView.toggleCinema(); out.push(st());
+    await bigView.toggleCinema(); out.push(st());
+  } else if (name === "pseudo: cinema->full->back") {
+    reset("fail"); await bigView.toggleCinema(); await bigView.toggleFull(); await tick(); out.push(st(), [bigView.pseudo]);
+    history.back(); out.push(st());
+    await bigView.toggleFull(); await tick(); await bigView.toggleCinema(); out.push(st(), [bigView.pseudo]);
+  } else if (name === "late: cinema while waiting, then fullscreen arrives") {
+    reset("late"); bigView.toggleFull(); await bigView.toggleCinema(); await tick(); out.push(st(), [bigView.pseudo]);
+    fsEl = playerEl; bigView.sync(); await tick(); out.push(st());
+  } else if (name === "late: no change, pseudo then real") {
+    reset("late"); await bigView.toggleCinema(); bigView.toggleFull(); await tick(); out.push(st(), [bigView.pseudo]);
+    fsEl = playerEl; bigView.sync(); out.push(st(), [bigView.pseudo]);
+    fsEl = null; bigView.sync(); out.push(st());          // Esc·시스템 버튼으로 나옴: 보통 화면
+  }
+  return out;
+}
+const run = async (names) => { const r = []; for (const n of names) r.push(await scenario(n)); return r; };
+"""
+        names = ["cinema->full->exit", "full->cinema->cinema", "pseudo: cinema->full->back",
+                 "late: cinema while waiting, then fullscreen arrives", "late: no change, pseudo then real"]
+        out = self.run_async(script, names)
+        C, F, N = [True, False, "true", "false", "1"], [False, True, "false", "true", "0"], [False, False, "false", "false", "0"]
+        self.assertEqual(out[0], [C, F, N])                                  # 전체 보기에서 나오면 시네마로 되돌리지 않음
+        self.assertEqual(out[1], [[False, True, "false", "true", None], C, N])
+        self.assertEqual(out[2], [F, [True], N, C, [False]])                 # 화면 덮기도 같은 규칙, 뒤로 가기
+        self.assertEqual(out[3], [C, [False], C])                           # 늦게 된 전체 화면보다 나중에 고른 시네마
+        self.assertEqual(out[4], [F, [True], F, [False], N])
+
+    def run_async(self, script, cases):
+        r = subprocess.run([NODE, "-e", script + """
+const cases = JSON.parse(require("fs").readFileSync(0, "utf8"));
+run(cases).then((x) => process.stdout.write(JSON.stringify(x)));
+"""], input=json.dumps(cases), capture_output=True, text=True, encoding="utf-8", timeout=30)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        return json.loads(r.stdout)
+
+    def test_handlers(self):
+        s = app_src()
+        self.assertIn('$("btn-cinema").addEventListener("click", () => bigView.toggleCinema());', s)
+        self.assertIn('if (k === "t") { e.preventDefault(); bigView.toggleCinema(); }', s)
+        self.assertIn('$("btn-full").addEventListener("click", () => bigView.toggleFull());', s)
+        self.assertIn("bigView.toggleFull(); }\n  else lastTap", s)               # 두 번 누르기도 같은 길
 
 
 if __name__ == "__main__":

@@ -1031,6 +1031,37 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(r.getheader("Content-Range").startswith("bytes 0-99/"))
 
     @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
+    def test_live_orient(self):
+        """진짜 전체 화면(시험용): rot·fh·fv 를 주면 그 연결의 init 행렬만 돌려 보내고 X-Homecam-Rot 로 알린다. 없으면 원본"""
+        import struct
+        from homecam import live
+        ck = self.login()
+
+        def get(qs):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+            c.request("GET", "/api/live?q=lq" + qs, headers=ck)
+            r = c.getresponse()
+            out = (r.status, r.getheader("X-Homecam-Rot"), r.read(300_000) if r.status == 200 else r.read())
+            c.close()
+            return out
+
+        def matrix(data):
+            s0 = next(live.find(data, [b"moov", b"trak", b"tkhd"]))[0]
+            return struct.unpack_from(">9i", data, s0 + (52 if data[s0] == 1 else 40))
+        st, rot, plain = get("")
+        self.assertEqual((st, rot), (200, None))
+        self.assertEqual(matrix(plain), (1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30))
+        st, rot, turned = get("&rot=270&fh=1&fv=0")
+        self.assertEqual((st, rot), (200, "270,1,0"))
+        F = 1 << 16
+        self.assertEqual(matrix(turned)[:2] + matrix(turned)[3:5], (0, -F, -F, 0))
+        self.assertIn(b"moof", turned)                   # 조각은 그대로 이어진다
+        self.assertEqual(get("&rot=45")[0], 400)
+        self.assertEqual(get("&rot=abc")[0], 400)
+        st, rot, again = get("")                         # 다른 시청자·다음 연결은 원본 그대로
+        self.assertEqual(matrix(again), matrix(plain))
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
     def test_live_relay_two_viewers(self):
         ck = self.login()
         got = {}
