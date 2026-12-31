@@ -23,6 +23,7 @@ import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -1294,10 +1295,10 @@ private object RoomSweep {
     private val rois = listOf<Pair<String, FloatArray?>>("없음" to null, "전체" to floatArrayOf(0f, 0f, 1f, 1f), "가운데60" to floatArrayOf(.2f, .2f, .6f, .6f),
         "왼쪽반" to floatArrayOf(0f, .1f, .5f, .8f), "오른쪽아래" to floatArrayOf(.45f, .4f, .5f, .55f), "작게" to floatArrayOf(.35f, .4f, .25f, .25f))
 
-    fun run(part: Int) {
-        val bad = ArrayList<String>()
+    /** 144장면. [SafetyCase.group]으로 8묶음에 나눈다 */
+    fun cases(): List<SafetyCase> = buildList {
         for ((gi, g) in beds.withIndex()) for ((mi, m) in mots.withIndex()) {
-            if ((gi * mots.size + mi) % 8 != part) continue
+            val part = (gi * mots.size + mi) % 8
             for (ri in 0 until 3) {
                 val r = rois[(ri * 2 + gi + mi) % rois.size]
                 val con = listOf(20f, 35f, 80f)[ri]
@@ -1305,15 +1306,24 @@ private object RoomSweep {
                 val two = (gi + ri) % 2 == 0
                 val w = 2 * PI * m.second
                 fun k(y: Float) = if (two && y > 130f) 1.6f else 1f
-                var lt = Double.NaN; var vx = 0f; var vy = 0f
-                fun c(t: Double) { if (t != lt) { lt = t; vx = (m.third.first * (sin(w * t) + 0.25 * sin(2 * w * t))).toFloat(); vy = (m.third.second * sin(w * t + 0.6)).toFloat() } }
-                val sc = Scene(null, seed = 1000L + part, contrast = con, noise = noise,
-                    fieldX = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vx * k(y) } },
-                    fieldY = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vy * k(y) } })
-                val rs = sc.run(26.0, BreathEstimator(BreathEstimator.Config(roi = r.second)))
-                val n = rs.count { it.state == State.MEASURING }
-                if (n > 0) bad += "${g.first} ${m.first} 영역=${r.first} 대비=$con 잡음=$noise 두면=$two: ${n}회 ${describe(rs)}"
+                add(SafetyCase("${g.first} ${m.first} 영역=${r.first} 대비=$con 잡음=$noise 두면=$two", r.second, 26.0, part) {
+                    var lt = Double.NaN; var vx = 0f; var vy = 0f
+                    fun c(t: Double) { if (t != lt) { lt = t; vx = (m.third.first * (sin(w * t) + 0.25 * sin(2 * w * t))).toFloat(); vy = (m.third.second * sin(w * t + 0.6)).toFloat() } }
+                    Scene(null, seed = 1000L + part, contrast = con, noise = noise,
+                        fieldX = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vx * k(y) } },
+                        fieldY = { t, x, y -> if (g.second(x, y)) 0f else { c(t); vy * k(y) } })
+                })
             }
+        }
+    }
+
+    fun run(part: Int) {
+        val bad = ArrayList<String>()
+        for (c in cases()) {
+            if (c.group != part) continue
+            val rs = c.scene().run(c.seconds, BreathEstimator(BreathEstimator.Config(roi = c.roi)))
+            val n = rs.count { it.state == State.MEASURING }
+            if (n > 0) bad += "${c.label}: ${n}회 ${describe(rs)}"
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
@@ -1366,6 +1376,17 @@ private object RoomShape {
         return Scene(chest, seed = seed, contrast = con, noise = noise,
             fieldX = { t, x, y -> when (l.room(x, y)) { 0 -> 0f; 1 -> { c(t); va.toFloat() }; else -> { c(t); (0.3 * vb).toFloat() } } },
             fieldY = { t, x, y -> when (l.room(x, y)) { 0 -> 0f; 1 -> { c(t); (m.vy * va).toFloat() }; else -> { c(t); vb.toFloat() } } })
+    }
+
+    /** 빈 침대 280장면(안전 시험 묶음용) */
+    fun cases(): List<SafetyCase> = buildList {
+        var k = 0
+        for ((li, l) in lays.withIndex()) for ((mi, m) in mots.withIndex()) for ((ri, r) in rois.withIndex()) {
+            val seed = 3000L + li * 7 + mi
+            val con = listOf(18f, 45f, 90f)[(li + mi + ri) % 3]
+            val noise = listOf(1.5, 2.5)[(li + ri) % 2]
+            add(SafetyCase("${l.name} / ${m.name} / 영역 ${r.first} / 대비 $con 잡음 $noise", r.second, 26.0, (k++) % 4) { scene(l, m, null, seed, con, noise) })
+        }
     }
 
     fun run(part: Int) {
@@ -1482,6 +1503,165 @@ class BreathFieldNoiseTest {
         for (hz in listOf(0.4, 0.7)) for (p in 0..1) {
             val rs = noisy(FieldBreath(hz, 0.3 / 2, 0.1, 300L), 1L, profile = p).run(45.0, BreathEstimator(BreathEstimator.Config(roi = roi)))
             assertTrue("${hz}Hz 모양 $p: ${describe(rs)}", rs.none { it.state == State.MEASURING })
+        }
+    }
+}
+/** 안전 시험 장면 하나. [group]은 기존 시험의 묶음 번호 */
+private class SafetyCase(val label: String, val roi: FloatArray?, val seconds: Double, val group: Int, val scene: () -> Scene)
+
+/** 느린 흔들림(0.1~0.3Hz) 빈 침대 77장면 × 영역 3가지 = 231장면. 대역 밖의 숨(분당 9·10회)도 넣었다. [noise]는 화소 잡음(덩어리진 잡음) */
+private object SlowSweep {
+    private fun sway(hz: Double, a: Double) = { t: Double -> a * sin(2 * PI * hz * t) }
+    private val rois = listOf<Pair<String, FloatArray?>>("없음" to null, "가운데32x43" to floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f), "전체" to floatArrayOf(0f, 0f, 1f, 1f))
+
+    fun cases(noise: Double): List<SafetyCase> {
+        val sc = ArrayList<Pair<String, () -> Scene>>()
+        fun add(name: String, make: () -> Scene) { sc += name to make }
+        for (hz in listOf(0.1, 0.15, 0.2, 0.25, 0.3)) for (a in listOf(0.5, 2.0)) {
+            add("카메라 흔들림 ${hz}Hz ${a}px") { Scene(null, cameraX = sway(hz, a), cameraY = sway(hz, a * 0.6), noise = noise, noiseCorr = true) }
+            for ((ln, room) in listOf<Pair<String, (Float, Float) -> Boolean>>("방 오른쪽25" to { x, _ -> x > 240 }, "방 아래30" to { _, y -> y > 168 }, "방 위+왼쪽" to { x, y -> y < 48 || x < 48 }))
+                add("$ln ${hz}Hz ${a}px") { Scene(null, noise = noise, noiseCorr = true,
+                    fieldX = { t, x, y -> if (room(x, y)) (a * sin(2 * PI * hz * t)).toFloat() else 0f },
+                    fieldY = { t, x, y -> if (room(x, y)) (0.5 * a * sin(2 * PI * hz * t)).toFloat() else 0f }) }
+            add("침대만 흔들림(방 오른쪽25 정지) ${hz}Hz ${a}px") { Scene(null, noise = noise, noiseCorr = true,
+                fieldX = { t, x, _ -> if (x <= 240) (a * sin(2 * PI * hz * t)).toFloat() else 0f }) }
+            add("원근 흔들림(아래가 1.6배) ${hz}Hz ${a}px") { Scene(null, cameraY = sway(hz, a), depth = { _, y -> 0.6f + y / 240f }, noise = noise, noiseCorr = true) }
+        }
+        for (hz in listOf(0.1, 0.15, 0.2, 0.25, 0.3)) for (d in listOf(0.03, 0.08))
+            add("밝기 흔들림 ${hz}Hz ±${(d * 100).toInt()}%") { Scene(null, light = { t -> 1 + d * sin(2 * PI * hz * t) }, noise = noise, noiseCorr = true) }
+        for (a in listOf(1.0, 3.0)) add("느린 밀림 ${a}px/40초") { Scene(null, cameraX = { t -> a * t / 40 }, cameraY = { t -> 0.5 * a * t / 40 }, noise = noise, noiseCorr = true) }
+        add("느린 밀림+0.2Hz 흔들림") { Scene(null, cameraX = { t -> t / 40 + 0.5 * sin(2 * PI * 0.2 * t) }, noise = noise, noiseCorr = true) }
+        for (hz in listOf(0.15, 0.17)) for (a in listOf(0.1, 0.3))
+            add("대역 밖 숨 ${hz}Hz ${a}px") { Scene(FieldBreath(hz, a / 2, 0.1, 99), noise = noise, noiseCorr = true) }
+        return sc.flatMap { (name, make) -> rois.map { r -> SafetyCase("느린 흔들림 잡음 $noise / $name / 영역 ${r.first}", r.second, 50.0, 0, make) } }
+    }
+}
+
+/** 잡음만 있는 화면: 씨앗 8개 × 잡음1·잡음2 × 영역 3가지, 60초 */
+private object NoiseOnly {
+    fun cases(): List<SafetyCase> = buildList {
+        for (nz in listOf(6.0, 8.0)) for (seed in 0L until 8L) for (r in listOf<FloatArray?>(null, floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f), floatArrayOf(0f, 0f, 1f, 1f)))
+            add(SafetyCase("잡음만 $nz 씨앗 $seed 영역 ${r?.toList()}", r, 60.0, 0) {
+                Scene(null, noise = nz, noiseCorr = true, seed = 40L + seed, contrast = if (seed % 2 == 0L) 25f else 12f) })
+    }
+}
+
+/**
+ * 기준 영상 다시 잡기(`bad_reference`)를 넣은 뒤의 안전 시험. 빈 침대 424(침대 부착 144 + 방 모양 280), 느린 흔들림 231 × 잡음1·2, 잡음만 48을
+ * 실기처럼 10fps·묶음당 1장으로 돌린다(30fps는 기존 시험이 돈다. 느린 흔들림·잡음만은 30fps도 돈다). 숫자가 한 번도 나오지 않아야 한다.
+ * - 환경 변수 HOMECAM_SAFETY_FULL=1이면 전부, 아니면 8개 중 1개씩 고르게 뽑아 돈다
+ * - HOMECAM_SAFETY_DONE=<폴더>이면 통과한 묶음을 그 폴더에 적고(코드 지문과 함께), 다음에 돌 때 같은 지문의 통과 묶음은 건너뛴다(앱이 다시 시작해 시험이 멈춰도 끝난 묶음은 다시 돌리지 않음)
+ */
+private object RefSafety {
+    const val PARTS = 12
+    private class Job(val c: SafetyCase, val fps: Double)
+    private val jobs: List<Job> by lazy {
+        val slow = SlowSweep.cases(6.0) + SlowSweep.cases(8.0) + NoiseOnly.cases()
+        (RoomSweep.cases() + RoomShape.cases() + slow).map { Job(it, 10.0) } + slow.map { Job(it, 30.0) }
+    }
+    private val full = System.getenv("HOMECAM_SAFETY_FULL") == "1"
+    private val doneDir = System.getenv("HOMECAM_SAFETY_DONE")?.let { java.io.File(it) }
+
+    /** 판정에 닿는 코드와 이 시험 파일의 지문 */
+    private val print: String by lazy {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        for (p in listOf("src/main/java/com/homecam/cam/core/BreathEstimator.kt", "src/main/java/com/homecam/cam/core/OpticalFlow.kt", "src/test/java/com/homecam/cam/BreathTest.kt"))
+            md.update(java.io.File(p).readBytes())
+        md.digest().joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    fun run(part: Int) {
+        val mark = doneDir?.let { java.io.File(it, "ref-safety-${if (full) "full" else "subset"}-$part-$print.ok") }
+        if (mark != null && mark.exists()) { println("RefSafety part $part: 이미 통과(${mark.name})"); return }
+        val step = if (full) PARTS else PARTS * 8
+        val bad = ArrayList<String>()
+        var n = 0
+        for (i in part until jobs.size step step) {
+            val j = jobs[i]
+            val rs = j.c.scene().run(j.c.seconds, BreathEstimator(BreathEstimator.Config(roi = j.c.roi)), j.fps)
+            n++
+            val m = rs.count { it.state == State.MEASURING }
+            if (m > 0) bad += "${j.fps.toInt()}fps / ${j.c.label}: ${m}회 ${describe(rs)}"
+        }
+        println("RefSafety part $part: $n jobs, full=$full")
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
+        mark?.let { it.parentFile.mkdirs(); it.writeText("$n jobs\n") }
+    }
+}
+
+class BreathRefSafety0Test { @Test fun neverMeasures() = RefSafety.run(0) }
+class BreathRefSafety1Test { @Test fun neverMeasures() = RefSafety.run(1) }
+class BreathRefSafety2Test { @Test fun neverMeasures() = RefSafety.run(2) }
+class BreathRefSafety3Test { @Test fun neverMeasures() = RefSafety.run(3) }
+class BreathRefSafety4Test { @Test fun neverMeasures() = RefSafety.run(4) }
+class BreathRefSafety5Test { @Test fun neverMeasures() = RefSafety.run(5) }
+class BreathRefSafety6Test { @Test fun neverMeasures() = RefSafety.run(6) }
+class BreathRefSafety7Test { @Test fun neverMeasures() = RefSafety.run(7) }
+class BreathRefSafety8Test { @Test fun neverMeasures() = RefSafety.run(8) }
+class BreathRefSafety9Test { @Test fun neverMeasures() = RefSafety.run(9) }
+class BreathRefSafety10Test { @Test fun neverMeasures() = RefSafety.run(10) }
+class BreathRefSafety11Test { @Test fun neverMeasures() = RefSafety.run(11) }
+
+/**
+ * 기준 영상 다시 잡기(`bad_reference`). 실기(10fps, 묶음당 1장)에서 움직임 뒤 기준과 맞는 점이 모자란 채 굳어 `no_reference`가 풀리지 않던 것.
+ * 거치대가 부딪힌 뒤 천천히 기울어 자리 잡는 것(원근이 있어 공통 흔들림 모형으로 다 빠지지 않음)으로 재현한다. 고치기 전에는 끝까지 `no_reference`였다
+ */
+class BreathBadReferenceTest {
+    private val roi = floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f)
+    private val breathing = wave(0.75, 0.8)
+    private fun settle(t: Double, t0: Double, a: Double, tau: Double) = if (t < t0) 0.0 else a * (1 - exp(-(t - t0) / tau))
+    private val bump = { t: Double -> ((t - 12) / 0.3).coerceIn(0.0, 1.0) * 8 }
+    private val persp = { _: Float, y: Float -> 0.6f + y / 240f }
+
+    private class Out(val rs: List<BreathEstimator.Result>, val restarts: Map<String, Int>)
+    private fun run(sc: Scene, r: FloatArray?, seconds: Double): Out {
+        val e = BreathEstimator(BreathEstimator.Config(roi = r))
+        val out = ArrayList<BreathEstimator.Result>()
+        val rb = HashMap<String, Int>()
+        for (i in 0 until (seconds * 10).toInt()) {
+            val t = i / 10.0
+            e.addFrame(sc.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong())?.let { out += it; e.lastRestart?.let { w -> rb.merge(w, 1, Int::plus) } }
+        }
+        return Out(out, rb)
+    }
+
+    @Test fun recoversAfterMountSettles() {
+        val scenes = listOf(
+            "움직임 뒤 기울어짐 4px(20초에 걸쳐)" to Scene(breathing, bodyShift = bump, noise = 4.0, noiseCorr = true, cameraY = { t -> settle(t, 12.3, 4.0, 20.0) }, depth = persp),
+            "움직임 뒤 기울어짐 3px(10초에 걸쳐)" to Scene(breathing, bodyShift = bump, noise = 4.0, noiseCorr = true, cameraY = { t -> settle(t, 12.3, 3.0, 10.0) }, depth = persp),
+            "거치대만 기울어짐 4px" to Scene(breathing, noise = 4.0, noiseCorr = true, cameraY = { t -> settle(t, 5.0, 4.0, 20.0) }, depth = persp),
+        )
+        for ((n, sc) in scenes) {
+            val o = run(sc, roi, 130.0)
+            val tail = o.rs.filter { o.rs.sec(it) >= 100 }
+            assertTrue("$n: ${describe(tail)} 다시 잡음 ${o.restarts}", tail.all { it.state == State.MEASURING })
+            assertTrue(n, tail.all { abs(it.bpm!! - 45) <= 2 })
+            assertTrue("$n: ${o.restarts}", (o.restarts["bad_reference"] ?: 0) >= 1)
+        }
+    }
+
+    /** 다시 잡지 않아도 되는 장면(움직임 뒤 가만함, 깨끗함)에서는 다시 잡지 않는다 */
+    @Test fun doesNotRestartGoodReference() {
+        for ((n, sc) in listOf("깨끗함" to Scene(breathing, noise = 4.0, noiseCorr = true), "움직임 뒤 가만함" to Scene(breathing, bodyShift = bump, noise = 4.0, noiseCorr = true))) {
+            val o = run(sc, roi, 90.0)
+            assertEquals("$n: ${o.restarts}", 0, o.restarts["bad_reference"] ?: 0)
+            assertTrue("$n: ${describe(o.rs)}", o.rs.filter { o.rs.sec(it) >= 50 }.all { it.state == State.MEASURING })
+        }
+    }
+
+    /** 방과 침대가 정말 따로 움직이면(거치대를 침대에 붙임) 다시 잡아도 숫자를 내지 않고, 다시 잡은 뒤에도 `no_reference`로 남는다(모으는 중이 오래 이어지지 않음) */
+    @Test fun separateRoomStaysNoReference() {
+        val bed = { x: Float, y: Float -> x in 90f..230f && y in 60f..180f }
+        for ((n, chest) in listOf<Pair<String, ((Double) -> Double)?>>("빈 침대" to null, "숨" to breathing)) {
+            val f = { t: Double -> sin(2 * PI * 0.3 * t) }
+            val sc = Scene(chest, noise = 4.0, noiseCorr = true,
+                fieldX = { t, x, y -> if (bed(x, y)) 0f else f(t).toFloat() },
+                fieldY = { t, x, y -> if (bed(x, y)) 0f else (0.4 * f(t)).toFloat() })
+            val o = run(sc, floatArrayOf(0.3f, 0.3f, 0.4f, 0.4f), 150.0)
+            assertTrue("$n: ${describe(o.rs)}", o.rs.none { it.state == State.MEASURING })
+            assertTrue("$n: ${o.restarts}", (o.restarts["bad_reference"] ?: 0) >= 2)
+            val late = o.rs.filter { o.rs.sec(it) >= 40 }
+            assertTrue("$n: ${describe(late)}", late.count { it.reason == "no_reference" } >= late.size * 0.9)
         }
     }
 }

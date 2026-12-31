@@ -340,11 +340,12 @@ flowchart LR
       - `detector`: 기존 움직임 감지(IFC-07 `breath_*` 참고)
     - `step_by`: 판정 전에 멈춘 0.1초 분석의 결과별 횟수. `collecting`(측정 구간 15초를 모으는 중), `few_features`(고른 점이 12개 미만), `too_dark`, `unstable_features`, `moving`
     - `evals`: 판정(측정 구간이 찬 뒤 1초에 한 번) 횟수. `eval_by`: 판정 결과별 횟수. `measuring`, `confirming`(숫자를 내기 전 확인 중), 그 밖은 IFC-07 `breath` 메시지의 `reason`과 같다
-    - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수
+    - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수. `bad_reference`는 구간이 찼어도 센다
       - `motion`: 뒤척임·흔들림(`MOVING`을 일으킨 0.1초마다 센다)
       - `stale`: 점을 많이 놓쳐 기준 영상이 낡음
       - `lost_at_start`: 고른 점을 처음부터 따라가지 못함
       - `few_points`: 고른 점이 12개 미만이라 다시 찾음
+      - `bad_reference`: 움직임이 없는데 기준과 맞는 점이 모자란 때가 이어져 기준 영상을 다시 잡음(아래 IFC-07 `breath_*`)
     - `last_eval`: 이 구간 마지막 판정의 재료. 이 구간에 판정이 없으면 null. 계산하기 전에 멈춘 단계의 값은 null. 주파수는 호흡수와 같은 뜻이라 넣지 않는다
       ```json
       {"reason": "irregular", "valid_points": 280, "amp_points": 120, "ratio_points": 30, "amp_max_px": 0.41, "amp_median_px": 0.05,
@@ -507,6 +508,11 @@ flowchart LR
       - 한계: 이불이 가슴·배의 70%쯤을 덮으면 숨이 이어져도 측정 불가(`NO_SIGNAL`)가 될 수 있다. 덮인 곳의 점을 놓쳐 드러난 곳을 둘러싼 정지한 점이 모자라서다. 측정 불가로 두기로 했다(사용자 결정, 2026-12-30)
     - 숨 후보 밖을 보는 점(영역 둘레의 기준 점, 뺀 면의 점, 영역이 없으면 화면 가장자리 15% 띠의 점)의 15% 넘게 숨 주기로 가슴의 절반 넘게 움직이면 숫자를 내지 않는다(`background_same_rhythm`). 방이 숨과 같은 주기로 흔들려도 숫자를 내지 않는다
     - 흔들림의 기준이 된 점 대부분(50% 넘게)이 공통 흔들림과 맞지 않는 때가 측정 구간의 20% 넘으면 `no_reference`
+    - 기준 영상 다시 잡기(`bad_reference`): 움직임(`MOVING`) 없이 기준과 맞는 점이 절반 미만인 표본이 이어지면 기준 영상을 다시 잡고 처음부터 모은다
+      - 조건: 최근 5초 표본의 80% 넘게 그렇거나, 측정 구간이 찼고 구간 표본의 20% 넘게 그럼(판정의 `no_reference` 조건과 같음)
+      - 거치대가 부딪힌 뒤 천천히 기울어 자리 잡는 것처럼, 기준 영상을 잡은 뒤 점마다 기준과의 차이가 굳어 `no_reference`가 풀리지 않던 때를 푼다
+      - 다시 잡는 간격은 30초 이상이다. 다시 잡은 뒤에도 구간 표본의 20% 넘게 그러면(방과 침대가 정말 따로 움직임) 모으는 중이 아니라 `no_reference`로 알린다. 이어서 두 번 넘게 다시 잡은 뒤에는 처음 5초도 `no_reference`다
+      - 판정 문턱은 그대로다
     - 영역이 없으면 방의 점도 측정 점이라, 방이 0.1초에 1.5px 넘게 움직이면(예: 1Hz 3px) 움직인 점으로 `MOVING`이 된다. 숫자는 내지 않는다
   - `breath_roi`를 바꾸면 처음부터 다시 잰다
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
@@ -710,6 +716,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2027-01-01 | 호흡: 움직임 없이 기준과 맞는 점이 모자란 때가 이어지면 기준 영상을 다시 잡음(`restart_by` `bad_reference`, 30초 간격). 판정 문턱은 그대로(실기에서 `no_reference`가 풀리지 않던 것, PM 요청) |
 | 2026-12-31 | IFC-05 `camera_caps`(하드웨어 수준, 최대 처리 스트림 수, 4:3 YUV 크기와 30fps 여부, 큰 YUV를 더한 넷 구성 지원 여부) 추가. 읽기만 함(분석용 영상 확대 조사, PM 요청) |
 | 2026-12-31 | 호흡: 재는 범위 아래 끝을 0.3Hz에서 0.2Hz(분당 12회)로 넓힘(사용자 요청, PM 결정). 범위 끝에 붙은 봉우리는 숫자를 내지 않음. IFC-05 `last_eval`에 `still_amp_px` 추가. 실기 잡음에서 0.5px 미만은 잴 수 없다는 한계를 적음 |
 | 2026-12-31 | IFC-05 `breath_diag`에 판정 단계 진단 `step_by`·`evals`·`eval_by`·`restart_by`·`last_eval` 추가(실기에서 숫자가 나오지 않는 원인을 가리려고, PM 요청). 주파수는 넣지 않음 |

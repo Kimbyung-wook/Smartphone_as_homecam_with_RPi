@@ -290,7 +290,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
         val STEP_REASONS = listOf("collecting", "few_features", "too_dark", "unstable_features", "moving")
         val EVAL_REASONS = listOf("measuring", "confirming", "no_periodic_motion", "incoherent", "irregular", "signal_faded",
             "background_same_rhythm", "no_reference")
-        val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points")
+        val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points", "bad_reference")
 
         private fun r2(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL
         private fun r3(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 1000) / 1000.0 } ?: JSONObject.NULL

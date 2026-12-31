@@ -164,6 +164,11 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private var survivors = 0
     /** 측정 구간을 채우지 못하고 점이 낡아 다시 고른 횟수(이어서) */
     private var staleRefreshes = 0
+    /** 마지막으로 기준 영상을 `bad_reference`로 다시 잡은 시각(초), 지금 기준이 그렇게 잡은 것인지 */
+    private var badRefT = Double.NEGATIVE_INFINITY
+    private var afterBadRef = false
+    /** 다시 잡은 기준에서도 모자라 또 다시 잡았는지(그 뒤 5초가 모일 때까지도 no_reference로 알린다) */
+    private var badRefRepeat = false
     /** 이번 0.1초 구간에 바깥(기존 움직임 감지)이 움직임이라고 본 프레임이 있었는지 */
     private var bucketMotion = false
 
@@ -202,6 +207,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
         moving = false
         streak = 0
         staleRefreshes = 0
+        badRefT = Double.NEGATIVE_INFINITY
+        afterBadRef = false
+        badRefRepeat = false
         lastShakeT = Double.NEGATIVE_INFINITY
         nextEvalT = 0.0
         // 옛 측정값을 남기지 않는다
@@ -326,6 +334,26 @@ class BreathEstimator(private val cfg: Config = Config()) {
             }
             return waiting(ts)
         }
+        // 움직임 없이 기준과 맞는 점이 모자란 때가 이어지면(흐린 기준, 거치대·침구가 천천히 자리 잡음) 기준 영상을 다시 잡는다.
+        // 다시 잡아도 같으면(방과 침대가 따로 움직임) 모으는 중이 아니라 no_reference로 알린다. 판정 문턱은 그대로다
+        // - 최근 5초의 80% 넘게 모자람(빨리 풀기), 또는 구간이 찼고 판정의 no_reference 조건(20% 넘게 모자람)과 같음
+        val recentLow = lowShare(t, BAD_REF_S)
+        if (recentLow != null) {
+            val allLow = lowShare(t, WINDOW_S)!!
+            val bad = recentLow > BAD_REF_SHARE || (t - samples.first().t >= MIN_WINDOW_S && allLow > REF_LOW_LIMIT)
+            if (bad && t - badRefT >= BAD_REF_GAP_S) {
+                val again = afterBadRef
+                badRefT = t
+                refresh(pyr, t, "bad_reference")
+                badRefRepeat = again
+                return if (again) fail(ts, "no_reference") else waiting(ts)
+            }
+            // 다시 잡은 기준에서도 모자라면 모으는 중이 아니라 no_reference
+            if (afterBadRef && allLow > REF_LOW_LIMIT) return fail(ts, "no_reference")
+            badRefRepeat = false
+        } else if (afterBadRef && badRefRepeat) {
+            return fail(ts, "no_reference")
+        }
         if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < MIN_WINDOW_S) return unstable(ts)
         if (t - samples.first().t >= MIN_WINDOW_S) staleRefreshes = 0
         if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts, t)
@@ -408,8 +436,25 @@ class BreathEstimator(private val cfg: Config = Config()) {
     }
 
     /** 지금 영상을 새 기준으로 삼고 특징점을 다시 고른다. 모아 둔 신호는 버린다. */
+    /** 최근 [span]초 표본 가운데 기준과 맞는 점이 [REF_MIN_SHARE] 미만인 표본의 비율. 표본이 [BAD_REF_S]초만큼 모이지 않았으면 null */
+    private fun lowShare(t: Double, span: Double): Double? {
+        if (samples.isEmpty() || t - samples.first().t < BAD_REF_S) return null
+        var n = 0
+        var low = 0
+        for (i in samples.indices.reversed()) {
+            val s = samples[i]
+            if (t - s.t > span) break
+            n++
+            if (s.ref < REF_MIN_SHARE) low++
+        }
+        return if (n > 0) low.toDouble() / n else null
+    }
+
     private fun refresh(pyr: Pyramid, t: Double, why: String? = null) {
-        if (why != null && (samples.isEmpty() || t - samples.first().t < MIN_WINDOW_S)) lastRestart = why
+        // bad_reference는 구간이 찼어도 센다(진단)
+        if (why != null && (why == "bad_reference" || samples.isEmpty() || t - samples.first().t < MIN_WINDOW_S)) lastRestart = why
+        afterBadRef = why == "bad_reference"
+        badRefRepeat = false
         val r = cfg.roi
         val area = if (r == null) PxRect(0, 0, w, h)
         else PxRect((r[0] * w).toInt(), (r[1] * h).toInt(), ((r[0] + r[2]) * w).toInt(), ((r[1] + r[3]) * h).toInt())
@@ -546,7 +591,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             dExpl, excluded, dRecent, dBack, dOut, refAvg, dStill)
         fun no(reason: String): Result { lastEval = stat(reason); return fail(ts, reason) }
         // 공통 흔들림을 믿을 수 있어야 한다. 기준이 된 점 대부분이 그 흔들림과 맞지 않는 때가 잦으면(침대와 방이 따로 움직이는 등) 잴 수 없다
-        if (samples.count { it.ref < REF_MIN_SHARE } > samples.size * 0.2) return no("no_reference")
+        if (samples.count { it.ref < REF_MIN_SHARE } > samples.size * REF_LOW_LIMIT) return no("no_reference")
         val np = nMeas
         val sx = arrayOfNulls<FloatArray>(np)
         val sy = arrayOfNulls<FloatArray>(np)
@@ -949,6 +994,12 @@ class BreathEstimator(private val cfg: Config = Config()) {
         /** 공통 흔들림과 맞는 점으로 볼 차이(px)와, 그런 점이 이 비율 미만인 시각이 잦으면 no_reference */
         private const val REF_TOL_PX = 0.5f
         private const val REF_MIN_SHARE = 0.5f
+        /** 기준과 맞는 점이 모자란 표본이 측정 구간에서 이 비율을 넘으면 no_reference */
+        private const val REF_LOW_LIMIT = 0.2
+        /** 기준 영상 다시 잡기(`bad_reference`): 최근 이 시간(초) 표본의 이 비율 넘게 기준과 맞는 점이 모자라면, 이 간격(초) 이상으로 */
+        private const val BAD_REF_S = 5.0
+        private const val BAD_REF_SHARE = 0.8
+        private const val BAD_REF_GAP_S = 30.0
         /** 영역이 없을 때 따로 노는 면을 볼 화면 가장자리 띠(가로·세로 비율)와, 그 점의 이 비율 넘게 숨 주기로 움직이면 숫자를 내지 않음 */
         private const val BAND = 0.15f
         private const val OUTSIDE_SHARE = 0.15
