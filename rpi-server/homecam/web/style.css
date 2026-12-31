@@ -193,6 +193,10 @@ body.pseudo-full-on { overflow: hidden; }
 .breath-panel.folded { background: none; padding: 0; }
 .breath-panel.folded .breath-body { display: none; }
 .breath-check { margin: 0; color: #ffd25a; font-size: 11.5px; line-height: 1.35; }
+/* 영역을 다시 그려 달라는 안내: 접혀 있어도 맨 윗줄에 */
+.breath-redraw { flex-basis: 100%; order: -1; margin: 0; color: #ffd25a; font-size: 11.5px; line-height: 1.35;
+  background: rgba(0,0,0,.62); border-radius: 6px; padding: 2px 7px; }
+.breath-redraw[hidden] { display: none; }
 .breath-panel.folded .breath-check { background: rgba(0,0,0,.62); border-radius: 6px; padding: 2px 7px; }
 .breath-wave-row { display: flex; flex-direction: column; align-items: flex-start; gap: 0; color: #ddd; font-size: 10px; }
 .breath-wave-row canvas { width: 120px; height: 26px; background: rgba(255,255,255,.08); border-radius: 3px; }

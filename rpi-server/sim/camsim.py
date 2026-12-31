@@ -177,6 +177,7 @@ SIM_SCREEN_ON = True  # False: 공기계 화면 꺼짐(조도 센서 새 값 없
 SIM_NIGHT_OLD = False # True: 옛 앱(조도 센서로 판단, night_source 없음)
 SIM_NIGHT_V026 = False  # True: 0.3.26 앱(카메라로만 판단, 설정 night_source 없음)
 LENSES_READY = True   # False: 첫 시작 렌즈 시험 중(GET /lenses, lens_id PUT 은 503 lenses_not_ready). POST /sim/lenses-ready
+ZOOM_CLAMP = False   # True: 범위 밖 zoom 을 거절하지 않고 범위로 잘라 받는다(지금 앱은 400. RPi 영역 옮기기 시험용)
 
 
 def config_error(body: dict) -> str | None:
@@ -906,7 +907,9 @@ def make_handler(cam: FakeCamera, token: str):
                 lens = next((l for l in SIM_LENSES if l["id"] == want), None) if want else                     next((l for l in SIM_LENSES if l.get("default")), None)
                 z = body.get("zoom", cam.config.get("zoom", 1.0))
                 if lens and not lens["zoom_min"] <= z <= lens["zoom_max"]:
-                    return self.send_json(400, {"ok": False, "error": "out_of_range:zoom"})
+                    if not ZOOM_CLAMP:
+                        return self.send_json(400, {"ok": False, "error": "out_of_range:zoom"})
+                    body = {**body, "zoom": min(lens["zoom_max"], max(lens["zoom_min"], z))}   # 잘라 받는 앱 흉내(시험용)
                 if "focus_mode" in body:
                     if body["focus_mode"] != "auto" and not LENSES_READY:
                         return self.send_json(503, {"ok": False, "error": "lenses_not_ready"})

@@ -34,6 +34,7 @@ from .camclient import CameraClient, CameraEvents, CameraUnavailable
 from . import live
 from .live import LiveRelay
 from .ota import Ota
+from .roifollow import RoiFollow, same_roi, scale_roi
 from .viewprefs import ViewPrefs
 from .audiolog import RecordAudioLog
 from .config import CameraConfig, Config
@@ -153,6 +154,7 @@ class CameraUnit:
         self.base_url = conf.base_url
         self.state, self.cam, self.events, self.live = state, cam, events, live
         self.ota, self.audio_log, self.view = ota, audio_log, view
+        self.roi = RoiFollow(None)   # 줌에 맞춰 호흡 측정 영역 옮기기(공기계마다). App 이 파일 경로를 붙여 다시 만든다
         # 마지막으로 본 통화 받기. 처음에는 켬으로 본다(연결 직후 보낸 허용 값이 그 가정이므로, 끔이 보이면 다시 보냄)
         self._accept = True
 
@@ -223,6 +225,8 @@ class App:
                                Ota(cc, st, sd / "ota" if sd else None),
                                RecordAudioLog(sd / f"record_audio-{conf.id}.json" if sd else None, label=f"({conf.id})"),
                                ViewPrefs(sd / f"view-{conf.id}.json" if sd else None))
+            u.roi = RoiFollow((sd / ("roi_follow.json" if i == 0 else f"roi_follow-{conf.id}.json")) if sd else None,
+                              label="" if i == 0 else f"({conf.id})")
             u.events.on_connect = u.ota.on_connect
             u.events.on_status = u.on_status
             self.units[conf.id] = u
@@ -874,6 +878,8 @@ class Handler(BaseHTTPRequestHandler):
                                         "breath_dropped": u.state.camera.breath.dropped,
                                         "view": view, "ota": u.ota.web_status(st["camera"]), "web_build": app.web_build,
                                         "cam_reject": u.cam.reject_info(),
+                                        # 줌·렌즈를 바꿔 측정 영역을 옮기지 못했으면 그 까닭(관리자만, 다시 그려 달라는 안내)
+                                        "roi_follow": u.roi.view(),
                                         "hub_reject": app.hub_rejects.info()})
         if path == "/api/diag" and method == "POST":
             return self.web_diag()
@@ -911,13 +917,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_json(64 * 1024)
                 if body is None:
                     return
-                before = self.config_now()
-                status = self.cam_json("PUT", "/config", body)
-                if status == 200:
-                    self.unit.events.refresh_status()   # 바뀐 값(소리 녹음 등)을 화면과 기록에 바로 반영
-                self.audit("config_change", sid=self.sid, keys=sorted(k for k in body if k != "version")[:40],
-                           changes=config_changes(before, body), result=status, cam=self.cam_field)
-                return
+                return self.put_config(body)
         if path == "/api/lenses" and method == "GET":
             # 공기계가 실제로 쓸 수 있는 렌즈 목록(기종마다 다름). 고른 값은 /api/config 의 lens_id·zoom 으로 보낸다
             return self.cam_json("GET", "/lenses")
@@ -1086,6 +1086,59 @@ class Handler(BaseHTTPRequestHandler):
             log.info("웹 진단: %s", text)
         self.send_json(200, {"ok": True})
 
+    def put_config(self, body: dict):
+        """설정 바꾸기(IFC-07 중계). 줌·렌즈를 바꾸면 호흡 측정 영역도 같은 요청에 넣어 같은 자리를 가리키게 한다(roifollow)."""
+        u = self.unit
+        with u.roi.lock:   # 읽기 → 계산 → 보내기 → 기억을 한 번에 하나씩(관리자 둘이 동시에 바꿔도 기억이 엇갈리지 않게)
+            before = self.config_now()
+            plan = u.roi.plan(before, body)
+            send = body
+            if plan and plan["changed"]:
+                send = {**body, "breath_roi": plan["roi"]}
+                if "version" not in send and isinstance(before.get("version"), int):
+                    send["version"] = before["version"]   # 영역을 계산한 설정 그대로일 때만 받게
+            status, obj = self.cam_call("PUT", "/config", send)
+            follow = None
+            if status == 200 and isinstance(obj, dict):
+                if "breath_roi" in body:
+                    u.roi.drawn(obj.get("breath_roi"), obj)   # 새로 그림(또는 지움): 기억을 바꾼다
+                elif plan:
+                    obj, follow = self.follow_zoom(plan, obj)
+            self.cam_reply(status, {**obj, "roi_follow": follow} if follow else obj)
+        if status == 200:
+            self.unit.events.refresh_status()   # 바뀐 값(소리 녹음 등)을 화면과 기록에 바로 반영
+        extra = {"roi_follow": follow["result"]} if follow else {}
+        self.audit("config_change", sid=self.sid, keys=sorted(k for k in send if k != "version")[:40],
+                   changes=config_changes(before, send), result=status, cam=self.cam_field, **extra)
+
+    def follow_zoom(self, plan: dict, obj: dict) -> tuple[dict, dict]:
+        """줌·렌즈를 바꾼 뒤. 공기계가 실제로 받아들인 줌이 계산에 쓴 줌과 다르면(범위로 잘림) 그 줌으로 다시 계산해
+        영역만 한 번 더 보낸다. 돌려주는 값: (공기계 설정, 웹에 알릴 결과 {result: moved·kept·redraw, reason})."""
+        u, base = self.unit, plan["base"]
+        got = obj.get("zoom")
+        if plan["reason"] != "lens" and isinstance(got, (int, float)) and not isinstance(got, bool) \
+                and plan["zoom"] is not None and abs(got - plan["zoom"]) > 1e-9 and got > 0:
+            log.info("측정 영역%s: 공기계가 줌을 %s배로 받아 그 값으로 다시 맞춤(요청 %s배)", u.cam.label, got, plan["zoom"])
+            k_roi, reason = (list(base["roi"]), None) if got == base["zoom"] else scale_roi(base["roi"], got / base["zoom"])
+            plan = {**plan, "roi": k_roi, "reason": reason, "zoom": float(got)}
+            if not same_roi(k_roi, obj.get("breath_roi")):
+                try:
+                    s2, o2 = u.cam.json("PUT", "/config", None, {"version": obj.get("version"), "breath_roi": k_roi})
+                except CameraUnavailable:
+                    s2, o2 = 502, None
+                if s2 == 200 and isinstance(o2, dict):
+                    obj = o2
+                else:
+                    log.warning("측정 영역%s: 잘린 줌에 맞춘 영역을 보내지 못했습니다(공기계 응답 %s)", u.cam.label, s2)
+        u.roi.applied(plan, obj)
+        if plan["reason"]:
+            log.info("측정 영역%s: 옮기지 못해 비움, 다시 그려야 함(%s)", u.cam.label, plan["reason"])
+            return obj, {"result": "redraw", "reason": plan["reason"]}
+        if plan["changed"] or not same_roi(plan["roi"], obj.get("breath_roi")):
+            log.info("측정 영역%s: 줌 %s배 기준 영역을 %s배에 맞춰 옮김", u.cam.label, base["zoom"], plan["zoom"])
+            return obj, {"result": "moved", "reason": None}
+        return obj, {"result": "kept", "reason": None}
+
     def config_now(self) -> dict | None:
         """설정 변경 기록용: 바꾸기 전 공기계 설정. 못 읽으면 None."""
         try:
@@ -1140,9 +1193,19 @@ class Handler(BaseHTTPRequestHandler):
                 continue
 
     def cam_json(self, method: str, cam_path: str, body=None, params=None):
+        status, obj = self.cam_call(method, cam_path, body, params)
+        return self.cam_reply(status, obj)
+
+    def cam_call(self, method: str, cam_path: str, body=None, params=None) -> tuple[int, object]:
+        """공기계 요청. 연결하지 못하면 (0, None)."""
         try:
-            status, obj = self.unit.cam.json(method, cam_path, params, body)
+            return self.unit.cam.json(method, cam_path, params, body)
         except CameraUnavailable:
+            return 0, None
+
+    def cam_reply(self, status: int, obj) -> int:
+        """공기계 응답을 웹에 그대로(오류는 정해진 모양으로) 보낸다. 웹에 보낸 상태 코드를 돌려준다."""
+        if status == 0:
             self.send_json(502, {"ok": False, "error": "공기계에 연결할 수 없습니다"})
             return 502
         if status >= 400:

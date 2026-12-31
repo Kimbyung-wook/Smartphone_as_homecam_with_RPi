@@ -2045,5 +2045,197 @@ class MultiCamTest(unittest.TestCase):
         self.assertGreaterEqual(len(data), 60_000)
 
 
+class RoiFollowTest(unittest.TestCase):
+    """줌을 바꾸면 호흡 측정 영역(breath_roi)을 같은 자리로 옮긴다(RPi, 공기계마다 따로 기억, 다시 시작해도 유지)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        urls, cls.fakes = [], []
+        for i, tok in enumerate((CAM_TOKEN, "e" * 32)):
+            fake = camsim.FakeCamera(6, Path(cls.tmp.name) / f"cam{i}", FFMPEG)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(fake, tok))
+            srv.daemon_threads = True
+            urls.append(f"http://127.0.0.1:{start(srv)}")
+            cls.fakes.append(fake)
+        cams = [CameraConfig("a", "", urls[0], CAM_TOKEN), CameraConfig("b", "", urls[1], "e" * 32)]
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=urls[0], cameras=cams, state_dir=str(Path(cls.tmp.name) / "state"))
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.audit.close()   # 감사 로그 파일을 닫아야 임시 폴더를 지울 수 있다(Windows)
+
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+
+    def setUp(self):
+        self.ck = self.login()
+        self.js = {**self.ck, "Content-Type": "application/json"}
+        for cam in ("a", "b"):
+            self.put({"lens_id": "", "zoom": 1.0, "breath_roi": None}, cam)
+
+    def put(self, body, cam="a", ver=True):
+        if ver:
+            body = {"version": self.req("GET", f"/api/config?cam={cam}", headers=self.ck)[1]["version"], **body}
+        return self.req("PUT", f"/api/config?cam={cam}", body, self.js)
+
+    def cfg_of(self, cam="a"):
+        return self.req("GET", f"/api/config?cam={cam}", headers=self.ck)[1]
+
+    def redraw(self, cam="a", ck=None):
+        return self.req("GET", f"/api/state?cam={cam}", headers=ck or self.ck)[1].get("roi_follow", "(없음)")
+
+    def close(self, a, b):
+        self.assertEqual(len(a), 4)
+        for x, y in zip(a, b):
+            self.assertAlmostEqual(x, y, places=6, msg=f"{a} != {b}")
+
+    def test_zoom_moves_and_restores(self):
+        R = [0.05, 0.1, 0.3, 0.3]
+        self.assertEqual(self.put({"breath_roi": R})[0], 200)
+        s, j, _ = self.put({"zoom": 1.5})
+        self.assertEqual((s, j["zoom"], j["roi_follow"]), (200, 1.5, {"result": "moved", "reason": None}))
+        self.close(j["breath_roi"], [0, 0, 0.275, 0.35])          # 한 요청으로 줌과 영역이 함께 바뀜
+        self.close(self.cfg_of()["breath_roi"], [0, 0, 0.275, 0.35])
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)                       # 잘린 부분까지 처음 영역
+        # 1 → 2 → 1.5: 늘 그린 영역에서 계산
+        self.put({"breath_roi": [0.1, 0.4, 0.2, 0.2]})
+        self.put({"zoom": 2.0})
+        s, j, _ = self.put({"zoom": 1.5})
+        self.close(j["breath_roi"], [0, 0.35, 0.2, 0.3])
+        ev = [x for x in self.app.audit.recent(50) if x["ev"] == "config_change" and x.get("roi_follow")]
+        self.assertEqual(ev[-1]["roi_follow"], "moved")
+        self.assertIn("breath_roi", ev[-1]["keys"])                # 자동으로 넣은 영역도 기록에 남김
+        # 다른 설정만 바꾸면 그대로, 응답에 roi_follow 없음
+        s, j, _ = self.put({"pre_buffer_s": 6})
+        self.assertNotIn("roi_follow", j)
+        self.close(j["breath_roi"], [0, 0.35, 0.2, 0.3])
+        self.put({"pre_buffer_s": 5})
+
+    def test_too_small_and_guest(self):
+        R = [0.1, 0.4, 0.2, 0.2]
+        self.put({"breath_roi": R})
+        s, j, _ = self.put({"zoom": 2.4})
+        self.assertEqual((s, j["zoom"], j["breath_roi"]), (200, 2.4, None))   # 줌은 바뀌고 영역은 비움(억지로 안 만듦)
+        self.assertEqual(j["roi_follow"], {"result": "redraw", "reason": "too_small"})
+        self.assertEqual(self.redraw(), {"redraw": "too_small"})
+        self.assertEqual(self.redraw(ck=self.login_guest()), "(없음)")       # 손님에게는 새로 보이는 것 없음
+        self.put({"zoom": 4.0})
+        self.assertEqual(self.redraw(), {"redraw": "outside"})
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual((j["breath_roi"], j["roi_follow"]["result"]), (R, "moved"))   # 기준 줌으로 돌아오면 복원
+        self.assertEqual(self.redraw(), {"redraw": None})
+        # 다시 그리면 안내가 사라지고 그 영역이 기준
+        self.put({"zoom": 2.4})
+        self.put({"breath_roi": [0.3, 0.3, 0.3, 0.3]})
+        self.assertEqual(self.redraw(), {"redraw": None})
+        s, j, _ = self.put({"zoom": 1.2})
+        self.close(j["breath_roi"], [0.4, 0.4, 0.15, 0.15])
+
+    def test_no_roi_and_lens(self):
+        s, j, _ = self.put({"zoom": 2.0})
+        self.assertEqual((s, j["breath_roi"]), (200, None))
+        self.assertNotIn("roi_follow", j)                           # 영역이 없으면 아무것도 안 함
+        self.put({"zoom": 1.0})
+        R = [0.3, 0.3, 0.2, 0.2]
+        self.put({"breath_roi": R})
+        s, j, _ = self.put({"lens_id": "cam-2"})                     # 렌즈를 바꾸면 옮기지 않고 다시 그리라고
+        self.assertEqual((s, j["lens_id"], j["breath_roi"]), (200, "cam-2", None))
+        self.assertEqual(j["roi_follow"], {"result": "redraw", "reason": "lens"})
+        s, j, _ = self.put({"lens_id": "", "zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)
+
+    def test_camera_rejects_or_clamps(self):
+        R = [0.45, 0.45, 0.05, 0.05]
+        self.put({"breath_roi": R})
+        # 범위 밖 줌(기본 렌즈 8배까지): 공기계가 거절하면 아무것도 안 바뀌고 기억도 그대로
+        s, j, _ = self.put({"zoom": 9.0})
+        self.assertEqual((s, j.get("code")), (400, "out_of_range:zoom"))
+        c = self.cfg_of()
+        self.assertEqual((c["zoom"], c["breath_roi"]), (1.0, R))
+        # 버전이 엇갈리면 409, 아무것도 안 바뀜
+        s, _, _ = self.req("PUT", "/api/config?cam=a", {"version": c["version"] - 1, "zoom": 2.0}, self.js)
+        self.assertEqual(s, 409)
+        self.assertEqual(self.cfg_of()["breath_roi"], R)
+        # 잘라 받는 공기계(시험용): 받아들인 8배로 다시 계산해 영역만 한 번 더 보낸다
+        camsim.ZOOM_CLAMP = True
+        try:
+            s, j, _ = self.put({"zoom": 9.0})
+        finally:
+            camsim.ZOOM_CLAMP = False
+        self.assertEqual((s, j["zoom"]), (200, 8.0))
+        self.close(j["breath_roi"], [0.1, 0.1, 0.4, 0.4])            # 9배 값 [0.05, 0.05, 0.45, 0.45] 이 아님
+        self.close(self.cfg_of()["breath_roi"], [0.1, 0.1, 0.4, 0.4])
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)
+
+    def test_per_cam_and_restart(self):
+        self.put({"breath_roi": [0.05, 0.1, 0.3, 0.3]}, "a")
+        self.put({"breath_roi": [0.6, 0.6, 0.3, 0.3]}, "b")
+        self.put({"zoom": 1.5}, "a")
+        self.assertEqual(self.cfg_of("b")["breath_roi"], [0.6, 0.6, 0.3, 0.3])   # 다른 공기계는 그대로
+        self.put({"zoom": 2.0}, "b")
+        state = Path(self.cfg.state_dir)
+        self.assertTrue((state / "roi_follow.json").exists() and (state / "roi_follow-b.json").exists())
+        # RPi 다시 시작: 같은 state_dir 로 새 App. 기억이 남아 잘린 부분까지 돌아온다
+        app2 = App(self.cfg)
+        port2 = start(make_server(app2))
+        try:
+            old = self.port
+            self.port = port2
+            ck = self.login()
+            self.ck, self.js = ck, {**ck, "Content-Type": "application/json"}
+            s, j, _ = self.put({"zoom": 1.0}, "a")
+            self.assertEqual(j["breath_roi"], [0.05, 0.1, 0.3, 0.3])
+            s, j, _ = self.put({"zoom": 1.0}, "b")
+            self.assertEqual(j["breath_roi"], [0.6, 0.6, 0.3, 0.3])
+        finally:
+            self.port = old
+        # 공기계 값이 마지막으로 보낸 값과 다르면(다른 곳에서 바꿈) 기억을 버리고 지금 값 기준
+        self.fakes[0].config["breath_roi"] = [0.4, 0.4, 0.2, 0.2]
+        self.ck = self.login()
+        self.js = {**self.ck, "Content-Type": "application/json"}
+        s, j, _ = self.put({"zoom": 2.0}, "a")
+        self.close(j["breath_roi"], [0.3, 0.3, 0.4, 0.4])            # 기억(그린 영역)이 아니라 공기계의 지금 값을 2배
+        app2.audit.close()
+
+
+class RoiFollowViewTest(unittest.TestCase):
+    """옮긴 영역이 회전·반전 화면에서도 같은 자리(그린 영역을 보이는 화면 가운데 기준으로 k배 한 자리)에 그려지는지.
+    웹은 영역을 회전 전 분석 좌표 그대로 frameToView 로 그린다(app.js)."""
+
+    def test_display_position(self):
+        from homecam.roifollow import scale_roi
+        node = __import__("shutil").which("node")
+        if not node:
+            self.skipTest("node 없음")
+        src = (Path(__file__).resolve().parent.parent / "homecam" / "web" / "app.js").read_text(encoding="utf-8")
+        import re as _re
+        fn = _re.search(r"^function frameToView\(x, y, v\) \{.*?^\}\n", src, _re.S | _re.M).group(0)
+        R, k = [0.3, 0.35, 0.2, 0.25], 1.5
+        M = scale_roi(R, k)[0]
+        cases = [{"rot": r, "fx": fx, "fy": fy} for r in (0, 90, 180, 270) for fx in (1, -1) for fy in (1, -1)]
+        script = fn + """
+const cs = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const corners = (r) => [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]]];
+console.log(JSON.stringify(cs.c.map((c) => {
+  const v = { W: 400, H: 700, vw: 720, vh: 480, ...c };
+  return [corners(cs.R).map(([x, y]) => frameToView(x, y, v)), corners(cs.M).map(([x, y]) => frameToView(x, y, v))];
+})));"""
+        r = __import__("subprocess").run([node, "-e", script], input=json.dumps({"c": cases, "R": R, "M": M}),
+                                         capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for c, (orig, moved) in zip(cases, json.loads(r.stdout)):
+            for a, b in zip(orig, moved):
+                self.assertAlmostEqual(b["dx"], a["dx"] * k, places=6, msg=c)
+                self.assertAlmostEqual(b["dy"], a["dy"] * k, places=6, msg=c)
+
+
 if __name__ == "__main__":
     unittest.main()
