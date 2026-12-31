@@ -1441,7 +1441,8 @@ class BreathTest(unittest.TestCase):
                 g = self.req("GET", "/api/state", headers=self.login_guest())[1]
                 gc = self.req("GET", "/api/cams", headers=self.login_guest())[1]
             blob = json.dumps(g) + json.dumps(gc)
-            for k in keys | {"breath_diag", "group_amp_px", "peak_ratio"}:
+            self.assertEqual(d["last_eval"]["still_amp_px"], 0.04)
+            for k in keys | {"breath_diag", "group_amp_px", "peak_ratio", "still_amp_px"}:
                 self.assertNotIn(k, blob)                                                 # 손님 응답
                 self.assertFalse([r for r in logs.output if k in r], k)                   # 로그
                 self.assertFalse([x for x in self.app.audit.recent(500) if k in json.dumps(x)], k)   # 감사 기록(디스크에 남는 것)

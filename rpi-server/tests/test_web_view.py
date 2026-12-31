@@ -511,20 +511,26 @@ class BreathEvalTextTest(unittest.TestCase):
             "evals": 10, "eval_by": {"irregular": 7, "no_periodic_motion": 3, "measuring": 0, "future_reason": 1},
             "restart_by": {"motion": 2, "stale": 0},
             "last_eval": {"reason": "irregular", "group": 18, "group_amp_px": 0.123, "peak_ratio": 0.48, "autocorr": None,
-                          "explained": "0.7", "excluded": 0, "amp_points": 120, "ratio_points": 30, "ref_avg": 0.93,
+                          "explained": "0.7", "excluded": 0, "amp_points": 120, "ratio_points": 30, "ref_avg": 0.93, "still_amp_px": 0.041,
                           "bpm": 30, "freq_hz": 0.5}}}
         old = {"breath_enabled": True, "breath_diag": {"steps": 100, "moving_by": {"moved": 1}}}
         out = self.run_cases([full, old, {"breath_enabled": False, "breath_diag": full["breath_diag"]},
                               {"breath_enabled": True, "breath_diag": {"evals": 0, "last_eval": None}},
-                              {"breath_enabled": True, "breath_diag": {"evals": 3, "eval_by": [1, 2], "last_eval": {"reason": "<x>"}}}])
+                              {"breath_enabled": True, "breath_diag": {"evals": 3, "eval_by": [1, 2], "last_eval": {"reason": "<x>"}}},
+                              {"breath_enabled": True, "breath_diag": {"evals": 1, "last_eval": {"reason": "irregular", "group": 5,
+                                                                                                  "group_amp_px": 0.2, "still_amp_px": None}}},
+                              {"breath_enabled": True, "breath_diag": {"evals": 1, "last_eval": {"reason": "irregular", "group": 5,
+                                                                                                  "group_amp_px": 0.2, "still_amp_px": "0.1"}}}])
         t = out[0]
         self.assertTrue(t.startswith("판정 10회 · 결과: 불규칙 7 · 주기 없음 3 · future_reason 1 · 판정 전 멈춤: 움직임 40 · 다시 고름: 뒤척임·흔들림 2"), t)
-        self.assertIn("마지막 판정: 불규칙 · 무리 18점 진폭 0.12px · 봉우리 비율 0.48 · 자기상관 - · 주성분 몫 - · 뺀 무리 0 · "
+        self.assertIn("마지막 판정: 불규칙 · 무리 18점 진폭 0.12px · 주변 0.04px · 봉우리 비율 0.48 · 자기상관 - · 주성분 몫 - · 뺀 무리 0 · "
                       "진폭 점 120 · 비율 점 30 · 기준 맞음 0.93", t)
         for bad in ("측정 0", "모으는 중", "너무 어두움", "새키", "<b>", "기준 영상", "30회/분", "0.5", "bpm", "freq"):
             self.assertNotIn(bad, t)
         self.assertEqual(out[1:3], [None, None])                                 # 옛 앱, 꺼짐
         self.assertEqual(out[3], "판정 0회 · 마지막 판정 없음")
+        self.assertIn("무리 5점 진폭 0.2px · 주변 -px · 봉우리", out[5])                  # null
+        self.assertIn("무리 5점 진폭 0.2px · 주변 -px · 봉우리", out[6])                  # 숫자 아님
         self.assertEqual(out[4], "판정 3회 · 마지막 판정: - · 무리 -점 진폭 -px · 봉우리 비율 - · 자기상관 - · 주성분 몫 - · 뺀 무리 - · "
                                  "진폭 점 - · 비율 점 - · 기준 맞음 -")
 

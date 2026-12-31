@@ -1723,7 +1723,9 @@ function breathEvalText(c) {
   if (l && typeof l === "object" && !Array.isArray(l)) {
     const v = (k) => num(l[k]) ?? "-";
     const why = typeof l.reason === "string" ? name(l.reason, BREATH_EVAL_NAME) : null;
-    t.push(`마지막 판정: ${why || "-"} · 무리 ${v("group")}점 진폭 ${v("group_amp_px")}px · 봉우리 비율 ${v("peak_ratio")} · `
+    // still_amp_px: 무리 밖 점의 숨 주기 진폭(그 자리의 잡음). 옛 앱(키 없음)은 이 부분만 뺀다
+    const still = "still_amp_px" in l ? ` · 주변 ${v("still_amp_px")}px` : "";
+    t.push(`마지막 판정: ${why || "-"} · 무리 ${v("group")}점 진폭 ${v("group_amp_px")}px${still} · 봉우리 비율 ${v("peak_ratio")} · `
       + `자기상관 ${v("autocorr")} · 주성분 몫 ${v("explained")} · 뺀 무리 ${v("excluded")} · `
       + `진폭 점 ${v("amp_points")} · 비율 점 ${v("ratio_points")} · 기준 맞음 ${v("ref_avg")}`);
   } else if ("last_eval" in d) t.push("마지막 판정 없음");
