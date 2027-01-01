@@ -42,7 +42,9 @@
 ## 2. 폴더
 | 파일 | 용도 |
 |---|---|
-| `homecam/server.py` | HTTP 서버와 경로 |
+| `homecam/server.py` | HTTP 서버, 연결·본문 도우미, 허브·웹 API 문(검사 순서) |
+| `homecam/routes.py` | 경로 표: (메서드, 경로, 권한, 처리 함수). 표에 없으면 거부 |
+| `homecam/handlers/` | 경로별 처리 함수(hub·auth·status·settings·media) |
 | `homecam/state.py` | 감지·영상통화 허용·공기계 연결 상태(메모리) |
 | `homecam/camclient.py` | RPi → 공기계 호출, SSE 이벤트 스트림 |
 | `homecam/live.py` | 실시간 fMP4 중계(연결 하나 → 시청자 여러 명) |

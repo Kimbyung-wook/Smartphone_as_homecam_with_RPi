@@ -470,7 +470,7 @@ class CanvasViewTest(unittest.TestCase):
         self.assertIn("this.total++;", cv)
         self.assertIn("this.pending = false; this.rv++;", cv)
         # 서버 로그 한 줄 한도보다 작게 자른다
-        srv = (WEB.parent / "server.py").read_text(encoding="utf-8")
+        srv = (WEB.parent / "handlers" / "status.py").read_text(encoding="utf-8")   # 웹 진단 한도(2단계에서 server.py 에서 옮김)
         lim = int(re.search(r"^DIAG_LOG_CHARS = (\d+)", srv, re.M).group(1))
         self.assertLess(5500, lim)
 
