@@ -503,7 +503,8 @@ class BreathEvalTextTest(unittest.TestCase):
     def run_cases(self, cases):
         s = app_src()
         parts = [re.search(p, s, re.S | re.M).group(0) for p in (
-            r"^const BREATH_EVAL_NAME = \{.*?^\};\n", r"^const BREATH_RESTART_NAME = .*?;\n", r"^function breathEvalText\(c\) \{.*?^\}\n")]
+            r"^const BREATH_EVAL_NAME = \{.*?^\};\n", r"^const BREATH_JOIN_NAME = \{.*?^\};\n", r"^const BREATH_SETTLE_NAME = .*?;\n", r"^const BREATH_RESTART_NAME = .*?;\n",
+            r"^function breathEvalText\(c\) \{.*?^\}\n")]
         return run_node("".join(parts) + "const run = (cs) => cs.map((c) => breathEvalText(c));", cases)
 
     def test_texts(self):
@@ -534,6 +535,23 @@ class BreathEvalTextTest(unittest.TestCase):
         self.assertIn("무리 5점 진폭 0.2px · 주변 -px · 봉우리", out[6])                  # 숫자 아님
         self.assertEqual(out[4], "판정 3회 · 마지막 판정: - · 무리 -점 진폭 -px · 봉우리 비율 - · 자기상관 - · 주성분 몫 - · 뺀 무리 - · "
                                  "진폭 점 - · 비율 점 - · 기준 맞음 -")
+
+    def test_join_settle(self):
+        """이어 재기(join_by)·자리 잡힘 보기(settle_by, 이름표 따로)·버린 길이 최대(trimmed_s_max): 쉬운 이름으로.
+        0·숫자 아님·이상한 키는 빼고 모르는 키는 영문 그대로. 키는 앱 BreathReport JOINS·SETTLES(ecbf75c)"""
+        d = {"evals": 2, "join_by": {"joined": 2, "short_pre": 1, "repeat": 3, "long": 4, "common": 5, "few_points": 6,
+                                     "tracked": 7, "reference": 8, "offset": 9, "not_measuring": 0, "new_kind": 1, "<b>": 3},
+             "settle_by": {"joined_late": 1, "trimmed": 2, "none": 3, "joined": 4}, "trimmed_s_max": 3.4}
+        out = self.run_cases([{"breath_enabled": True, "breath_diag": d},
+                              {"breath_enabled": True, "breath_diag": {"join_by": {}, "settle_by": None, "trimmed_s_max": 0}},
+                              {"breath_enabled": True, "breath_diag": {"trimmed_s_max": "3"}}])
+        self.assertIn("이어 재기: 이음 2 · 앞부분이 짧음 1 · 되풀이 3 · 오래 움직임 4 · 통째 흔들림 5 · 점이 적음 6 · 점을 잃음 7 · "
+                      "기준 어긋남 8 · 자리가 달라짐 9 · new_kind 1", out[0])
+        self.assertIn("자리 잡기: 늦게 이음 1 · 앞부분 버림 2 · 버릴 것 없음 3 · joined 4", out[0])   # join_by 이름표를 쓰지 않음
+        self.assertIn("버린 길이 최대 3.4초", out[0])
+        for bad in ("not_measuring", "<b>"):
+            self.assertNotIn(bad, out[0])
+        self.assertEqual(out[1:], ["판정 -회", "판정 -회"])                                   # 빈 묶음·0·숫자 아님은 뺌
 
 
 class LivePauseTest(unittest.TestCase):
@@ -931,6 +949,9 @@ class BreathTwoLineTest(unittest.TestCase):
                      'OFFLINE: "호흡 연결 끊김, 직접 확인"'):
             self.assertIn(line, s)
         self.assertIn(".breath-rate.old { font-weight: 400; font-size: .86em; color: #b9b9b9; }", css)   # 색만이 아니라 크기·굵기도
+        # MOVING·settling: 멈춤 문구 대신 자리 잡기 문구(손님도 같은 tick 을 씀). 다른 MOVING 까닭은 그대로
+        self.assertIn('const BREATH_SETTLING = "이불이 자리 잡기를 기다리는 중";', s)
+        self.assertIn(': c && c.state === "MOVING" && c.reason === "settling" ? BREATH_SETTLING : null;', s)
         for bad in ("확인됨", "정상", "안전"):
             self.assertNotIn(bad, re.search(r"^function breathAgo.*?^const BREATH_NO_SIGNAL = .*?;\n", s, re.S | re.M).group(0))
 
@@ -957,6 +978,7 @@ class BreathTuneTest(unittest.TestCase):
         camsim = self.spec()
         out = run_node(self.src() + "\nconst run = () => TUNE.map((t) => t.k);", [])
         self.assertEqual(set(out), set(camsim.BREATH_TUNE))                     # 웹이 이름을 가진 키 = 계약 키
+        self.assertIn('{ k: "settle", name: "이불이 가라앉을 때까지 살피기", desc: "움직인 뒤 이불이 천천히 움직인 부분을 빼고 잼", step: null },', app_src())
 
     def test_rows_from_spec(self):
         camsim = self.spec()
@@ -968,7 +990,7 @@ class BreathTuneTest(unittest.TestCase):
         del broken["keys"]["calm_s"]                                                       # spec 에 없음: 숨김
         out = run_node(script, [spec, broken, None, {"keys": []}, {}])
         self.assertEqual(out[0][0], ["points", 300, 100, 600, True, False])
-        self.assertEqual(out[0][-1], ["join", False, None, None, False, True])
+        self.assertEqual(out[0][-2:], [["join", False, None, None, False, True], ["settle", False, None, None, False, True]])
         self.assertEqual(len(out[0]), len(camsim.BREATH_TUNE))
         keys = [r[0] for r in out[1]]
         self.assertFalse({"confirm", "future_key", "calm_s"} & set(keys))

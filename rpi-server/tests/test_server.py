@@ -1463,7 +1463,8 @@ class BreathTest(unittest.TestCase):
             self.assertIsNone(cfg["breath_tune"])
             spec = cfg["breath_tune_spec"]
             self.assertEqual(spec["keys"]["points"], {"type": "int", "default": 300, "min": 100, "max": 600})
-            self.assertEqual((spec["keys"]["join"], spec["presets"]), ({"type": "bool", "default": False}, {}))
+            self.assertEqual((spec["version"], spec["keys"]["settle"], spec["presets"]),
+                             (3, {"type": "bool", "default": False}, {"big_breath": {"move_px": 3.0}, "small_breath": {}}))
             self.assertEqual(self.req("PUT", "/api/config", {"breath_enabled": True}, js)[0], 200)
             self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
             self.assertIs(b()["tuned"], False)
@@ -1692,6 +1693,11 @@ class BreathTest(unittest.TestCase):
         self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": {"confirm": 2}}, headers=ck)[0], 200)
         self.assertNotIn("last", b())
         self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": None}, headers=ck)[0], 200)
+        # MOVING 의 settling(이불이 자리 잡기를 기다림)도 버리지 않고 관리자·손님에게 그대로
+        self.fake.breath_reason = "settling"
+        self.assertTrue(wait_for(lambda: b().get("reason") == "settling", 3))
+        self.assertEqual(self.req("GET", "/api/state", headers=self.login_guest())[1]["breath"]["reason"], "settling")
+        self.fake.breath_reason = None
         # 측정 불가 까닭(웹 배지 문구를 나눔)은 그대로 전해진다
         self.fake.breath_reason, self.fake.breath_force = "too_dark", "NO_SIGNAL"
         self.assertTrue(wait_for(lambda: b().get("reason") == "too_dark", 3))
