@@ -626,6 +626,25 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"cams"
+],
+"cams[]": [
+"battery",
+"call_accept",
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"plugged",
+"rec",
+"rot",
+"sound"
+]
+},
 "s": 200
 },
 "- admin GET /api/config": {
@@ -845,6 +864,145 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"admin_left_s",
+"admin_set",
+"breath",
+"breath_dropped",
+"call_allow_remaining_s",
+"call_enabled",
+"call_ok",
+"cam",
+"cam_reject",
+"camera",
+"camera_ok",
+"cams",
+"hub_last_poll_s",
+"hub_reject",
+"motion",
+"motion_seq",
+"ok",
+"ota",
+"recent",
+"roi_follow",
+"role",
+"sound",
+"sound_seq",
+"view",
+"web_build"
+],
+"camera": [
+"analysis_size",
+"app_version",
+"battery_pct",
+"battery_temp_c",
+"breath_busy_pct",
+"breath_diag",
+"breath_enabled",
+"breath_frames",
+"breath_hires",
+"breath_ms_avg",
+"breath_ms_max",
+"breath_skipped",
+"breath_skipped_total",
+"breath_stabilization_off",
+"breath_state",
+"breath_view",
+"build_date",
+"call_accept",
+"call_active",
+"camera_caps",
+"camera_running",
+"capture_diag",
+"device_model",
+"enc_diag",
+"focus_af",
+"focus_diag",
+"focus_distance_dpt",
+"focus_mode",
+"focus_modes",
+"focus_state",
+"focus_x",
+"focus_y",
+"fps",
+"hq_enabled",
+"hq_fps",
+"hq_height",
+"hq_recording",
+"hq_used_bytes",
+"hq_width",
+"last_auto_start",
+"last_crash",
+"last_seen_s",
+"lens_id",
+"lens_missing",
+"lq_fps",
+"lq_height",
+"lq_oldest_ms",
+"lq_used_bytes",
+"lq_width",
+"motion_noise",
+"night_active",
+"night_camera_lux",
+"night_fps_range",
+"night_lux",
+"night_reason",
+"night_sensor_lux",
+"night_source",
+"noise_mode",
+"noise_modes",
+"ok",
+"orientation_source",
+"orientation_state",
+"plugged",
+"quota_bytes",
+"record_audio",
+"start_reason",
+"storage_free_bytes",
+"stream_fov",
+"thermal_status",
+"update_error",
+"update_state",
+"update_version",
+"upright_rotation",
+"uptime_s",
+"zoom"
+],
+"cams[]": [
+"battery",
+"call_accept",
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"plugged",
+"rec",
+"rot",
+"sound"
+],
+"ota": [
+"available",
+"build_date",
+"error",
+"last_send",
+"sending",
+"state"
+],
+"roi_follow": [
+"redraw"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
 "s": 200
 },
 "- admin GET /api/state/": {
@@ -996,6 +1154,27 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
 "s": 200
 },
 "- admin GET /index.html": {
@@ -4600,6 +4779,21 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"cams"
+],
+"cams[]": [
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"rot",
+"sound"
+]
+},
 "s": 200
 },
 "- guest GET /api/config": {
@@ -5058,6 +5252,46 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"admin_left_s",
+"admin_lock_s",
+"admin_set",
+"breath",
+"cam",
+"camera",
+"camera_ok",
+"cams",
+"role",
+"view",
+"web_build"
+],
+"camera": [
+"breath_view",
+"ok",
+"orientation_state",
+"record_audio",
+"upright_rotation"
+],
+"cams[]": [
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"rot",
+"sound"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
 "s": 200
 },
 "- guest GET /api/state/": {
@@ -5286,6 +5520,27 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
 "s": 200
 },
 "- guest GET /index.html": {
@@ -10014,6 +10269,27 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
 "s": 200
 },
 "- hub GET /index.html": {
@@ -13297,6 +13573,27 @@
 "server",
 "x-content-type-options"
 ],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
 "s": 200
 },
 "- none GET /index.html": {
@@ -26117,5 +26414,6158 @@
 "x-content-type-options"
 ],
 "s": 403
+},
+"path admin GET //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_set",
+"breath",
+"breath_dropped",
+"call_allow_remaining_s",
+"call_enabled",
+"call_ok",
+"cam",
+"cam_reject",
+"camera",
+"camera_ok",
+"cams",
+"hub_last_poll_s",
+"hub_reject",
+"motion",
+"motion_seq",
+"ok",
+"ota",
+"recent",
+"roi_follow",
+"role",
+"sound",
+"sound_seq",
+"view",
+"web_build"
+],
+"camera": [
+"analysis_size",
+"app_version",
+"battery_pct",
+"battery_temp_c",
+"breath_busy_pct",
+"breath_diag",
+"breath_enabled",
+"breath_frames",
+"breath_hires",
+"breath_ms_avg",
+"breath_ms_max",
+"breath_skipped",
+"breath_skipped_total",
+"breath_stabilization_off",
+"breath_state",
+"breath_view",
+"build_date",
+"call_accept",
+"call_active",
+"camera_caps",
+"camera_running",
+"capture_diag",
+"device_model",
+"enc_diag",
+"focus_af",
+"focus_diag",
+"focus_distance_dpt",
+"focus_mode",
+"focus_modes",
+"focus_state",
+"focus_x",
+"focus_y",
+"fps",
+"hq_enabled",
+"hq_fps",
+"hq_height",
+"hq_recording",
+"hq_used_bytes",
+"hq_width",
+"last_auto_start",
+"last_crash",
+"last_seen_s",
+"lens_id",
+"lens_missing",
+"lq_fps",
+"lq_height",
+"lq_oldest_ms",
+"lq_used_bytes",
+"lq_width",
+"motion_noise",
+"night_active",
+"night_camera_lux",
+"night_fps_range",
+"night_lux",
+"night_reason",
+"night_sensor_lux",
+"night_source",
+"noise_mode",
+"noise_modes",
+"ok",
+"orientation_source",
+"orientation_state",
+"plugged",
+"quota_bytes",
+"record_audio",
+"start_reason",
+"storage_free_bytes",
+"stream_fov",
+"thermal_status",
+"update_error",
+"update_state",
+"update_version",
+"upright_rotation",
+"uptime_s",
+"zoom"
+],
+"cams[]": [
+"battery",
+"call_accept",
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"plugged",
+"rec",
+"rot",
+"sound"
+],
+"hub_reject": [
+"count",
+"ip",
+"last_s",
+"since_s",
+"why"
+],
+"ota": [
+"available",
+"build_date",
+"error",
+"last_send",
+"sending",
+"state"
+],
+"roi_follow": [
+"redraw"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path admin GET /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/%73tate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/../api/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/./state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api//state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/State": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/login%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/logout/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/media/..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin GET /api/media/../state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin GET /api/media/lq_1_2%2F..": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin GET /api/state%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/state%2F": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/state;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_set",
+"breath",
+"breath_dropped",
+"call_allow_remaining_s",
+"call_enabled",
+"call_ok",
+"cam",
+"cam_reject",
+"camera",
+"camera_ok",
+"cams",
+"hub_last_poll_s",
+"hub_reject",
+"motion",
+"motion_seq",
+"ok",
+"ota",
+"recent",
+"roi_follow",
+"role",
+"sound",
+"sound_seq",
+"view",
+"web_build"
+],
+"camera": [
+"analysis_size",
+"app_version",
+"battery_pct",
+"battery_temp_c",
+"breath_busy_pct",
+"breath_diag",
+"breath_enabled",
+"breath_frames",
+"breath_hires",
+"breath_ms_avg",
+"breath_ms_max",
+"breath_skipped",
+"breath_skipped_total",
+"breath_stabilization_off",
+"breath_state",
+"breath_view",
+"build_date",
+"call_accept",
+"call_active",
+"camera_caps",
+"camera_running",
+"capture_diag",
+"device_model",
+"enc_diag",
+"focus_af",
+"focus_diag",
+"focus_distance_dpt",
+"focus_mode",
+"focus_modes",
+"focus_state",
+"focus_x",
+"focus_y",
+"fps",
+"hq_enabled",
+"hq_fps",
+"hq_height",
+"hq_recording",
+"hq_used_bytes",
+"hq_width",
+"last_auto_start",
+"last_crash",
+"last_seen_s",
+"lens_id",
+"lens_missing",
+"lq_fps",
+"lq_height",
+"lq_oldest_ms",
+"lq_used_bytes",
+"lq_width",
+"motion_noise",
+"night_active",
+"night_camera_lux",
+"night_fps_range",
+"night_lux",
+"night_reason",
+"night_sensor_lux",
+"night_source",
+"noise_mode",
+"noise_modes",
+"ok",
+"orientation_source",
+"orientation_state",
+"plugged",
+"quota_bytes",
+"record_audio",
+"start_reason",
+"storage_free_bytes",
+"stream_fov",
+"thermal_status",
+"update_error",
+"update_state",
+"update_version",
+"upright_rotation",
+"uptime_s",
+"zoom"
+],
+"cams[]": [
+"battery",
+"call_accept",
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"plugged",
+"rec",
+"rot",
+"sound"
+],
+"hub_reject": [
+"count",
+"ip",
+"last_s",
+"since_s",
+"why"
+],
+"ota": [
+"available",
+"build_date",
+"error",
+"last_send",
+"sending",
+"state"
+],
+"roi_follow": [
+"redraw"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path admin GET /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_set",
+"breath",
+"breath_dropped",
+"call_allow_remaining_s",
+"call_enabled",
+"call_ok",
+"cam",
+"cam_reject",
+"camera",
+"camera_ok",
+"cams",
+"hub_last_poll_s",
+"hub_reject",
+"motion",
+"motion_seq",
+"ok",
+"ota",
+"recent",
+"roi_follow",
+"role",
+"sound",
+"sound_seq",
+"view",
+"web_build"
+],
+"camera": [
+"analysis_size",
+"app_version",
+"battery_pct",
+"battery_temp_c",
+"breath_busy_pct",
+"breath_diag",
+"breath_enabled",
+"breath_frames",
+"breath_hires",
+"breath_ms_avg",
+"breath_ms_max",
+"breath_skipped",
+"breath_skipped_total",
+"breath_stabilization_off",
+"breath_state",
+"breath_view",
+"build_date",
+"call_accept",
+"call_active",
+"camera_caps",
+"camera_running",
+"capture_diag",
+"device_model",
+"enc_diag",
+"focus_af",
+"focus_diag",
+"focus_distance_dpt",
+"focus_mode",
+"focus_modes",
+"focus_state",
+"focus_x",
+"focus_y",
+"fps",
+"hq_enabled",
+"hq_fps",
+"hq_height",
+"hq_recording",
+"hq_used_bytes",
+"hq_width",
+"last_auto_start",
+"last_crash",
+"last_seen_s",
+"lens_id",
+"lens_missing",
+"lq_fps",
+"lq_height",
+"lq_oldest_ms",
+"lq_used_bytes",
+"lq_width",
+"motion_noise",
+"night_active",
+"night_camera_lux",
+"night_fps_range",
+"night_lux",
+"night_reason",
+"night_sensor_lux",
+"night_source",
+"noise_mode",
+"noise_modes",
+"ok",
+"orientation_source",
+"orientation_state",
+"plugged",
+"quota_bytes",
+"record_audio",
+"start_reason",
+"storage_free_bytes",
+"stream_fov",
+"thermal_status",
+"update_error",
+"update_state",
+"update_version",
+"upright_rotation",
+"uptime_s",
+"zoom"
+],
+"cams[]": [
+"battery",
+"call_accept",
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"plugged",
+"rec",
+"rot",
+"sound"
+],
+"hub_reject": [
+"count",
+"ip",
+"last_s",
+"since_s",
+"why"
+],
+"ota": [
+"available",
+"build_date",
+"error",
+"last_send",
+"sending",
+"state"
+],
+"roi_follow": [
+"redraw"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path admin GET /api/system?role=guest": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path admin GET /api/thumb/..%2F..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin GET /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin GET /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path admin HEAD /API/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /HUB/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/%73tate": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/../api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/./state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api//state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/State": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/login%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/logout/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/media/..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin HEAD /api/media/../state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin HEAD /api/media/lq_1_2%2F..": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"path admin HEAD /api/state%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/state%2F": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/state;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path admin HEAD /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path admin HEAD /api/system?role=guest": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /api/thumb/..%2F..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /hub/%73tatus": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /hub//status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /hub/status/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin HEAD /hub/status;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST //api/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path admin POST /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path admin POST /api/%73tate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/../api/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/./state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api//state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/State": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/login%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/logout/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/media/..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/media/../state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/media/lq_1_2%2F..": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/state%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/state%2F": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/state;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/state?cam=": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/state?role=admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/system?role=guest": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /api/thumb/..%2F..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin POST /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT //api/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path admin PUT /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path admin PUT /api/%73tate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/../api/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/./state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api//state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/State": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/login%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/logout/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/media/..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/media/../state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/media/lq_1_2%2F..": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/state%00": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/state%2F": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/state;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/state?cam=": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/state?role=admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/system?role=guest": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /api/thumb/..%2F..%2Fx": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path admin PUT /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_lock_s",
+"admin_set",
+"breath",
+"cam",
+"camera",
+"camera_ok",
+"cams",
+"role",
+"view",
+"web_build"
+],
+"camera": [
+"breath_view",
+"ok",
+"orientation_state",
+"record_audio",
+"upright_rotation"
+],
+"cams[]": [
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"rot",
+"sound"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path guest GET /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET /api/%73tate": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/%73tate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/../api/state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/../api/state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/./state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/./state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api//state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api//state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/State": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/State",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/login%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/login%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/logout/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/logout/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/media/..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/media/../state": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/media/lq_1_2%2F..": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/state%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/state%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/state%2F": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/state%2F",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/state;x": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/state;x",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_lock_s",
+"admin_set",
+"breath",
+"cam",
+"camera",
+"camera_ok",
+"cams",
+"role",
+"view",
+"web_build"
+],
+"camera": [
+"breath_view",
+"ok",
+"orientation_state",
+"record_audio",
+"upright_rotation"
+],
+"cams[]": [
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"rot",
+"sound"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path guest GET /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"k": {
+"": [
+"admin_left_s",
+"admin_lock_s",
+"admin_set",
+"breath",
+"cam",
+"camera",
+"camera_ok",
+"cams",
+"role",
+"view",
+"web_build"
+],
+"camera": [
+"breath_view",
+"ok",
+"orientation_state",
+"record_audio",
+"upright_rotation"
+],
+"cams[]": [
+"flip_h",
+"flip_v",
+"id",
+"motion",
+"name",
+"ok",
+"rot",
+"sound"
+],
+"view": [
+"effective",
+"flip_h",
+"flip_v",
+"held",
+"rotation",
+"upright"
+]
+},
+"s": 200
+},
+"path guest GET /api/system?role=guest": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /api/thumb/..%2F..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest GET /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest GET /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path guest HEAD /API/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD /HUB/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD /api/%73tate": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/%73tate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/../api/state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/../api/state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/./state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/./state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api//state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api//state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/State": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/State",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/login%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/login%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/logout/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/logout/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/media/..%2Fx": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/media/*",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/media/../state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/media/lq_1_2%2F..": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/state%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/state%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/state%2F": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/state%2F",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/state;x": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/state;x",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path guest HEAD /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"path guest HEAD /api/system?role=guest": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/system",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /api/thumb/..%2F..%2Fx": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/thumb/*",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest HEAD /hub/%73tatus": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD /hub//status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD /hub/status/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest HEAD /hub/status;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest POST //api/state": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path guest POST /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path guest POST /api/%73tate": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/%73tate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/../api/state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/../api/state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/./state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/./state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api//state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api//state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/State": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/State",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/login%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/login%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/logout/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/logout/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/media/..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/media/../state": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/media/lq_1_2%2F..": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/state%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/state%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/state%2F": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/state%2F",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/state;x": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/state;x",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/state?cam=": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/state?role=admin": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/system?role=guest": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /api/thumb/..%2F..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest POST /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest POST /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest POST /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest POST /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest PUT //api/state": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path guest PUT /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path guest PUT /api/%73tate": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/%73tate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/../api/state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/../api/state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/./state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/./state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api//state": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api//state",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/State": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/State",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/login%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/login%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/logout/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/logout/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/media/..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/media/../state": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/media/lq_1_2%2F..": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/state%00": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/state%00",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/state%2F": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/state%2F",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/state;x": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/state;x",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/state?cam=": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/state?role=admin": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/system?role=guest": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /api/thumb/..%2F..%2Fx": {
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"path guest PUT /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest PUT /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest PUT /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path guest PUT /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub GET /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub GET /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /API/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD /HUB/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD /api/%73tate": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/../api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/./state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api//state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/State": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/login%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/logout/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/media/..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/media/../state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/media/lq_1_2%2F..": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/state%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/state%2F": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/state;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/system?role=guest": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /api/thumb/..%2F..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub HEAD /hub/%73tatus": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD /hub//status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD /hub/status/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub HEAD /hub/status;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub POST //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path hub POST /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path hub POST /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub POST /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub POST /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub POST /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub POST /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub PUT //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path hub PUT /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path hub PUT /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path hub PUT /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub PUT /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub PUT /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path hub PUT /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none GET /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none GET /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD //api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /API/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD /HUB/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD /api/%73tate": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/../api/state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/./state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api//state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/State": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/login%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/logout/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/media/..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/media/../state": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/media/lq_1_2%2F..": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/state%00": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/state%2F": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/state;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/state?cam=": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/state?role=admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/system?role=guest": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /api/thumb/..%2F..%2Fx": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none HEAD /hub/%73tatus": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD /hub//status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD /hub/status/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none HEAD /hub/status;x": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none POST //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path none POST /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path none POST /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none POST /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none POST /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none POST /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none POST /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none PUT //api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /API/state": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path none PUT /HUB/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 405
+},
+"path none PUT /api/%73tate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/../api/state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/./state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api//state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/State": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/login%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/logout/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/media/..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/media/../state": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/media/lq_1_2%2F..": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/state%00": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/state%2F": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/state;x": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/state?cam=": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/state?role=admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/system?role=guest": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /api/thumb/..%2F..%2Fx": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"path none PUT /hub/%73tatus": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none PUT /hub//status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none PUT /hub/status/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"path none PUT /hub/status;x": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"sig-get-bad hub GET /hub/status?wait=1&since=0000000000000000": {
+"a": [
+[
+"audit",
+"hub_sig_bad",
+[
+"path",
+"port"
+],
+{
+"path": "/hub/status",
+"port": "hub"
+}
+]
+],
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"sig-get-badquery hub GET /hub/status?wait=30&since=0000000000000000": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options",
+"x-hub-sig"
+],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_result",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
+"s": 200
+},
+"sig-get-head hub HEAD /hub/status?wait=1&since=0000000000000000": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options",
+"x-hub-sig"
+],
+"s": 200
+},
+"sig-get-ok hub GET /hub/status?wait=1&since=0000000000000000": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options",
+"x-hub-sig"
+],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_result",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
+"s": 200
+},
+"sig-get-unsigned hub GET /hub/status?wait=1&since=0000000000000000": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options",
+"x-hub-sig"
+],
+"k": {
+"": [
+"call_allow_remaining_s",
+"call_enabled",
+"camera_ok",
+"motion",
+"motion_seq",
+"nonce",
+"ok",
+"rtsp",
+"sound",
+"sound_seq",
+"tag",
+"wait_result",
+"wait_s"
+],
+"rtsp": [
+"cams",
+"enabled",
+"port"
+]
+},
+"s": 200
+},
+"sig-post-badbody hub POST /hub/call-enable": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"sig-post-badsig hub POST /hub/call-enable": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"sig-post-drivernonce hub POST /hub/call-enable": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"sig-post-ok hub POST /hub/call-enable": {
+"a": [
+[
+"audit",
+"hub_call_enable",
+[
+"enabled",
+"port",
+"signed"
+],
+{
+"enabled": false,
+"port": "hub",
+"signed": true
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options",
+"x-hub-sig"
+],
+"s": 200
+},
+"sig-post-reuse hub POST /hub/call-enable": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"sig-post-token-requiresig hub POST /hub/call-enable": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
 }
 }
