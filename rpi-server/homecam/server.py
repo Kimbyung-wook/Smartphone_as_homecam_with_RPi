@@ -58,6 +58,8 @@ ADMIN_S = 30 * 60          # 관리자로 올린 뒤 유지 시간(절대). 지�
 ADMIN_SESSION_FAILS = 1    # 한 세션에서 관리자 암호를 이만큼 틀리면 그 세션을 끊는다(사용자 결정: 한 번)
 # 손님용 /api/state 에 남기는 공기계 값(실시간 보기에 필요한 것만). 배터리·앱·기종·OTA·감지 이력 등은 뺀다
 # breath_view: 호흡 점을 보는 영상 위에 맞춰 그리는 보정값(분석 영상이 저화질·고화질 영상 안의 어디인지). 사용자 결정 2026-12-30
+# 이 설정을 바꾸면 지난 호흡수를 지운다(사용자 결정 2027-01-01: 다른 조건에서 잰 숫자를 남기지 않음)
+BREATH_RESET_KEYS = ("breath_enabled", "breath_roi", "zoom", "lens_id", "breath_tune")
 GUEST_CAMERA_KEYS = ("ok", "record_audio", "upright_rotation", "orientation_state", "breath_view")
 # motion·sound: 지금 감지 중인지(영상 위 배지). 사용자 결정 2026-12-30 으로 손님도 본다.
 # 녹화 중(rec)·통화 받기(call_accept)·감지 기록·민감도·구역·수치는 계속 뺀다
@@ -1100,6 +1102,9 @@ class Handler(BaseHTTPRequestHandler):
             status, obj = self.cam_call("PUT", "/config", send)
             follow = None
             if status == 200 and isinstance(obj, dict):
+                # 측정 조건을 바꿈: 지난 호흡수(회색 숫자)를 바로 지운다. 같은 값을 다시 보낸 것은 바뀐 것이 아님
+                if any(k in send and send[k] != (before or {}).get(k) for k in BREATH_RESET_KEYS):
+                    u.state.camera.breath.forget_bpm()
                 if "breath_roi" in body:
                     u.roi.drawn(obj.get("breath_roi"), obj)   # 새로 그림(또는 지움): 기억을 바꾼다
                 elif plan:
@@ -1302,8 +1307,9 @@ class Handler(BaseHTTPRequestHandler):
         relay = self.unit.live.get(q)
         if relay is None:
             return self.send_json(400, {"ok": False})
-        # 웹 "진짜 전체 화면(시험용)": rot(0·90·180·270)·fh·fv(0/1)를 주면 이 시청 연결의 init 행렬에 회전·반전을 넣어 보낸다
-        # (live.orient_init). 넣었으면 X-Homecam-Rot 로 알리고, 못 넣으면(공기계 행렬이 이미 돌아감) 원본 그대로 보낸다
+        # 웹 "진짜 전체 화면": rot(0·90·180·270)·fh·fv(0/1)를 주면 이 시청 연결의 init 행렬에 회전·반전을 넣어 보낸다
+        # (live.orient_init). 넣었으면 X-Homecam-Rot 로 알리고 X-Homecam-Size 로 돌리기 전 크기를 알린다(웹이 브라우저가
+        # 행렬을 따랐는지 맞춰 봄). 못 넣으면(공기계 행렬이 이미 돌아감) 원본 그대로 보낸다
         orient = None
         if "rot" in self.query:
             r = self._int_q("rot")
@@ -1333,8 +1339,11 @@ class Handler(BaseHTTPRequestHandler):
                 if first is not None and live.is_init(first):
                     fixed = live.orient_init(first, *orient)
                     if fixed is not None:
+                        size = live.track_size(first)
                         first = fixed
                         self.send_header("X-Homecam-Rot", "%d,%d,%d" % (orient[0], orient[1], orient[2]))
+                        if size:
+                            self.send_header("X-Homecam-Size", "%d,%d" % size)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()

@@ -5,6 +5,14 @@
 - 웹 상태에 준다. 손님에게는 표시용 필드만(guest_view, 사용자 결정 2026-12-30).
   허브 응답(IFH-01), 허브 긴 조회 tag 에는 넣지 않는다.
 - 5초 넘게 새 값이 없으면(연결 끊김 포함) OFFLINE 으로 보고 숫자·점·화살표·물결을 지운다.
+- 지난 시간(since): 마지막으로 숫자를 받은 때(measured)와 영역 안 움직임(moved)을 받은 때 중 더 최근 것.
+  RPi 시계(monotonic)로 받은 때만 메모리에 둔다(공기계와 RPi 시계 차이와 관계없음). 디스크·로그·허브 응답에 넣지 않는다.
+  움직임은 앱이 보내는 moved_ago_ms(마지막 영역 안 움직임 뒤 지난 ms, 앱이 common 등은 세지 않음)를 받을 때마다 RPi 시계로
+  바꿔 둔다. 필드가 없거나(옛 앱) 틀리거나 null 이면 지난 움직임은 없다. 끔(OFF), RPi·앱 다시 시작(uptime_s 가 줄어듦)이면 지운다
+- 지난 호흡수(last, 사용자 결정 2027-01-01): MEASURING 이 아닐 때 마지막으로 잰 숫자와 잰 뒤 지난 시간(ago_ms, 늘 마지막 측정부터)을
+  화면에 회색으로 남기도록 같이 준다. 앱 메시지 규칙은 그대로(MEASURING 이 아니면 앱은 숫자를 보내지 않음). 메모리에만 둔다.
+  바로 지우는 때: 끔(OFF), 측정 영역·줌·렌즈·시험 설정·측정 켜고 끔을 바꿈(forget_bpm), 줌·렌즈가 공기계 상태에서 바뀜,
+  연결 끊김(5초 넘게 새 값 없음, OFFLINE), RPi·앱 다시 시작
 """
 from __future__ import annotations
 
@@ -19,6 +27,8 @@ MAX_WAVE = 60          # 3초 ÷ 0.1초 = 30 예상. 넉넉히
 MAX_REASON = 64
 MAX_WARMUP_LEFT_S = 60.0
 MAX_TRACKS = 12        # 궤적을 보내는 점 수(앱: 최대 12)
+MAX_MOVED_AGO_MS = 30 * 24 * 3600 * 1000   # moved_ago_ms 상한(30일). 넘으면 틀린 값
+MOVE_CAUSES = ("moved", "common", "few_points", "detector", "lost")   # MOVING 을 일으킨 까닭(IFC-05 breath_diag.moving_by 와 같은 이름)
 MAX_TRACK_N = 30       # 점 하나의 표본 수(앱: 16 = 3초, 0.2초 간격). 넉넉히 30까지 받는다
 RECT_EPS = 1e-3        # 앱이 좌표를 소수 4자리로 반올림해 x+w 가 1을 조금 넘을 수 있음
 
@@ -108,6 +118,17 @@ def validate(obj) -> dict | None:
     roi = obj.get("roi")
     if "roi" in obj and (roi is None or _rect(roi)):
         out["roi"] = roi
+    # tuned: 시험 설정(IFC-07 breath_tune)으로 재는 중. 참·거짓만 받고 틀리면 이 필드만 버린다. 옛 앱은 없음
+    if isinstance(obj.get("tuned"), bool):
+        out["tuned"] = obj["tuned"]
+    # move_cause: MOVING 을 일으킨 까닭. 지난 시간의 "마지막 움직임"은 moved 만 센다. 틀리면 이 필드만 버린다
+    if st == "MOVING" and obj.get("move_cause") in MOVE_CAUSES:
+        out["move_cause"] = obj["move_cause"]
+    # moved_ago_ms: 마지막 영역 안 움직임 뒤 지난 ms(앱이 메시지를 만든 때 기준). null 은 "없었음". 틀리면 이 필드만 버린다
+    if "moved_ago_ms" in obj:
+        m = obj["moved_ago_ms"]
+        if m is None or (type(m) is int and 0 <= m <= MAX_MOVED_AGO_MS):
+            out["moved_ago_ms"] = m
     if st in ("WARMUP", "MOVING", "NO_SIGNAL"):
         watch = obj.get("watch")
         if isinstance(watch, list) and len(watch) <= MAX_POINTS and all(_pt(p) for p in watch):
@@ -153,7 +174,7 @@ def validate(obj) -> dict | None:
 # 손님에게 주는 호흡 필드(사용자 결정 2026-12-30: 손님도 영상 위 호흡 표시를 봄). 화면 표시에 쓰는 검사된 값만.
 # 진단(breath_diag)·처리 부담·설정값은 공기계 상태(camera)에 있어 여기 오지 않는다. 새 필드는 일부러 넣지 않으면 손님에게 가지 않는다
 GUEST_KEYS = ("state", "ts_ms", "age_ms", "confidence", "reason", "region", "points", "frame",
-              "warmup_left_s", "bpm", "vectors", "wave", "roi", "watch", "tracks")
+              "warmup_left_s", "bpm", "vectors", "wave", "roi", "watch", "tracks", "tuned", "since", "last")
 GUEST_WAVE_KEYS = ("end_ts_ms", "dt_ms", "v", "end_media_us", "end_media_us_hq")
 GUEST_TRACK_KEYS = ("end_ts_ms", "dt_ms", "idx", "xy", "end_media_us", "end_media_us_hq")
 
@@ -187,6 +208,14 @@ class BreathLink:
         self.last: dict | None = None
         self.at: float | None = None
         self.dropped = 0   # 형식이 틀려 통째로 버린 이벤트 수(BRS-03, 관리자 상태 탭). 값은 남기지 않는다
+        self.measured_at: float | None = None   # 마지막으로 숫자(MEASURING)를 받은 RPi 시각(monotonic)
+        self.moved_at: float | None = None      # 마지막 영역 안 움직임의 RPi 시각(앱 moved_ago_ms 로 환산)
+        self.uptime: int | None = None          # 공기계 앱이 켜진 뒤 지난 초(IFC-05 uptime_s). 줄면 앱이 다시 시작함
+        self.last_bpm: tuple[float, bool] | None = None   # 마지막으로 잰 (숫자, 시험 설정 여부). 잰 때는 measured_at
+        self.lens: tuple | None = None          # 공기계 상태의 (lens_id, zoom). 바뀌면 지난 호흡수를 지운다
+        # 조건을 바꿔 지운 뒤에는 MEASURING 이 아닌 상태를 한 번 받을 때까지 숫자를 남기지 않는다
+        # (바꾸기 전 조건으로 잰 MEASURING 이 늦게 와서 지운 숫자가 되살아나지 않게)
+        self.hold_bpm = False
 
     def reject(self):
         with self.lock:
@@ -201,21 +230,77 @@ class BreathLink:
             self.reject()
             return False
         with self.lock:
-            self.last, self.at = v, self.clock()
+            now = self.clock()
+            if self.at is not None and now - self.at > STALE_S:
+                self.last_bpm = None   # 끊겼다 다시 이어짐: 끊기기 전 숫자는 남기지 않는다
+            self.last, self.at = v, now
+            if v["state"] == "MEASURING":
+                self.measured_at = now
+                if not self.hold_bpm and isinstance(v.get("bpm"), (int, float)) and not isinstance(v.get("bpm"), bool):
+                    self.last_bpm = (v["bpm"], v.get("tuned") is True)
+            else:
+                self.hold_bpm = False   # 바뀐 조건으로 다시 시작함(WARMUP 등)
+            if v["state"] != "OFF":   # 받을 때마다 RPi 시계로 바꿈. 필드가 없거나 null 이면 지난 움직임 없음
+                ma = v.get("moved_ago_ms")
+                self.moved_at = None if ma is None else now - ma / 1000
+            else:
+                self.measured_at = self.moved_at = None
+                self.last_bpm = None
         return True
+
+    def forget_bpm(self):
+        """측정 조건이 바뀜(영역·줌·렌즈·시험 설정·측정 켜고 끔): 지난 호흡수를 바로 지운다."""
+        with self.lock:
+            self.last_bpm, self.hold_bpm = None, True
+
+    def note_uptime(self, up):
+        """공기계 상태의 uptime_s. 앞보다 줄었으면 앱이 다시 시작한 것이라 지난 시간 기록과 지난 호흡수를 지운다."""
+        if isinstance(up, bool) or not isinstance(up, int) or up < 0:
+            return
+        with self.lock:
+            if self.uptime is not None and up < self.uptime:
+                self.measured_at = self.moved_at = None
+                self.last_bpm = None
+            self.uptime = up
+
+    def note_lens(self, lens_id, zoom):
+        """공기계 상태의 렌즈·줌. 앞과 다르면(다른 곳에서 바꿈 포함) 지난 호흡수를 지운다."""
+        cur = (lens_id, zoom)
+        with self.lock:
+            if self.lens is not None and cur != self.lens:
+                self.last_bpm, self.hold_bpm = None, True
+            self.lens = cur
+
+    def _since(self) -> dict | None:
+        """{"kind": "measured"·"moved", "ago_ms"}: 둘 중 더 최근 것. 기록이 없으면 None. self.lock 안에서 부른다"""
+        cands = [(t, k) for t, k in ((self.measured_at, "measured"), (self.moved_at, "moved")) if t is not None]
+        if not cands:
+            return None
+        t, k = max(cands)
+        return {"kind": k, "ago_ms": max(0, int((self.clock() - t) * 1000))}
 
     def view(self) -> dict | None:
         """웹에 줄 값. age_ms: RPi 가 받은 뒤 지난 시간. 5초 넘게 새 값이 없으면 OFFLINE(숫자·점 없음).
         OFF(끔)는 더 오지 않으므로 그대로 둔다."""
         with self.lock:
-            last, at = self.last, self.at
+            last, at, since = self.last, self.at, self._since()
         if last is None:
             return None
         age = self.clock() - at
         if last["state"] != "OFF" and age > STALE_S:
-            return {"state": "OFFLINE", "ts_ms": last["ts_ms"], "age_ms": int(age * 1000)}
-        return {**last, "age_ms": int(age * 1000)}
+            with self.lock:
+                self.last_bpm = None   # 연결 끊김: 지난 호흡수는 바로 지운다
+            return {"state": "OFFLINE", "ts_ms": last["ts_ms"], "age_ms": int(age * 1000), "since": since}
+        out = {**last, "age_ms": int(age * 1000), "since": since}
+        if last["state"] not in ("MEASURING", "OFF"):
+            with self.lock:
+                lb, mt = self.last_bpm, self.measured_at
+            if lb is not None and mt is not None:
+                out["last"] = {"bpm": lb[0], "tuned": lb[1], "ago_ms": max(0, int((self.clock() - mt) * 1000))}
+        return out
 
     def clear(self):
         with self.lock:
             self.last = self.at = None
+            self.measured_at = self.moved_at = None
+            self.last_bpm = None

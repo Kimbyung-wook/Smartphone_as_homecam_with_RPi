@@ -158,7 +158,7 @@ def _matrix(data: bytes, track: int = 0):
 
 
 class OrientInitTest(unittest.TestCase):
-    """진짜 전체 화면(시험용): init 영상 트랙 행렬에 회전·반전을 넣는다. CSS scale(fx, fy) rotate(rot) 와 같은 화면이어야 한다"""
+    """진짜 전체 화면: init 영상 트랙 행렬에 회전·반전을 넣는다. CSS scale(fx, fy) rotate(rot) 와 같은 화면이어야 한다"""
 
     def css(self, rot, fx, fy, p, q):
         import math
@@ -199,6 +199,15 @@ class OrientInitTest(unittest.TestCase):
         self.assertTrue(live.is_init(src))
         self.assertTrue(live.is_init(_box(b"moov", b"")))
         self.assertFalse(live.is_init(_box(b"moof", b"") + _box(b"mdat", b"")))
+
+    def test_zero_is_same_and_size(self):
+        for ver in (0, 1):
+            src = _init(ver=ver)
+            self.assertEqual(live.orient_init(src, 0, False, False), src)   # 0°·반전 없음: 바이트까지 같다
+            self.assertEqual(live.track_size(src), (640, 480))               # 돌리기 전 크기(영상 트랙)
+            self.assertEqual(live.track_size(live.orient_init(src, 90, False, False)), (640, 480))
+        no_video = _box(b"ftyp", b"isom\0\0\0\0") + _box(b"moov", _trak(2, b"soun"))
+        self.assertIsNone(live.track_size(no_video))
 
 
 if __name__ == "__main__":

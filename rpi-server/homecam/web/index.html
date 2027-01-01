@@ -64,10 +64,11 @@
       </div>
       <div class="label live wait" id="label" role="status"><span class="beat" aria-hidden="true"></span><span id="label-text">실시간</span><span id="label-clock" aria-hidden="true"></span></div>
       <!-- 감지 배지: 보고 있는 공기계가 감지 중일 때만(실시간, 관리자). 왼쪽 위 표시 밑 -->
-      <!-- 호흡 배지: 감지 배지 아래 줄(겹치지 않게 한 묶음으로 쌓음). 숫자가 있으면 "참고용, 의료기기 아님"을 늘 같이 -->
+      <!-- 호흡 배지: 감지 배지 아래 줄(겹치지 않게 한 묶음으로 쌓음). 첫 줄 호흡수(측정 중이 아니면 지난 값을 회색으로 잰 시점과 함께,
+           잰 값이 없으면 "— 회/분"), 둘째 줄 상태·지난 시간·"참고용"(·"시험 설정"). "참고용, 의료기기 아님"을 늘 같이 -->
       <div class="tl-badges">
         <div class="det-badges" id="det-badges" aria-live="polite" hidden><span class="det-badge motion" id="det-motion" hidden>움직임</span><span class="det-badge sound" id="det-sound" hidden>소리</span></div>
-        <div class="breath-badge" id="breath-badge" hidden><span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span><span id="breath-left" aria-hidden="true"></span></span><span class="breath-ref" id="breath-ref" hidden>참고용, 의료기기 아님</span></div>
+        <div class="breath-badge" id="breath-badge" hidden><span class="breath-rate" id="breath-rate"><span class="sr-only" id="breath-rate-sr"></span><span id="breath-rate-text"></span></span><span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span><span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span><span class="breath-ref" id="breath-ref" hidden>참고용, 의료기기 아님</span></div>
       </div>
       <div class="focus-hint" id="focus-hint" hidden></div>
       <div class="focus-mark" id="focus-mark" hidden></div>
@@ -87,6 +88,12 @@
       <svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
       <span id="guest-bar-text">녹화·영상통화·설정·상태는 관리자 암호가 필요합니다</span>
       <button type="button" id="guest-bar-btn">관리자로</button>
+    </div>
+
+    <!-- 손님일 때만: 진짜 전체 화면 끄기(이 기기에만 저장, 서버 설정은 그대로). 관리자는 설정 탭의 같은 칸 -->
+    <div class="guest-opt" id="guest-opt">
+      <label><input type="checkbox" id="real-full-guest"> 진짜 전체 화면</label>
+      <span>이 기기에만 적용됩니다. 전체 화면이 까맣게 나오거나 늘어나면 끄세요. <span class="real-full-note" role="status"></span></span>
     </div>
 
     <div class="timeline-wrap">
@@ -135,10 +142,10 @@
       </div>
       <p class="rot-status" role="status"><span id="rotation-auto"></span> <span id="rotation-note"></span></p>
       <div class="field">
-        <label for="real-full">진짜 전체 화면(시험용)</label>
+        <label for="real-full">진짜 전체 화면</label>
         <input type="checkbox" id="real-full">
       </div>
-      <p class="note">이 기기에만 적용됩니다. 켜면 돌린 영상(90°·270°)도 주소 표시줄 없는 전체 화면으로 보고, 팝업 화면으로 넘길 수 있습니다. 화면이 까맣게 되거나 늘어나면 끄세요. <span id="real-full-note" role="status"></span></p>
+      <p class="note">이 기기에만 적용됩니다. 돌린 영상(90°·270°)도 주소 표시줄 없는 전체 화면으로 보고, 팝업 화면으로 넘길 수 있습니다. 전체 화면이 까맣게 나오거나 늘어나면 끄세요. <span class="real-full-note" id="real-full-note" role="status"></span></p>
       <p class="note">고르는 즉시 저장되고 모든 스마트폰에 같이 적용됩니다(아래 저장 버튼은 쓰지 않음). 자동은 공기계 자세를 보고 똑바로 돌립니다. 공기계가 바닥에 눕혀져 자세를 알 수 없으면 직전 각도를 유지합니다. 맞지 않으면 각도를 직접 고르세요.</p>
       <p class="note">반전은 돌린 뒤 보이는 화면을 기준으로 좌우·상하를 뒤집습니다. 회전과 반전은 화면 표시만 바꾸며, 녹화 파일과 SmartThings(RTSP) 영상은 그대로입니다.</p>
       <div class="field">

@@ -69,7 +69,7 @@ const camSel = {
     breathView.clear();
     timeline.reset();
     renderEventList();
-    player.live();
+    liveWithView();
     pollState();
     if ($("tab-settings").classList.contains("on")) loadSettings();
   },
@@ -404,53 +404,94 @@ const livePause = {
     pipCtl.render();
   },
 };
-// ---------------- 진짜 전체 화면(시험용, 이 기기만) ----------------
-// 돌린 영상(90°·270°)을 CSS 로 돌리지 않고, RPi가 실시간 init 의 트랙 행렬(tkhd)에 회전·반전을 넣어 보낸다(/api/live?rot=&fh=&fv=,
-// live.orient_init). 브라우저가 행렬대로 돌려 그리므로(PC Chrome 159 확인: videoWidth/Height 가 바뀌고 PiP 창도 세로) 영상 틀 자체를
-// 진짜 전체 화면으로 열고 팝업 화면(PiP)으로도 똑바로 넘길 수 있다. 0.3.33 의 화면 덮기(주소 표시줄이 남음)를 대신할 후보.
+// ---------------- 진짜 전체 화면(이 기기만, 기본 켬) ----------------
+// 돌린 영상(90°·180°·270°, 반전)을 CSS 로 돌리지 않고, RPi가 실시간 init 의 트랙 행렬(tkhd)에 회전·반전을 넣어 보낸다(/api/live?rot=&fh=&fv=,
+// live.orient_init). 브라우저가 행렬대로 돌려 그리므로(PC Chrome 159, 스마트폰 팝업 화면, 갤럭시 탭 전체 화면 확인) 영상 틀 자체를
+// 진짜 전체 화면으로 열고 팝업 화면(PiP)으로도 똑바로 넘길 수 있다. 0.3.33 의 화면 덮기(주소 표시줄이 남음)를 대신한다(사용자 결정 0.3.38)
+// - 기본: 저장한 값이 없으면 켬(확인한 환경, NAT_SURE). 끄면 이 기기에 "0"을 저장한다. 손님도 보기 탭에서 끌 수 있다(서버 설정은 그대로)
+// - 회전 0°이고 반전이 없으면 rot 를 요청하지 않는다(전과 같은 연결·같은 화면)
 // - 한 대 실시간만. 격자·녹화 재생·통화는 지금 방식(CSS 회전) 그대로
-// - 같은 연결 안에서는 회전을 바꿀 수 없다(Chrome 은 새 init 의 회전을 따르지 않음). 회전·반전이 바뀌면 다시 연결한다
+// - 같은 연결 안에서는 회전을 바꿀 수 없다(Chrome 은 새 init 의 회전을 따르지 않음). 회전·반전이 바뀌면 다시 연결한다.
+//   회전 "자동"으로 바뀐 것(공기계 자세)은 NAT_SETTLE_MS 동안 그대로일 때만 다시 연결한다(자세가 흔들려도 자주 끊지 않게). 직접 고른 값은 바로
 // - RPi가 넣지 못하면(X-Homecam-Rot 없음) 그 연결은 지금 방식으로 보인다
 // - 좌표(초점·측정 영역·호흡 점)는 viewGeom 이 CSS 회전과 같은 값으로 바꿔 주므로 두 번 돌지 않는다
-// - 진짜 전체 화면에서 데이터는 오는데 프레임이 4초 넘게 멈추면 이번 페이지에서는 끄고 지금 방식(화면 덮기)으로 돌아온다(natWatch).
-//   화면에 그리는 단계(오버레이)에서만 까맣게 되는 것은 JS 로 알 수 없다(그때는 사용자가 끈다)
+// - 이번 페이지에서 지금 방식으로 돌아오는 때(broken)
+//   - "ignored": 90°·270°인데 videoWidth·videoHeight 가 돌리기 전 크기(X-Homecam-Size)와 같은 방향(브라우저가 행렬을 따르지 않음)
+//   - "stall": 진짜 전체 화면에서 데이터는 오는데 프레임이 4초 넘게 멈춤(natWatch)
+//   - 화면에 그리는 단계(오버레이)에서만 까맣게 되는 것, 180°·반전만 무시하는 것은 JS 로 알 수 없다(그때는 사용자가 끈다)
 const NAT_KEY = "homecam.realfull";
+const NAT_SETTLE_MS = 2000;
+// 확인한 환경: Chromium 계열(Chrome, 삼성 인터넷 등)이고 MediaSource 가 있음. 아이폰·아이패드(모든 브라우저가 WebKit, 영상 틀 전체 화면이 없고
+// ManagedMediaSource), 맥 사파리, 파이어폭스는 확인하지 못해 기본 끔(설정에서 켤 수는 있음)
+const NAT_SURE = (() => {
+  const ua = navigator.userAgent || "", brands = navigator.userAgentData && navigator.userAgentData.brands;
+  // brands 는 HTTPS 에서만 있고 비어 있을 수 있다(UA 바꾸기 등). 없거나 비면 UA 글자로 본다
+  const chromium = Array.isArray(brands) && brands.length ? brands.some((b) => /Chromium/.test(b.brand)) : /Chrome\/|SamsungBrowser\//.test(ua);
+  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return chromium && !apple && typeof window.MediaSource === "function";
+})();
 const nat = {
-  on: (() => { try { return localStorage.getItem(NAT_KEY) === "1"; } catch (_) { return false; } })(),
-  broken: false,   // 이번 페이지에서 프레임이 멈춰 지금 방식으로 돌아옴
-  act: null,       // { rot, fx, fy, gen }: 지금 실시간 연결이 행렬 회전으로 받는 값
+  sure: NAT_SURE,
+  on: (() => { try { const v = localStorage.getItem(NAT_KEY); return v === "1" || (v !== "0" && NAT_SURE); } catch (_) { return NAT_SURE; } })(),
+  broken: null,    // 이번 페이지에서 지금 방식으로 돌아온 까닭("ignored"·"stall")
+  act: null,       // { rot, fx, fy, gen, size }: 지금 실시간 연결이 행렬 회전으로 받는 값. size: 돌리기 전 [w, h]
   asked: null,     // 지금 연결을 요청할 때 고른 값(key). 바뀌면 다시 연결
+  pend: undefined, timer: 0,   // 자동 회전이 바뀌어 기다리는 key(NAT_SETTLE_MS)
   want() { return this.on && !this.broken; },
-  key() { return this.want() ? `${viewRot.rot},${viewRot.fx},${viewRot.fy}` : null; },
+  key() {
+    if (!this.want() || (viewRot.rot === 0 && viewRot.fx === 1 && viewRot.fy === 1)) return null;
+    return `${viewRot.rot},${viewRot.fx},${viewRot.fy}`;
+  },
   query() {
     this.asked = this.key();
     return this.asked ? `&rot=${viewRot.rot}&fh=${viewRot.fx < 0 ? 1 : 0}&fv=${viewRot.fy < 0 ? 1 : 0}` : "";
   },
   cur() { const a = this.act; return a && player.mode === "live" && a.gen === player.gen ? a : null; },
-  set(h, gen) {
+  set(h, gen, size) {
     const m = typeof h === "string" ? /^(0|90|180|270),([01]),([01])$/.exec(h) : null;
-    this.act = m ? { rot: +m[1], fx: m[2] === "1" ? -1 : 1, fy: m[3] === "1" ? -1 : 1, gen } : null;
+    const z = typeof size === "string" ? /^([1-9]\d{0,4}),([1-9]\d{0,4})$/.exec(size) : null;
+    this.act = m ? { rot: +m[1], fx: m[2] === "1" ? -1 : 1, fy: m[3] === "1" ? -1 : 1, gen, size: z ? [+z[1], +z[2]] : null } : null;
     this.render();
   },
   render() {
     playerEl.classList.toggle("nat-rot", !!this.cur());
     fitAll(); pipCtl.render();
   },
-  // 회전·반전·켜기가 바뀌면 연결 중인 실시간을 다시 붙인다
-  check() {
+  // 브라우저가 행렬 회전을 따랐는지(90°·270°만 알 수 있음): 영상 크기를 처음 알았을 때와 바뀔 때
+  verify() {
+    const a = this.cur(), vw = video.videoWidth, vh = video.videoHeight;
+    if (!a || !a.size || a.rot % 180 === 0 || a.size[0] === a.size[1] || !vw || !vh || vw === vh) return;
+    if ((vw > vh) !== (a.size[0] > a.size[1])) return;   // 가로·세로가 바뀌었다: 따랐다
+    this.fallback("ignored");
+  },
+  fallback(why) {
+    this.broken = why; this.act = null; this.note();
+    diag.add("realfull-fallback", { why, rot: viewRot.rot }); fullDiag.mark("nat-fallback");
+    this.render(); this.check(true);   // 지금 방식으로 다시 연결
+  },
+  wait(k) {
+    clearTimeout(this.timer); this.timer = 0; this.pend = k;
+    if (k !== undefined) this.timer = setTimeout(() => { this.pend = undefined; this.timer = 0; this.check(true); }, NAT_SETTLE_MS);
+  },
+  // 회전·반전·켜기가 바뀌면 연결 중인 실시간을 다시 붙인다. now: 기다리지 않음(직접 바꿈, 켜고 끔, 되돌아옴)
+  check(now) {
     pipCtl.render();
-    if (player.mode !== "live" || livePause.on || call.pc || !player.abort) return;
-    if (this.asked !== this.key()) player.live();
+    const k = this.key();
+    if (player.mode !== "live" || livePause.on || call.pc || !player.abort || this.asked === k) return this.wait(undefined);
+    if (now === true || viewRot.choice !== "auto") { this.wait(undefined); diag.add("realfull-reconnect", { from: this.asked, to: k }); return player.live(); }
+    if (this.pend !== k) this.wait(k);   // 자동 회전: 같은 값이 NAT_SETTLE_MS 동안 그대로면 다시 연결(매 상태마다 다시 재지 않음)
   },
   setOn(on) {
-    this.on = on; this.broken = false;
-    try { on ? localStorage.setItem(NAT_KEY, "1") : localStorage.removeItem(NAT_KEY); } catch (_) { /* 이 화면만 */ }
+    this.on = on; this.broken = null;
+    try { localStorage.setItem(NAT_KEY, on ? "1" : "0"); } catch (_) { /* 이 화면만 */ }
+    for (const id of ["real-full", "real-full-guest"]) { const el = document.getElementById(id); if (el) el.checked = on; }
     diag.add("realfull", { on });
-    this.note(); this.check();
+    this.note(); this.check(true);
   },
   note() {
-    const n = document.getElementById("real-full-note");
-    if (n) n.textContent = this.broken ? "전체 화면에서 영상이 멈춰 이번에는 지금 방식으로 돌아왔습니다(새로 고침하면 다시 시도)" : "";
+    const t = this.broken === "stall" ? "전체 화면에서 영상이 멈춰 이번에는 지금 방식으로 돌아왔습니다(새로 고침하면 다시 시도)"
+      : this.broken === "ignored" ? "이 브라우저는 영상 회전 정보를 따르지 않아 이번에는 지금 방식으로 보입니다(새로 고침하면 다시 시도)" : "";
+    for (const n of document.querySelectorAll(".real-full-note")) n.textContent = t;
   },
 };
 // 데이터는 오는데 프레임이 멈추면(진짜 전체 화면 + 행렬 회전) 지금 방식으로 돌아온다
@@ -480,12 +521,10 @@ const natWatch = {
   },
   async fallback() {
     clearInterval(this.timer); this.timer = null;
-    nat.broken = true; nat.note();
-    diag.add("realfull-fallback", { rot: viewRot.rot }); fullDiag.mark("nat-fallback");
     const ex = document.exitFullscreen || document.webkitExitFullscreen;
     try { if (ex) await ex.call(document); } catch (_) { /* 이미 나옴 */ }
+    nat.fallback("stall");   // 지금 방식으로 다시 연결
     if (viewRot.side && !bigView.isFull()) bigView.enterPseudo();
-    nat.check();   // 지금 방식으로 다시 연결
   },
 };
 // 팝업 화면(PiP, 화면 속 화면). 똑바로 나올 때만 버튼을 보인다: 행렬 회전을 받는 중이거나 돌리지도 뒤집지도 않은 영상.
@@ -581,7 +620,7 @@ const player = {
       return this.scheduleRetry(j.error || "실시간 영상에 연결할 수 없습니다");
     }
     const mime = r.headers.get("X-Homecam-Mime") || "";
-    nat.set(r.headers.get("X-Homecam-Rot"), gen);
+    nat.set(r.headers.get("X-Homecam-Rot"), gen, r.headers.get("X-Homecam-Size"));
     if (nat.asked) diag.add("realfull-live", { asked: nat.asked, got: r.headers.get("X-Homecam-Rot") });
     const supported = MS.isTypeSupported(mime);
     diag.info.mime = mime; diag.info.mse = MS === window.MediaSource ? "MediaSource" : "ManagedMediaSource";
@@ -2404,13 +2443,18 @@ function watchMismatchAfterSave() {
 }
 const SAVE_HINT = "공기계 설정은 저장을 눌러야 적용됩니다. 맨 아래 화면 카드는 고르면 바로 적용됩니다";
 // 공기계 설정과 다른 칸만 모은다(IFC-07: 바뀐 필드와 읽은 때의 version 만 보낸다)
+function canonJson(v) {
+  return JSON.stringify(v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+}
 function settingsChanges() {
   const out = {};
   const form = $("settings-form");
   for (const el of form.querySelectorAll("[data-path]")) {
     const k = el.dataset.kind;
-    const v = k === "bool" ? el.checked : k === "boolneg" ? !el.checked : k === "num" ? Number(el.value) : el.value;
-    const changed = v !== settingsData[el.dataset.path];
+    const v = k === "bool" ? el.checked : k === "boolneg" ? !el.checked : k === "num" ? Number(el.value)
+      : k === "json" ? JSON.parse(el.value || "null") : el.value;
+    // json(breath_tune): 객체는 키 순서와 관계없이 같은 값이면 같다고 본다
+    const changed = k === "json" ? canonJson(v) !== canonJson(settingsData[el.dataset.path] ?? null) : v !== settingsData[el.dataset.path];
     if (changed) out[el.dataset.path] = v;
     el.closest(".field")?.classList.toggle("changed", changed);
   }
@@ -2454,6 +2498,165 @@ const nightForm = {
     this.bad = !(JSON.parse(nu.value)[0] > ctx.nightOn);
     const warn = $("night-order");
     if (warn) warn.hidden = !this.bad;
+  },
+};
+// ---------------- 호흡 측정 시험 설정(IFC-07 breath_tune, 관리자만) ----------------
+// breath_tune: null(모두 기본) 또는 바꾼 값만 담은 객체. 기본값과 다른 값이 하나라도 있으면 호흡 메시지에 tuned: true.
+// 종류·기본값·범위·빠른 선택은 공기계가 GET /config 의 breath_tune_spec(읽기 전용)으로 알려 준다(앱 담당 계약 2027-01-01).
+// 웹에는 이름·설명·칸의 증가 단위만 둔다. 웹이 모르는 키, spec 에 없는 키의 칸은 숨긴다
+const TUNE = [
+  { k: "points", name: "점 개수", desc: "숨을 찾으려고 따라가는 점의 수", step: 10 },
+  { k: "move_px", name: "움직임으로 보는 크기", desc: "점 하나가 이만큼(px) 넘게 움직이면 숨이 아니라 몸의 움직임으로 봄", step: 0.1 },
+  { k: "move_share", name: "움직임으로 보는 점의 비율", desc: "이 비율 넘게 점이 움직이면 측정을 멈춤", step: 0.01 },
+  { k: "window_min_s", name: "모으는 시간(최소)", desc: "숫자를 내기 전에 모으는 가장 짧은 시간(초)", step: 1 },
+  { k: "window_max_s", name: "모으는 시간(최대)", desc: "한 번에 보는 가장 긴 시간(초)", step: 1 },
+  { k: "min_amp_px", name: "숨으로 보는 최소 크기", desc: "오르내림이 이보다(px) 작으면 숨으로 보지 않음", step: 0.01 },
+  { k: "min_ratio", name: "같이 움직이는 점의 비율", desc: "같은 박자로 오르내리는 점이 이 비율 이상이어야 함", step: 0.05 },
+  { k: "min_autocorr", name: "규칙성", desc: "오르내림이 일정하게 되풀이되는 정도(0~1). 높을수록 엄격", step: 0.05 },
+  { k: "ref_min_share", name: "기준 점의 비율", desc: "흔들림 기준으로 쓰는 둘레의 점이 이 비율 이상 남아야 함", step: 0.05 },
+  { k: "calm_s", name: "움직인 뒤 기다림", desc: "움직임이 멈춘 뒤 다시 재기까지 기다리는 시간(초)", step: 0.5 },
+  { k: "confirm", name: "연속 확인 횟수", desc: "같은 결과가 이만큼 이어져야 숫자를 냄", step: 1 },
+  { k: "bpm_min", name: "호흡수 범위(최소)", desc: "이보다 느린 결과는 숫자로 내지 않음(회/분)", step: 1 },
+  { k: "bpm_max", name: "호흡수 범위(최대)", desc: "이보다 빠른 결과는 숫자로 내지 않음(회/분)", step: 1 },
+  { k: "join", name: "짧은 움직임 이어 재기", desc: "잠깐 움직인 뒤 처음부터 다시 모으지 않고 앞 측정에 이어 붙임", step: null },
+];
+// 빠른 선택 버튼과 spec.presets 의 이름. 값이 없으면(빈 객체 등) 버튼은 눌리지 않는다("값 준비 중")
+const TUNE_PRESETS = [["큰 숨", "big_breath"], ["작은 숨", "small_breath"]];
+const TUNE_WARN = "기준을 느슨하게 하면 빈 침대에서도 숫자가 나올 수 있습니다";
+const TUNE_SLOW_BPM = 12;   // bpm_min 을 이보다 낮추면 느린 흔들림도 숫자가 될 수 있다고 그 칸에 알린다
+const TUNE_SLOW_WARN = "12보다 낮추면 숨이 아닌 느린 흔들림도 숫자가 될 수 있습니다";
+const TUNE_CYCLES_WARN = "모으는 시간이 짧아 숨이 두 번도 들어가지 않습니다. 모으는 시간이나 최소 호흡수를 올려 주세요";
+const tuneNum = (v) => (Number.isInteger(v) ? String(v) : String(+v.toFixed(4)));
+// spec 의 키 하나를 칸 정보로. 형식이 틀리면 null(그 칸은 숨김)
+function tuneKeySpec(e) {
+  if (!e || typeof e !== "object") return null;
+  const fin = (v) => typeof v === "number" && Number.isFinite(v);
+  if (e.type === "bool") return typeof e.default === "boolean" ? { bool: true, def: e.default } : null;
+  if (e.type !== "int" && e.type !== "float") return null;
+  if (!fin(e.default) || !fin(e.min) || !fin(e.max) || e.min > e.max) return null;
+  return { int: e.type === "int", def: e.default, min: e.min, max: e.max };
+}
+// 웹이 아는 키 가운데 spec 에 맞는 형식으로 있는 것만, 이름·설명과 합쳐서. spec 자체가 틀리면 null(앱 업데이트 안내)
+function tuneRows(spec) {
+  if (!spec || typeof spec !== "object" || !spec.keys || typeof spec.keys !== "object" || Array.isArray(spec.keys)) return null;
+  const out = [];
+  for (const t of TUNE) {
+    const k = Object.prototype.hasOwnProperty.call(spec.keys, t.k) ? tuneKeySpec(spec.keys[t.k]) : null;
+    if (k) out.push({ ...t, ...k });
+  }
+  return out;
+}
+const tuneForm = {
+  bad: "",
+  rows: [], el: null, keep: {}, defs: {},
+  // 설정 탭 호흡 묶음 아래(접힘). saved: 공기계의 지금 값(null 또는 객체), spec: breath_tune_spec, list: tuneRows(spec)
+  build(fs, saved, spec, list) {
+    const box = document.createElement("details"); box.className = "tune"; box.id = "breath-tune";
+    const sum = document.createElement("summary"); sum.className = "field";
+    const title = document.createElement("span"); title.textContent = "호흡 측정 시험 설정";
+    const count = document.createElement("span"); count.className = "tune-count"; count.id = "tune-count";
+    const hid = Object.assign(document.createElement("input"), { type: "hidden" });
+    hid.dataset.path = "breath_tune"; hid.dataset.kind = "json"; hid.id = "tune-value";
+    sum.append(title, count, hid);
+    const warn = document.createElement("p"); warn.className = "note warn"; warn.textContent = TUNE_WARN;
+    const what = document.createElement("p"); what.className = "note";
+    what.textContent = "시험할 때만 바꾸세요. 기본값과 다른 값이 있으면 숫자 옆에 \"시험 설정\"이 붙습니다. 빈 칸은 앱 기본값입니다";
+    const btns = document.createElement("div"); btns.className = "tune-btns";
+    const presets = spec.presets && typeof spec.presets === "object" ? spec.presets : {};
+    const shown = new Set(list.map((t) => t.k));
+    for (const [name, key] of [["기본", null], ...TUNE_PRESETS]) {
+      let vals = key === null ? {} : presets[key];
+      // 빠른 선택 값: 보이는 칸의 키만. 값이 없거나 비었으면 "값 준비 중"
+      vals = vals && typeof vals === "object" && !Array.isArray(vals)
+        ? Object.fromEntries(Object.entries(vals).filter(([k]) => shown.has(k))) : null;
+      if (key !== null && vals && !Object.keys(vals).length) vals = null;
+      const b = Object.assign(document.createElement("button"), { type: "button", textContent: name });
+      b.disabled = vals === null; b.dataset.preset = key || "default";
+      if (vals === null) b.title = "값 준비 중";
+      b.addEventListener("click", () => this.fill(vals));
+      btns.append(b);
+    }
+    const reset = Object.assign(document.createElement("button"), { type: "button", textContent: "모두 기본값으로", id: "tune-reset" });
+    reset.addEventListener("click", () => this.fill({}));
+    btns.append(reset);
+    box.append(sum, warn, what, btns);
+    this.rows = [];
+    const cur = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    // 칸이 없는(웹이 모름·spec 형식이 틀림) 저장 값은 보이지 않게 그대로 둔다(저장해도 빠지지 않게)
+    this.keep = Object.fromEntries(Object.entries(cur).filter(([k]) => !shown.has(k)));
+    this.defs = Object.fromEntries(list.map((t) => [t.k, t.def]));
+    for (const t of list) {
+      const row = document.createElement("label"); row.className = "field tune-row"; row.dataset.key = t.k;
+      const span = document.createElement("span"), b = document.createElement("b"), sm = document.createElement("small");
+      b.textContent = t.name;
+      const def = t.bool ? (t.def ? "켬" : "끔") : tuneNum(t.def);
+      sm.textContent = `${t.desc} · 기본 ${def}${t.bool ? "" : ` · 범위 ${tuneNum(t.min)}~${tuneNum(t.max)}`}`;
+      span.append(b, sm);
+      let hint = null;
+      if (t.k === "bpm_min") {   // 느린 흔들림 안내: 12보다 낮출 때만
+        hint = document.createElement("small"); hint.className = "tune-hint"; hint.textContent = TUNE_SLOW_WARN; hint.hidden = true;
+        span.append(hint);
+      }
+      let input;
+      if (t.bool) {
+        input = document.createElement("select");
+        for (const [v, text] of [["", "기본"], ["true", "켬"], ["false", "끔"]]) input.append(new Option(text, v));
+        input.value = typeof cur[t.k] === "boolean" ? String(cur[t.k]) : "";
+      } else {
+        input = Object.assign(document.createElement("input"), { type: "number", min: t.min, max: t.max, step: t.step || "any",
+          placeholder: tuneNum(t.def), inputMode: "decimal" });
+        input.value = typeof cur[t.k] === "number" ? tuneNum(cur[t.k]) : "";
+      }
+      input.setAttribute("aria-label", t.name);
+      input.addEventListener("input", () => this.update());
+      input.addEventListener("change", () => this.update());
+      row.append(span, input); box.append(row);
+      this.rows.push({ t, input, row, hint });
+    }
+    const bad = document.createElement("p"); bad.className = "note warn"; bad.id = "tune-bad"; bad.hidden = true;
+    box.append(bad);
+    fs.append(box);
+    this.el = { hid, count, bad };   // 아직 문서에 붙기 전이라 id 로 찾지 않는다
+    this.update();
+  },
+  fill(vals) {
+    for (const { t, input } of this.rows) {
+      const v = vals[t.k];
+      input.value = v === undefined ? "" : t.bool ? String(v) : tuneNum(v);
+    }
+    this.update(); updateSaveBar();
+  },
+  // 칸 → 보낼 값(바꾼 값만 + 칸 없는 저장 값, 하나도 없으면 null). 범위·순서가 틀리면 msg. 순서는 기본값과 합친 실제 값으로 본다
+  value() {
+    const out = { ...this.keep }, bad = [];
+    for (const { t, input } of this.rows) {
+      if (input.value === "") continue;
+      if (t.bool) { out[t.k] = input.value === "true"; continue; }
+      const v = Number(input.value);
+      if (!Number.isFinite(v) || v < t.min || v > t.max || (t.int && !Number.isInteger(v))) { bad.push(t.name); continue; }
+      out[t.k] = v;
+    }
+    const pick = (k) => (typeof out[k] === "number" ? out[k] : typeof this.defs[k] === "number" ? this.defs[k] : null);
+    let msg = bad.length ? `범위를 벗어난 값: ${bad.join(", ")}` : "";
+    const wmin = pick("window_min_s"), wmax = pick("window_max_s"), bmin = pick("bpm_min"), bmax = pick("bpm_max");
+    if (!msg && wmin !== null && wmax !== null && wmin > wmax) msg = "모으는 시간은 최소가 최대보다 길 수 없습니다";
+    if (!msg && bmin !== null && bmax !== null && bmin >= bmax) msg = "호흡수 범위는 최소가 최대보다 작아야 합니다";
+    if (!msg && wmin !== null && bmin !== null && wmin * bmin / 60 < 2) msg = TUNE_CYCLES_WARN;
+    return { obj: Object.keys(out).length ? out : null, msg };
+  },
+  update() {
+    const { hid, count, bad: badEl } = this.el || {};
+    if (!hid) { this.bad = ""; return; }
+    const { obj, msg } = this.value();
+    hid.value = JSON.stringify(obj);
+    this.bad = msg;
+    let n = 0;
+    for (const { input, row, hint } of this.rows) {
+      const on = input.value !== ""; row.classList.toggle("tune-set", on); if (on) n++;
+      if (hint) hint.hidden = !(on && Number(input.value) < TUNE_SLOW_BPM);
+    }
+    setText(count, n ? `바꾼 값 ${n}개` : "모두 기본");
+    badEl.hidden = !msg; setText(badEl, msg);
   },
 };
 // 설정 탭 야간 모드 묶음 위: 공기계가 잰 밝기(1초마다 /api/state 로 갱신. 공기계는 10초마다 알린다)
@@ -2609,6 +2812,15 @@ async function loadSettings() {
         const p = document.createElement("p"); p.className = warn ? "note warn breath-warn" : "note"; p.textContent = text;
         fs.append(p);
       }
+      // 시험 설정(접힘). breath_tune 을 모르는 앱이면 칸 대신 앱 업데이트 안내.
+      // breath_tune 은 있는데 spec 이 없거나 틀리면 같은 안내(기본값·범위를 모름). spec 은 읽기 전용이라 저장할 때 보내지 않는다
+      const tuneList = settingsData.breath_tune !== undefined ? tuneRows(settingsData.breath_tune_spec) : null;
+      if (tuneList) tuneForm.build(fs, settingsData.breath_tune, settingsData.breath_tune_spec, tuneList);
+      else {
+        tuneForm.rows = []; tuneForm.el = null; tuneForm.keep = {}; tuneForm.defs = {};
+        const p = document.createElement("p"); p.className = "note"; p.id = "tune-old";
+        p.textContent = "호흡 측정 시험 설정은 공기계 앱을 업데이트해야 쓸 수 있습니다"; fs.append(p);
+      }
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }
@@ -2629,6 +2841,7 @@ $("settings-save").addEventListener("click", async () => {
   const out = { version: settingsData.version, ...settingsChanges() };
   if (Object.keys(out).length === 1) return updateSaveBar();
   if (nightForm.bad) return updateSaveBar("야간 모드: 끄는 밝기를 켜는 밝기보다 크게 고른 뒤 저장하세요");
+  if ("breath_tune" in out && tuneForm.bad) return updateSaveBar(`호흡 측정 시험 설정: ${tuneForm.bad}`);
   updateSaveBar("저장 중…"); $("settings-save").disabled = true;
   const restart = ["lens_id", "hq_width", "hq_height", "lq_width", "lq_height", "fps", "hq_bitrate", "lq_bitrate"].some((k) => k in out);
   try {
@@ -2850,7 +3063,7 @@ const fullDiag = {
       for (const k of evs) window.removeEventListener(k, on);
       for (const k of vevs) video.removeEventListener(k, vmark);
       const head = { stage: "full", end: why, mode: bigView.via || "none", trial: fullMode.name,
-        realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off", ua: navigator.userAgent.slice(0, 200),
+        realfull: nat.on ? (nat.broken ? `fallback-${nat.broken}` : nat.cur() ? "matrix" : "css") : "off", sure: nat.sure, ua: navigator.userAgent.slice(0, 200),
         dpr: window.devicePixelRatio, rvfc: typeof video.requestVideoFrameCallback === "function",
         canvas: { draws: canvasView.draws, total: canvasView.total, rv: canvasView.rv, hides: canvasView.hides, broken: canvasView.broken },
         s: smp, m: this.marks };
@@ -2877,7 +3090,7 @@ const viewRot = {
   rot: 0, side: false, applied: false, choice: "auto", fx: 1, fy: 1, flipH: false, flipV: false,
   apply(v) {
     if (!v) return;
-    queueMicrotask(() => nat.check());   // 진짜 전체 화면(시험용): 회전·반전이 바뀌면 다시 연결
+    queueMicrotask(() => nat.check());   // 진짜 전체 화면: 회전·반전이 바뀌면 다시 연결(자동 회전은 잠깐 기다림)
     const sel = $("rotation");
     this.choice = v.rotation;
     if (document.activeElement !== sel) sel.value = String(v.rotation);
@@ -2918,6 +3131,7 @@ async function putView(body, undo) {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     viewRot.apply(j);
+    nat.check(true);   // 직접 바꿈: 진짜 전체 화면이면 기다리지 않고 다시 연결
     note.textContent = "✓ 저장했습니다";
     clearTimeout(viewRot.noteTimer);
     viewRot.noteTimer = setTimeout(() => { note.textContent = ""; }, 4000);
@@ -3242,7 +3456,27 @@ function breathNiceGain(v) {   // v 이하의 가장 큰 1·2·5×10^k(1~BREATH_
   return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * p;
 }
 // 왼쪽 위 배지 문구. 초록색·안심 문구는 쓰지 않는다
-const BREATH_TEXT = { WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
+// 지난 시간(서버 breath.since): 마지막 측정(measured) 또는 마지막 영역 안 움직임(moved) 중 더 최근 것. 무엇이 기준인지 이름을 붙인다.
+// ago_ms 는 서버가 상태를 만든 때까지, extraMs 는 그 뒤 이 화면에서 지난 시간. 기록이 없으면(서버·앱 다시 시작 등) 빈 글자
+function breathAgo(s, extraMs) {
+  if (!s || (s.kind !== "measured" && s.kind !== "moved") || typeof s.ago_ms !== "number" || !(s.ago_ms >= 0)) return "";
+  return `${s.kind === "measured" ? "마지막 측정" : "마지막 움직임"} ${agoText(s.ago_ms + Math.max(0, extraMs || 0))} 전`;
+}
+// 지난 시간 글자: 60초 전까지 "40초", 60분 전까지 "3분", 그 뒤 "1시간 5분"(분이 0이면 "1시간")
+function agoText(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  if (sec < 60) return `${sec}초`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}분`;
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return m ? `${h}시간 ${m}분` : `${h}시간`;
+}
+// 지난 호흡수(서버 breath.last, 사용자 결정 2027-01-01): 측정 중이 아닐 때 마지막으로 잰 숫자를 회색으로, 잰 시점을 꼭 붙여서.
+// 시점은 늘 마지막 측정부터 센다(움직임으로 0이 되지 않음). 새 상태가 오지 않아도 화면에서 계속 늘어난다. 값이 틀리면 보이지 않는다
+function breathLast(l, extraMs) {
+  if (!l || typeof l.bpm !== "number" || !isFinite(l.bpm) || typeof l.ago_ms !== "number" || !(l.ago_ms >= 0)) return null;
+  return { text: `호흡 추정 ${Math.round(l.bpm)}회/분 (${agoText(l.ago_ms + Math.max(0, extraMs || 0))} 전)`, tuned: l.tuned === true };
+}
+const BREATH_TEXT = { MEASURING: "호흡 측정 중", WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
 // NO_SIGNAL 까닭별 문구. 목록에 없는 reason 은 위 기본 문구(원문은 화면에 내지 않음)
 // 줌·렌즈를 바꿔 측정 영역을 옮기지 못했을 때(서버 roi_follow.redraw, 관리자만). 서버는 영역을 비워 둔다(화면 전체에서 고름)
@@ -3274,7 +3508,7 @@ const breathView = {
   cur() {
     const b = this.b;
     if (!b || b.state === "OFF" || this.sel !== camSel.id || player.mode !== "live" || livePause.on) return null;   // 정지 중: 옛 화면 위에 남기지 않음
-    if (b.state === "OFFLINE" || (b.age_ms || 0) + (performance.now() - this.at) > BREATH_STALE_MS) return { state: "OFFLINE" };
+    if (b.state === "OFFLINE" || (b.age_ms || 0) + (performance.now() - this.at) > BREATH_STALE_MS) return { state: "OFFLINE", since: b.since };
     return b;
   },
   tick() {
@@ -3304,19 +3538,33 @@ const breathView = {
     // 왼쪽 위 배지: 숫자는 MEASURING 일 때만. 숫자가 있으면 "참고용, 의료기기 아님"을 바로 아래에 늘 보인다
     const num = !!c && c.state === "MEASURING" && typeof c.bpm === "number";
     $("breath-badge").hidden = !c;
-    $("breath-ref").hidden = !num;
+    $("breath-ref").hidden = !c;   // "참고용, 의료기기 아님"은 배지가 있으면 늘
     const why = c && c.state === "NO_SIGNAL" && Object.prototype.hasOwnProperty.call(BREATH_NO_SIGNAL, c.reason) ? BREATH_NO_SIGNAL[c.reason] : null;
+    // 첫 줄: 호흡수. 측정 중이면 지금 값, 아니면 지난 값을 회색·작게 잰 시점과 함께(화면 읽기에는 "지난 값"), 잰 값이 없으면 "— 회/분"
+    const extra = performance.now() - this.at;
+    const old = c && !num ? breathLast(c.last, extra) : null;
+    const rate = num ? `호흡 추정 ${Math.round(c.bpm)}회/분` : old ? old.text : "호흡 추정 — 회/분";
+    // 시험 설정(breath_tune)으로 잰 숫자면 "시험 설정"을 둘째 줄에(지난 값이면 그 값을 잰 때의 것. 손님 화면도 같음). "참고용"은 늘
+    const tuned = num ? c.tuned === true : !!old && old.tuned;
+    // 둘째 줄: 상태(+ 준비 남은 시간) + 숫자가 없을 때 지난 시간(서버가 받은 시각 기준. 끊김이면 끊김 문구가 먼저).
+    // 첫 줄에 지난 값이 있으면 "마지막 측정"은 겹치므로 빼고 "마지막 움직임"만.
     // 준비 남은 시간: 받은 값에서 그 뒤 지난 시간을 빼 1초마다 줄인다(새 이벤트가 오면 그 값에 맞춤, 다시 시작하면 늘어남).
     // 0이 되었거나 reason 이 confirming 이면 "호흡 신호 확인 중". 결과를 약속하는 문구는 쓰지 않는다.
-    // 초는 aria-hidden 칸에 따로 두어 화면 읽기 프로그램은 상태가 바뀔 때만 읽는다
-    let main = num ? `호흡 추정 ${Math.round(c.bpm)}회/분 · 참고용` : why || (c && BREATH_TEXT[c.state]) || "", left = "";
+    // 초·지난 시간은 aria-hidden 칸에 따로 두어 화면 읽기 프로그램은 상태가 바뀔 때만 읽는다
+    let main = num ? BREATH_TEXT.MEASURING : why || (c && BREATH_TEXT[c.state]) || "", left = "";
     if (c && c.state === "WARMUP") {
       const rest = typeof c.warmup_left_s === "number"
         ? Math.ceil(c.warmup_left_s - ((c.age_ms || 0) + (performance.now() - this.at)) / 1000) : null;
       if (c.reason === "confirming" || (rest !== null && rest <= 0)) main = "호흡 신호 확인 중";
       else if (rest !== null) left = ` · 약 ${rest}초`;
     }
-    if (c) { setText($("breath-text"), main); setText($("breath-left"), left); }
+    const ago = c && !num && !(old && c.since?.kind === "measured") ? breathAgo(c.since, extra) : "";
+    if (c) {
+      setText($("breath-rate-text"), rate); setText($("breath-rate-sr"), old ? "지난 값: " : "");
+      $("breath-rate").classList.toggle("old", !!old);
+      setText($("breath-text"), main); setText($("breath-left"), left); setText($("breath-ago"), ago ? ` · ${ago}` : "");
+      setText($("breath-note"), ` · 참고용${tuned ? " · 시험 설정" : ""}`);
+    }
     // 움직이는 그림(그리는 중, 측정 중의 궤적·화살표)만 매 프레임 그린다. 영역·제자리 점은 이 tick(0.25초)마다 한 번
     const moving = !!c && c.state === "MEASURING" && (!!c.tracks || (Array.isArray(c.vectors) && c.vectors.length > 0));
     this.anim = !!c && (!!this.drawing || (this.show && moving));
@@ -3963,9 +4211,12 @@ for (const v of [video, $("call-remote")]) {
 }
 for (const ev of ["fullscreenchange", "webkitfullscreenchange", "orientationchange"]) window.addEventListener(ev, () => requestAnimationFrame(fitAll));
 
-// 진짜 전체 화면(시험용)·팝업 화면(PiP)
-$("real-full").checked = nat.on;
-$("real-full").addEventListener("change", (e) => nat.setOn(e.target.checked));
+// 진짜 전체 화면(설정 탭, 손님은 보기 탭)·팝업 화면(PiP)
+for (const id of ["real-full", "real-full-guest"]) {
+  $(id).checked = nat.on;
+  $(id).addEventListener("change", (e) => nat.setOn(e.target.checked));
+}
+video.addEventListener("loadedmetadata", () => nat.verify()); video.addEventListener("resize", () => nat.verify());
 $("btn-pip").addEventListener("click", (e) => { e.stopPropagation(); pipCtl.toggle(); });
 $("btn-pip").addEventListener("dblclick", (e) => e.stopPropagation());
 video.addEventListener("enterpictureinpicture", () => {
@@ -3990,7 +4241,19 @@ nat.note();
 // ---------------- 시작 ----------------
 // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.
 // 격자를 기억하고 있으면 한 대 실시간을 붙이지 않고, 상태를 읽은 뒤 grid.sync 가 격자나 한 대 실시간을 연다
-if (grid.want()) grid.pending = true; else player.live();
+// 진짜 전체 화면이면 회전이 연결에 들어가므로 보기 설정(회전)을 먼저 읽고 붙인다. 읽기 전에 붙이면 돌린 영상은 곧 다시 연결해야 한다.
+// 0.8초 넘게 걸리면 기다리지 않는다(첫 화면이 가장 급함. 늦게 오면 nat.check 가 다시 붙인다)
+async function liveWithView() {
+  if (nat.want()) {
+    const want = camSel.id;
+    const j = await Promise.race([apiJson("/api/view").catch(() => null), new Promise((r) => setTimeout(() => r(null), 800))]);
+    if (camSel.id !== want) return;   // 그사이 다른 공기계를 고름(그쪽 호출이 붙인다)
+    if (call.pc || grid.on) return;   // 그사이 통화나 격자를 시작함
+    if (j) viewRot.apply(j);
+  }
+  player.live();
+}
+if (grid.want()) grid.pending = true; else liveWithView();
 timeline.ensure();
 timeline.draw();
 pollState();

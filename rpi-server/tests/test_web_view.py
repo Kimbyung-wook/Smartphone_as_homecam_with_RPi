@@ -664,7 +664,7 @@ class BreathHiresSettingTest(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "node 가 없음")
 class RealFullGeomTest(unittest.TestCase):
-    """진짜 전체 화면(시험용): 행렬 회전이면 video 상자·videoWidth/Height 가 이미 돌린 값이다. viewGeom 이 그것을 CSS 회전 모형으로
+    """진짜 전체 화면: 행렬 회전이면 video 상자·videoWidth/Height 가 이미 돌린 값이다. viewGeom 이 그것을 CSS 회전 모형으로
     바꿔 초점·측정 영역·호흡 점이 CSS 회전 때와 같은 화면 점에 오는지(회전 4 × 반전 4 × 점)"""
 
     def test_same_points_as_css(self):
@@ -721,7 +721,7 @@ const run = (cases) => cases.map((steps) => {
 
 
 class RealFullRulesTest(unittest.TestCase):
-    """진짜 전체 화면(시험용)·PiP 규칙: 기본 꺼짐(이 기기만), 켰을 때만 행렬 회전을 요청, 그 연결에만 적용.
+    """진짜 전체 화면·PiP 규칙: 기본 켬(확인한 환경, 이 기기만), 켰을 때만 행렬 회전을 요청, 그 연결에만 적용.
     PiP 는 똑바로 나올 때만, PiP 중에는 가려져도 끊지 않는다"""
 
     def test_rules(self):
@@ -729,12 +729,12 @@ class RealFullRulesTest(unittest.TestCase):
         css = (WEB / "style.css").read_text(encoding="utf-8")
         html = (WEB / "index.html").read_text(encoding="utf-8")
         nat = re.search(r"^const nat = \{.*?^\};", s, re.S | re.M).group(0)
-        self.assertIn('localStorage.getItem(NAT_KEY) === "1"', nat)                     # 기본 꺼짐, 이 기기만
+        self.assertIn('return v === "1" || (v !== "0" && NAT_SURE);', nat)              # 기본 켬(확인한 환경), 이 기기만
         self.assertIn("want() { return this.on && !this.broken; }", nat)
         self.assertIn('return this.asked ? `&rot=', nat)                                 # 켰을 때만 요청
         self.assertIn('a.gen === player.gen', nat)                                       # 그 연결에만
         self.assertIn("/api/live?q=${this.liveQ}${nat.query()}", s)
-        self.assertIn('nat.set(r.headers.get("X-Homecam-Rot"), gen);', s)
+        self.assertIn('nat.set(r.headers.get("X-Homecam-Rot"), gen, r.headers.get("X-Homecam-Size"));', s)
         self.assertNotIn("nat.query()", re.search(r"^class LiveCell|^const grid = \{.*?^\};", s, re.S | re.M).group(0))
         self.assertIn("fitVideo(playerEl, video, nat.cur() ? 0 : viewRot.rot)", s)       # CSS 회전 없이 상자 맞춤
         self.assertIn("fullMode.canvas && !nat.cur();", s)                               # canvas 를 쓰지 않음
@@ -749,10 +749,284 @@ class RealFullRulesTest(unittest.TestCase):
         self.assertIn("if (bigView.isReal()) setTimeout(cut, HIDE_WAIT_MS); else cut();", s)
         self.assertIn("if (!(pipCtl.inPip() && player.abort)) player.live();", s)
         self.assertIn('diag.add("pip-enter"', s); self.assertIn('diag.add("pip-leave"', s)
-        self.assertIn('realfull: nat.on ? (nat.broken ? "fallback" : nat.cur() ? "matrix" : "css") : "off"', s)
+        self.assertIn('realfull: nat.on ? (nat.broken ? `fallback-${nat.broken}` : nat.cur() ? "matrix" : "css") : "off"', s)
         self.assertIn('id="real-full"', html); self.assertIn('id="btn-pip"', html)
+        # 이름에 "시험용"이 없고, 손님도 보기 탭에서 끈다(이 기기만). 관리자 칸과 같은 값
+        self.assertIn('<label for="real-full">진짜 전체 화면</label>', html)
+        self.assertNotIn("진짜 전체 화면(시험용)", html + s + css)
+        self.assertIn('id="real-full-guest"', html)
+        self.assertIn("body.guest .guest-opt { display: flex; }", css)
+        self.assertIn('for (const id of ["real-full", "real-full-guest"])', s)
+        self.assertIn('localStorage.setItem(NAT_KEY, on ? "1" : "0")', nat)              # 끄면 "0"(다음에도 끔)
+        # 격자 보기에는 rot 요청이 없다(LiveCell). 통화 중에는 다시 연결하지 않는다
+        self.assertIn("call.pc", re.search(r"^  check\(now\) \{.*?^  \},", nat, re.S | re.M).group(0))
         self.assertRegex(html, r'id="btn-pip"[^>]*hidden')
 
+
+
+def nat_factory():
+    """app.js 의 NAT_KEY ~ nat 를 그대로 꺼내, 기기(UA·저장값)와 화면 상태를 바꿔 가며 만드는 node 함수."""
+    s = app_src()
+    src = re.search(r"^const NAT_KEY = .*?^const nat = \{.*?^\};\n", s, re.S | re.M).group(0)
+    return """
+function make(env) {
+  const navigator = env.nav, window = { MediaSource: env.mse ? function () {} : undefined };
+  const store = {}; if (env.saved != null) store["homecam.realfull"] = env.saved;
+  const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+  const timers = []; let now = 0;
+  const setTimeout = (f, ms) => { timers.push({ f, at: now + ms, id: timers.length + 1 }); return timers.length; };
+  const clearTimeout = (id) => { const t = timers.find((x) => x.id === id); if (t) t.f = null; };
+  const advance = (ms) => { const end = now + ms; for (;;) { const t = timers.filter((x) => x.f && x.at <= end).sort((a, b) => a.at - b.at)[0];
+    if (!t) break; now = t.at; const f = t.f; t.f = null; f(); } now = end; };
+  const viewRot = { rot: 0, fx: 1, fy: 1, choice: "auto" };
+  const player = { mode: "live", gen: 1, abort: {}, lives: 0, live() { this.lives++; nat.query(); } };
+  const livePause = { on: false }, call = { pc: null }, pipCtl = { render() {} }, diag = { add() {} }, fullDiag = { mark() {} };
+  const playerEl = { classList: { toggle() {} } }, fitAll = () => {}, video = { videoWidth: 0, videoHeight: 0 };
+  const document = { querySelectorAll: () => [], getElementById: () => null };
+""" + src + """
+  return { nat, viewRot, player, livePause, video, store, advance, NAT_SURE };
+}
+"""
+
+
+UA = {
+    "android_chrome": {"userAgent": "Mozilla/5.0 (Linux; Android 14; SM-S908N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+                       "userAgentData": {"brands": [{"brand": "Chromium"}, {"brand": "Google Chrome"}]}, "maxTouchPoints": 5},
+    "samsung": {"userAgent": "Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/27.0 Chrome/125.0 Safari/537.36",
+                "maxTouchPoints": 5},
+    "pc_chrome": {"userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                  "userAgentData": {"brands": [{"brand": "Chromium"}]}, "maxTouchPoints": 0},
+    "iphone_safari": {"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1", "maxTouchPoints": 5},
+    "iphone_chrome": {"userAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1", "maxTouchPoints": 5},
+    "ipad_desktop": {"userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "maxTouchPoints": 5},
+    "mac_safari": {"userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15", "maxTouchPoints": 0},
+    "chrome_empty_brands": {"userAgent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0 Mobile Safari/537.36",
+                            "userAgentData": {"brands": []}, "maxTouchPoints": 5},
+    "firefox": {"userAgent": "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", "maxTouchPoints": 5},
+}
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class RealFullDefaultTest(unittest.TestCase):
+    """기본 켬(확인한 Chromium 계열만), 저장한 값이 우선(끄면 "0"), 0°·반전 없음은 rot 를 붙이지 않음(전과 같은 연결)."""
+
+    def test_default_and_saved(self):
+        script = nat_factory() + """
+const run = (cases) => cases.map(([nav, saved, mse]) => { const e = make({ nav, saved, mse }); return [e.NAT_SURE, e.nat.on]; });"""
+        names = list(UA)
+        cases = [[UA[n], None, True] for n in names] + [[UA["android_chrome"], "0", True], [UA["android_chrome"], "1", True],
+                                                         [UA["iphone_safari"], "1", False], [UA["android_chrome"], None, False]]
+        out = run_node(script, cases)
+        sure = dict(zip(names, out))
+        for n in ("android_chrome", "samsung", "pc_chrome", "chrome_empty_brands"):
+            self.assertEqual(sure[n], [True, True], n)        # 확인한 환경: 저장한 값이 없으면 켬
+        for n in ("iphone_safari", "iphone_chrome", "ipad_desktop", "mac_safari", "firefox"):
+            self.assertEqual(sure[n], [False, False], n)      # 확인하지 못한 환경: 기본 끔
+        self.assertEqual(out[len(names):], [[True, False], [True, True], [False, True], [False, False]])   # 저장값 우선, MSE 없음은 끔
+
+    def test_query_and_store(self):
+        script = nat_factory() + """
+const run = () => { const e = make({ nav: %s, saved: null, mse: true }), out = [];
+  for (const [rot, fx, fy] of [[0, 1, 1], [90, 1, 1], [0, -1, 1], [180, 1, -1]]) { Object.assign(e.viewRot, { rot, fx, fy }); out.push(e.nat.query()); }
+  Object.assign(e.viewRot, { rot: 0, fx: 1, fy: 1 }); e.nat.setOn(false); out.push(e.store["homecam.realfull"]);
+  Object.assign(e.viewRot, { rot: 90 }); out.push(e.nat.query());
+  e.nat.setOn(true); out.push(e.store["homecam.realfull"], e.nat.query());
+  return out; };""" % json.dumps(UA["android_chrome"])
+        self.assertEqual(run_node(script, []), ["", "&rot=90&fh=0&fv=0", "&rot=0&fh=1&fv=0", "&rot=180&fh=0&fv=1",
+                                                "0", "", "1", "&rot=90&fh=0&fv=0"])
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class RealFullReconnectTest(unittest.TestCase):
+    """회전 "자동"으로 자세가 바뀌면 2초 동안 그대로일 때만 다시 연결한다(흔들려도 자주 끊지 않음). 직접 바꾸면 바로.
+    정지·통화 중에는 다시 연결하지 않는다. 90°·270°에서 브라우저가 행렬을 따르지 않으면 이번 페이지는 지금 방식으로."""
+
+    def run_steps(self, steps, choice="auto", paused=False, pc=False):
+        script = nat_factory() + """
+const run = (c) => { const e = make({ nav: %s, saved: null, mse: true });
+  Object.assign(e.viewRot, { rot: 90, choice: c.choice }); e.player.live(); e.player.lives = 0;
+  e.livePause.on = c.paused;
+  for (const [rot, ms, now] of c.steps) { e.viewRot.rot = rot; e.nat.check(now); e.advance(ms); }
+  return [e.player.lives, e.nat.asked]; };""" % json.dumps(UA["android_chrome"])
+        if pc:
+            assert "call = { pc: null }" in script
+            script = script.replace("call = { pc: null }", "call = { pc: {} }")
+        return run_node(script, {"steps": steps, "choice": choice, "paused": paused})
+
+    def test_settle(self):
+        # 상태는 1초마다 온다(그때마다 check). 90 → 270 → 90 으로 흔들리면 다시 연결하지 않는다
+        self.assertEqual(self.run_steps([[270, 1000, None], [90, 1000, None], [270, 1000, None], [90, 3000, None]]), [0, "90,1,1"])
+        # 270 이 그대로면 2초 뒤 한 번만
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 6), [1, "270,1,1"])
+        # 0° 로 바뀌면(rot 없이) 한 번
+        self.assertEqual(self.run_steps([[0, 1000, None]] * 4), [1, None])
+        # 직접 고른 각도·직접 바꿈(now)은 바로
+        self.assertEqual(self.run_steps([[270, 0, None]], choice=180), [1, "270,1,1"])
+        self.assertEqual(self.run_steps([[270, 0, True]]), [1, "270,1,1"])
+        # 정지·통화 중에는 다시 연결하지 않는다
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 4, paused=True)[0], 0)
+        self.assertEqual(self.run_steps([[270, 1000, None]] * 4, pc=True)[0], 0)
+
+    def test_verify(self):
+        script = nat_factory() + """
+const run = (cases) => cases.map(([rot, size, vw, vh]) => { const e = make({ nav: %s, saved: null, mse: true });
+  e.viewRot.rot = rot; e.player.live(); e.nat.set(`${rot},0,0`, 1, size); e.player.lives = 0;
+  e.video.videoWidth = vw; e.video.videoHeight = vh; e.nat.verify();
+  return [e.nat.broken, e.player.lives, e.nat.asked, !!e.nat.cur()]; });""" % json.dumps(UA["android_chrome"])
+        out = run_node(script, [[90, "720,480", 480, 720], [90, "720,480", 720, 480], [270, "720,480", 720, 480],
+                                [180, "720,480", 720, 480], [90, None, 720, 480], [90, "720,480", 0, 0]])
+        self.assertEqual(out[0], [None, 0, "90,1,1", True])          # 따름: 가로·세로가 바뀜
+        self.assertEqual(out[1], ["ignored", 1, None, False])        # 따르지 않음: 지금 방식으로 다시 연결
+        self.assertEqual(out[2], ["ignored", 1, None, False])
+        self.assertEqual(out[3], [None, 0, "180,1,1", True])         # 180° 는 크기로 알 수 없음(확인한 환경만 기본 켬)
+        self.assertEqual(out[4], [None, 0, "90,1,1", True])          # 크기를 모르면 그대로(옛 RPi)
+        self.assertEqual(out[5], [None, 0, "90,1,1", True])          # 아직 크기를 모름
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathTwoLineTest(unittest.TestCase):
+    """영상 위 호흡 배지 두 줄. 첫 줄: 측정 중이면 "호흡 추정 32회/분", 아니면 지난 값을 회색·작게 "(40초 전)"과 함께
+    (사용자 결정 2027-01-01. 예전의 "MEASURING 이 아니면 숫자를 지운다"를 바꿈. 시점 없이 숫자만 보이는 때는 없음), 잰 값이 없으면 "— 회/분".
+    둘째 줄: 상태·지난 시간("마지막 측정"은 첫 줄에 지난 값이 있으면 뺌)·"참고용"(·"시험 설정")"""
+
+    def fns(self):
+        s = app_src()
+        return "".join(re.search(rf"^function {n}\(.*?^\}}\n", s, re.S | re.M).group(0) for n in ("breathAgo", "agoText", "breathLast"))
+
+    def test_ago(self):
+        out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([s, x]) => breathAgo(s, x));",
+                       [[{"kind": "measured", "ago_ms": 40000}, 0], [{"kind": "moved", "ago_ms": 9500}, 600],
+                        [{"kind": "measured", "ago_ms": 0}, 0], [{"kind": "moved", "ago_ms": 125000}, 0],
+                        [{"kind": "measured", "ago_ms": 3900000}, 0], [{"kind": "measured", "ago_ms": 7200000}, 0], [None, 0],
+                        [{"kind": "x", "ago_ms": 1}, 0], [{"kind": "moved", "ago_ms": -5}, 0], [{"kind": "moved"}, 0],
+                        [{"kind": "moved", "ago_ms": 1000}, -5000]])
+        self.assertEqual(out, ["마지막 측정 40초 전", "마지막 움직임 10초 전", "마지막 측정 0초 전", "마지막 움직임 2분 전",
+                               "마지막 측정 1시간 5분 전", "마지막 측정 2시간 전", "", "", "", "", "마지막 움직임 1초 전"])
+
+    def test_last(self):
+        out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([l, x]) => breathLast(l, x));",
+                       [[{"bpm": 31.6, "tuned": False, "ago_ms": 40000}, 0], [{"bpm": 32, "tuned": True, "ago_ms": 59000}, 2500],
+                        [{"bpm": 32, "ago_ms": 3900000}, 0], [None, 0], [{"bpm": "32", "ago_ms": 1}, 0], [{"bpm": 32}, 0]])
+        self.assertEqual(out, [{"text": "호흡 추정 32회/분 (40초 전)", "tuned": False},
+                               {"text": "호흡 추정 32회/분 (1분 전)", "tuned": True},     # 60초가 지나도 남고 화면에서 늘어남
+                               {"text": "호흡 추정 32회/분 (1시간 5분 전)", "tuned": False}, None, None, None])
+
+    def test_badge(self):
+        s = app_src()
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        self.assertIn('<span class="breath-rate" id="breath-rate"><span class="sr-only" id="breath-rate-sr"></span><span id="breath-rate-text"></span></span>'
+                      '<span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span>'
+                      '<span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span>', html)
+        for line in ('const old = c && !num ? breathLast(c.last, extra) : null;',
+                     'const rate = num ? `호흡 추정 ${Math.round(c.bpm)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
+                     'const tuned = num ? c.tuned === true : !!old && old.tuned;',
+                     'let main = num ? BREATH_TEXT.MEASURING : why || (c && BREATH_TEXT[c.state]) || "", left = "";',
+                     'const ago = c && !num && !(old && c.since?.kind === "measured") ? breathAgo(c.since, extra) : "";',
+                     'setText($("breath-rate-text"), rate); setText($("breath-rate-sr"), old ? "지난 값: " : "");',   # 화면 읽기: 지난 값
+                     '$("breath-rate").classList.toggle("old", !!old);',
+                     'setText($("breath-note"), ` · 참고용${tuned ? " · 시험 설정" : ""}`);',                          # 참고용은 늘
+                     '$("breath-ref").hidden = !c;',
+                     'return { state: "OFFLINE", since: b.since };',                                                    # 끊기면 지난 값 없음
+                     'OFFLINE: "호흡 연결 끊김, 직접 확인"'):
+            self.assertIn(line, s)
+        self.assertIn(".breath-rate.old { font-weight: 400; font-size: .86em; color: #b9b9b9; }", css)   # 색만이 아니라 크기·굵기도
+        for bad in ("확인됨", "정상", "안전"):
+            self.assertNotIn(bad, re.search(r"^function breathAgo.*?^const BREATH_NO_SIGNAL = .*?;\n", s, re.S | re.M).group(0))
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathTuneTest(unittest.TestCase):
+    """호흡 측정 시험 설정(breath_tune): 기본값·범위·빠른 선택은 공기계의 breath_tune_spec 에서 읽는다(계약 2027-01-01).
+    웹에는 이름·설명·증가 단위만. 웹이 모르는 키·spec 에 없는(틀린) 키의 칸은 숨기고, 그 저장 값은 그대로 둔다.
+    칸 → 보낼 값(바꾼 값만, 없으면 null), 범위·순서·주기 수(cycles) 검사. "시험 설정"은 둘째 줄, "참고용, 의료기기 아님"은 그대로"""
+
+    @staticmethod
+    def spec():
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
+        import camsim
+        return camsim
+
+    def src(self):
+        s = app_src()
+        return (re.search(r"^const TUNE = \[.*?^const tuneForm = \{.*?^\};\n", s, re.S | re.M).group(0)
+                + re.search(r"^function canonJson\(v\) \{.*?^\}\n", s, re.S | re.M).group(0))
+
+    def test_same_keys_as_sim(self):
+        camsim = self.spec()
+        out = run_node(self.src() + "\nconst run = () => TUNE.map((t) => t.k);", [])
+        self.assertEqual(set(out), set(camsim.BREATH_TUNE))                     # 웹이 이름을 가진 키 = 계약 키
+
+    def test_rows_from_spec(self):
+        camsim = self.spec()
+        spec = camsim.tune_spec()
+        script = self.src() + "\nconst run = (specs) => specs.map((sp) => { const r = tuneRows(sp); return r && r.map((t) => [t.k, t.def, t.min ?? null, t.max ?? null, !!t.int, !!t.bool]); });"
+        broken = json.loads(json.dumps(spec))
+        broken["keys"]["confirm"] = {"type": "int", "default": 3, "min": 5, "max": 1}     # 틀린 키: 숨김
+        broken["keys"]["future_key"] = {"type": "int", "default": 1, "min": 0, "max": 2}  # 웹이 모름: 숨김
+        del broken["keys"]["calm_s"]                                                       # spec 에 없음: 숨김
+        out = run_node(script, [spec, broken, None, {"keys": []}, {}])
+        self.assertEqual(out[0][0], ["points", 300, 100, 600, True, False])
+        self.assertEqual(out[0][-1], ["join", False, None, None, False, True])
+        self.assertEqual(len(out[0]), len(camsim.BREATH_TUNE))
+        keys = [r[0] for r in out[1]]
+        self.assertFalse({"confirm", "future_key", "calm_s"} & set(keys))
+        self.assertEqual(out[2:], [None, None, None])                             # spec 없음·틀림: 앱 업데이트 안내
+
+    def test_value(self):
+        camsim = self.spec()
+        spec = camsim.tune_spec()
+        script = self.src() + """
+const run = ([spec, cases]) => { const list = tuneRows(spec); return cases.map(([vals, keep]) => {
+  tuneForm.rows = list.map((t) => ({ t, input: { value: vals[t.k] === undefined ? "" : String(vals[t.k]) } }));
+  tuneForm.keep = keep || {}; tuneForm.defs = Object.fromEntries(list.map((t) => [t.k, t.def]));
+  return tuneForm.value();
+}); };
+"""
+        out = run_node(script, [spec, [[{}], [{"confirm": 2, "min_amp_px": "0.02", "join": "true"}], [{"join": "false"}],
+                                       [{"confirm": 0}], [{"confirm": 2.5}], [{"points": 601}], [{"move_px": 0.5}],
+                                       [{"window_min_s": 20, "window_max_s": 12}], [{"window_min_s": 18, "window_max_s": 30}],
+                                       [{"bpm_min": 30, "bpm_max": 40}], [{"bpm_min": 40, "bpm_max": 40}],
+                                       [{"window_min_s": 10, "bpm_min": 11}], [{"window_min_s": 10, "bpm_min": 12}],
+                                       [{"bpm_min": "abc"}], [{}, {"future_key": 1}], [{"confirm": 2}, {"future_key": 1}]]])
+        self.assertEqual(out[0], {"obj": None, "msg": ""})                                      # 모두 기본 = null
+        self.assertEqual(out[1], {"obj": {"min_amp_px": 0.02, "confirm": 2, "join": True}, "msg": ""})
+        self.assertEqual(out[2]["obj"], {"join": False})
+        for i in (3, 4, 5, 6, 13):
+            self.assertIn("범위를 벗어난 값", out[i]["msg"], i)
+        self.assertIn("모으는 시간은", out[7]["msg"])
+        self.assertEqual(out[8]["msg"], "")
+        self.assertEqual(out[9]["msg"], "")
+        self.assertEqual(out[10]["msg"], "범위를 벗어난 값: 호흡수 범위(최소)")   # 지금 범위로는 순서 오류보다 범위 오류가 먼저
+        self.assertEqual(out[11]["msg"], "모으는 시간이 짧아 숨이 두 번도 들어가지 않습니다. 모으는 시간이나 최소 호흡수를 올려 주세요")
+        self.assertEqual(out[12]["msg"], "")                                                    # 10초 × 12회/분 / 60 = 2
+        self.assertEqual(out[14]["obj"], {"future_key": 1})                                     # 칸 없는 저장 값은 그대로 보냄
+        self.assertEqual(out[15]["obj"], {"future_key": 1, "confirm": 2})
+        # 웹의 검사가 camsim(앱 흉내)의 오류와 같은지: 웹이 통과시키면 camsim 도 통과, 웹이 막으면 camsim 도 막음
+        cases = [{"confirm": 2}, {"window_min_s": 20, "window_max_s": 12}, {"bpm_min": 40, "bpm_max": 40},
+                 {"window_min_s": 10, "bpm_min": 11}, {"window_min_s": 10, "bpm_min": 12}, {"points": 601}]
+        web = run_node(script, [spec, [[c] for c in cases]])
+        for c, w in zip(cases, web):
+            self.assertEqual(w["msg"] == "", camsim.tune_error(c) is None, c)
+        same = run_node(self.src() + "\nconst run = () => [canonJson({ b: 1, a: 2 }) === canonJson({ a: 2, b: 1 }), canonJson(null), canonJson({})];", [])
+        self.assertEqual(same, [True, "null", "{}"])
+
+    def test_text_and_rules(self):
+        s = app_src()
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertIn('setText($("breath-note"), ` · 참고용${tuned ? " · 시험 설정" : ""}`);', s)   # 시험 설정은 둘째 줄
+        self.assertIn("참고용, 의료기기 아님", html)                                            # 그대로
+        self.assertIn('const TUNE_WARN = "기준을 느슨하게 하면 빈 침대에서도 숫자가 나올 수 있습니다";', s)
+        self.assertIn('const TUNE_SLOW_WARN = "12보다 낮추면 숨이 아닌 느린 흔들림도 숫자가 될 수 있습니다";', s)
+        self.assertIn("if (hint) hint.hidden = !(on && Number(input.value) < TUNE_SLOW_BPM);", s)
+        self.assertIn("const tuneList = settingsData.breath_tune !== undefined ? tuneRows(settingsData.breath_tune_spec) : null;", s)
+        self.assertIn("호흡 측정 시험 설정은 공기계 앱을 업데이트해야 쓸 수 있습니다", s)
+        self.assertIn('if ("breath_tune" in out && tuneForm.bad) return updateSaveBar(', s)
+        self.assertIn('const TUNE_PRESETS = [["큰 숨", "big_breath"], ["작은 숨", "small_breath"]];', s)
+        self.assertIn('if (vals === null) b.title = "값 준비 중";', s)
+        self.assertNotIn('"breath_tune_spec"', s.replace('settingsData.breath_tune_spec', ''))  # spec 은 저장할 때 보내지 않음(data-path 없음)
+        self.assertNotIn("breath_tune", html)                                                   # 설정 탭(관리자)에서만 만든다
 
 
 @unittest.skipUnless(NODE, "node 가 없음")
