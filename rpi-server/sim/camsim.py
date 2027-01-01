@@ -46,8 +46,8 @@
 - 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
 - 점 움직임 기록(BRR-06, 계약 2027-01-01): POST /breath/rec/start {"max_s"?} · stop · mark {"kind", "n"?},
   GET /breath/rec/status, GET /breath/rec/file(Content-Length·X-Rec-Id, 저절로 지우지 않음), DELETE /breath/rec?id=
-  (id 가 다르면 409 other_id). 세기 규칙: count_start 는 기록 중에만, 끝·횟수·취소는 멈춘 직후에도. 어기면 409 no_count, 틀린 본문 400 bad_mark. 내용은 합성 바이트(HCBR 머리 + 정해진 무늬)
-- POST /sim/breath-rec {"bytes"?, "chunk_delay_s"?, "no_length"?, "claim_bytes"?, "short_by"?, "expire_s"?, "reset"?}
+  (기록 없으면 404 none, id 가 다르면 409 other_id). stop_reason 은 stop·max·full·error(IFC-13), 상태에 grid_* 도 있음. 세기 규칙: count_start 는 기록 중에만, 끝·횟수·취소는 멈춘 직후에도. 어기면 409 no_count, 틀린 본문 400 bad_mark. 내용은 합성 바이트(HCBR 머리 + 정해진 무늬)
+- POST /sim/breath-rec {"bytes"?, "chunk_delay_s"?, "no_length"?, "claim_bytes"?, "short_by"?, "expire_s"?, "reset"?, "fail"?}
   시뮬레이터 전용: 기록 크기(기록 중 이 크기까지 늘어남)·보내는 속도·틀린 응답 흉내. 기록 상태는 GET /sim/breath-rec
 - 모든 요청에 X-Cam-Token
 
@@ -381,7 +381,7 @@ class FakeBreathRec:
     def _tick(self):
         now = time.monotonic()
         if self.state == "recording" and now - self.t0 >= self.max_s:
-            self.state, self.stopped, self.stop_reason = "ready", now, "max_s"
+            self.state, self.stopped, self.stop_reason = "ready", now, "max"
         if self.state == "ready" and now - self.stopped >= self.sim["expire_s"]:
             self.reset()
 
@@ -400,6 +400,9 @@ class FakeBreathRec:
                     "bytes": self.size(), "stop_reason": self.stop_reason,
                     "expires_in_s": max(0, round(self.sim["expire_s"] - (now - self.stopped))) if self.state == "ready" else None,
                     "config_changed": self.config_changed,
+                    # 면 평균 움직임(IFC-13): 적은 묶음 수·건너뛴 묶음 수·비교 간격. 흉내는 0.1초마다 한 묶음
+                    "grid_steps": int(((self.stopped or now) - self.t0) * 10) if self.id else 0, "grid_skipped": 0,
+                    "grid_lags": [1, 2],
                     "marks": [{"kind": m["kind"], "t_ns": m["t_ns"]} for m in self.marks]}
 
     def start(self, max_s, breath_on: bool):
@@ -422,7 +425,7 @@ class FakeBreathRec:
         with self.lock:
             self._tick()
             if self.state == "recording":
-                self.state, self.stopped, self.stop_reason = "ready", time.monotonic(), "stopped"
+                self.state, self.stopped, self.stop_reason = "ready", time.monotonic(), "stop"
         return 200, self.status()
 
     def mark(self, body):
@@ -457,9 +460,18 @@ class FakeBreathRec:
             self.log["marks"].append(dict(m))
             return 200, {"t_ns": m["t_ns"]}
 
+    def fail(self):
+        """기록 쪽 오류로 멈춘 흉내(stop_reason error)."""
+        with self.lock:
+            self._tick()
+            if self.state == "recording":
+                self.state, self.stopped, self.stop_reason = "ready", time.monotonic(), "error"
+
     def delete(self, rid):
         with self.lock:
             self._tick()
+            if self.state == "idle":
+                return 404, {"ok": False, "error": "none"}   # IFC-13: 기록 없음
             if rid is not None and rid != self.id:
                 self.log["deletes"].append((rid, False))
                 return 409, {"ok": False, "error": "other_id"}
@@ -1314,6 +1326,8 @@ def make_handler(cam: FakeCamera, token: str):
             if path == "/breath/rec/mark":
                 return self.send_json(*cam.rec.mark(body))
             if path == "/sim/breath-rec" and isinstance(body, dict):
+                if body.get("fail"):
+                    cam.rec.fail()
                 if body.get("reset"):
                     cam.rec.reset()
                     cam.rec.log.update(starts=0, deletes=[], served=[], marks=[])
@@ -1356,6 +1370,7 @@ def make_handler(cam: FakeCamera, token: str):
                 self.send_header("Connection", "close")
                 self.close_connection = True
             self.send_header("X-Rec-Id", rid)
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
             if self.command == "HEAD":
                 return

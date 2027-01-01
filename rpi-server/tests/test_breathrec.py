@@ -137,7 +137,7 @@ class BreathRecTest(unittest.TestCase):
         self.assertTrue(all(set(m) == {"kind", "t_ns"} for m in j["marks"]))   # 센 횟수는 돌려주지 않는다
         self.assertEqual(self.fake.rec.log["marks"][2]["n"], COUNT)              # 공기계 기록 파일에는 간다
         s, j, _ = self.call("POST", "/api/breath/rec/stop")
-        self.assertEqual((s, j["state"], j["stop_reason"]), (200, "ready", "stopped"))
+        self.assertEqual((s, j["state"], j["stop_reason"]), (200, "ready", "stop"))
         rid = j["id"]
         s, body, r = self.call("GET", "/api/breath/rec/file")
         self.assertEqual(s, 200)
@@ -237,6 +237,25 @@ class BreathRecTest(unittest.TestCase):
         s, j, _ = self.call("DELETE", "/api/breath/rec?id=deadbeef00000000")
         self.assertEqual((s, j.get("code")), (409, "other_id"))   # 다른 기록은 지우지 않는다
         self.assertEqual(self.fake.rec.status()["state"], "recording")
+
+    def test_app_names(self):
+        """IFC-13 이름: stop_reason(stop·max·error)은 그대로 넘기고, grid_* 는 넘기지 않는다.
+        앱 오류는 {"ok":false,"error":"<코드>"} 의 error 칸. RPi 는 그것을 웹의 code 칸으로 옮긴다"""
+        st = lambda: self.call("GET", "/api/breath/rec/status")[1]
+        self.call("POST", "/api/breath/rec/start", {"max_s": 60})
+        self.assertIn("grid_steps", self.fake.rec.status())                  # 공기계 흉내에는 있다
+        self.assertFalse([k for k in st() if k.startswith("grid")])            # 웹에는 정해진 키만
+        self.fake.rec.t0 -= 61                                                 # 최대 시간이 지남
+        self.assertEqual((st()["state"], st()["stop_reason"]), ("ready", "max"))
+        self.call("POST", "/api/breath/rec/start", {"max_s": 60})
+        self.fake.rec.fail()
+        self.assertEqual(st()["stop_reason"], "error")
+        rid = st()["id"]
+        self.assertEqual(self.call("DELETE", f"/api/breath/rec?id={rid}")[0], 200)
+        s, j, _ = self.call("DELETE", f"/api/breath/rec?id={rid}")             # 기록 없음
+        self.assertEqual((s, j.get("code")), (404, "none"))
+        _, raw = self.fake.rec.delete(None)                                    # 앱 모양: error 칸에 코드
+        self.assertEqual(raw, {"ok": False, "error": "none"})
 
     def test_count_rules(self):
         """세기 규칙은 공기계가 지키고 RPi 는 코드를 그대로 넘긴다(앱 설계 2027-01-01)"""
@@ -403,10 +422,10 @@ class BreathRecTest(unittest.TestCase):
                              "stop_reason": None, "expires_in_s": None, "config_changed": None,
                              "marks": [{"kind": "count", "t_ns": None}]})
         ok = breathrec.rec_status({"state": "ready", "id": "ab12", "elapsed_s": 12.3, "max_s": 600, "steps": 3.0, "bytes": 10,
-                                   "stop_reason": "max_s", "expires_in_s": 1799, "config_changed": False,
+                                   "stop_reason": "max", "expires_in_s": 1799, "config_changed": False,
                                    "marks": [{"kind": "count_end", "t_ns": 5}]})
         self.assertEqual(ok, {"state": "ready", "id": "ab12", "elapsed_s": 12.3, "max_s": 600, "steps": 3, "bytes": 10,
-                              "stop_reason": "max_s", "expires_in_s": 1799, "config_changed": False,
+                              "stop_reason": "max", "expires_in_s": 1799, "config_changed": False,
                               "marks": [{"kind": "count_end", "t_ns": 5}]})
 
 

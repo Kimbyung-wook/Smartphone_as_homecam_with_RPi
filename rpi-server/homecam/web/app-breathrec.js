@@ -13,7 +13,8 @@ const REC_MIN_LEFT_S = 65;     // 기록이 멈출 때까지 이만큼 남아야
 const REC_LATE_MS = 1500;      // 1분이 끝난 때보다 이만큼 늦게 알아채면(탭이 가려짐 등) 그 구간은 기록에서 뺀다(count_cancel)
 const REC_POLL_MS = 2000;      // 패널이 펼쳐져 있을 때만
 const REC_STATE = { idle: "기록 없음", recording: "기록 중", ready: "받을 기록 있음" };
-const REC_STOP = { max_s: "정한 시간이 되어 멈춤", full: "기록이 가득 차서 멈춤", stopped: "멈춤" };
+// 공기계 stop_reason(IFC-13): stop 멈춤 요청, max 최대 시간, full 크기 상한, error 기록 쪽 오류
+const REC_STOP = { max: "정한 시간이 되어 멈춤", full: "기록이 가득 차서 멈춤", stop: "멈춤", error: "기록 중 문제가 생겨 멈춤" };
 const REC_ERR = {
   breath_off: "호흡수 추정이 꺼져 있습니다. 켜고 저장한 뒤 기록하세요",
   busy: "이미 기록 중입니다", not_recording: "기록 중이 아닙니다", recording: "기록 중에는 받을 수 없습니다. 먼저 멈추세요",

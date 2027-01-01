@@ -89,13 +89,18 @@
 }
 ]
 ],
+"b": {
+"code": "none",
+"error": "공기계가 요청을 거절했습니다",
+"ok": false
+},
 "h": [
 "cache-control",
 "content-type",
 "server",
 "x-content-type-options"
 ],
-"s": 200
+"s": 404
 },
 "- admin DELETE /api/breath/rec/": {
 "b": {
