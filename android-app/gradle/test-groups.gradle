@@ -36,6 +36,9 @@ allprojects {
             if (forks) { def n = forks.toString().toInteger(); t.maxParallelForks = n; t.doFirst { t.maxParallelForks = n } }
             // fork가 많을 때 JVM마다 GC·JIT 스레드가 코어 수만큼 생겨 서로 다툰다. 시험 JVM은 하나의 스레드로 돌므로 줄인다
             if (forks) t.jvmArgs('-XX:+UseSerialGC', '-XX:CICompilerCount=2')
+            // 호흡 판정(Evaluator.evaluate)은 바이트코드가 8000바이트를 넘어 HotSpot이 기본으로 JIT하지 않는다(해석 실행).
+            // 시험 JVM에서만 큰 메서드도 JIT하게 한다. 결과는 같다(지문 1,040개 같음). 한 단계 5.3~5.8ms → 3.1~3.3ms. 공기계(ART)와는 무관
+            t.jvmArgs('-XX:-DontCompileHugeMethods')
             t.outputs.upToDateWhen { false }
         }
     }
