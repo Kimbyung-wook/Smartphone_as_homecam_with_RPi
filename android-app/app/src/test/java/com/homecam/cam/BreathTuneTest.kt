@@ -41,6 +41,8 @@ class BreathTuneTest {
         assertEquals(b.separateLost, a.separateLost)
         assertEquals(b.clusterMoved, a.clusterMoved)
         assertEquals(b.join, a.join)
+        assertEquals(b.settle, a.settle)
+        assertFalse(a.settle)
         assertFalse(a.join)
         // 기본값과 같은 값을 넣어도 같고, tuned는 거짓
         val same = BreathTune.parse(JSONObject("""{"points":300,"move_px":1.5,"bpm_min":12,"confirm":3}"""))
@@ -51,7 +53,7 @@ class BreathTuneTest {
 
     @Test fun eachKeyReachesEstimator() {
         val m = BreathTune.parse(JSONObject("""{"points":450,"move_px":2.5,"move_share":0.05,"window_min_s":12,"window_max_s":30,
-            "min_amp_px":0.02,"min_ratio":0.5,"min_autocorr":0.4,"ref_min_share":0.4,"calm_s":1,"confirm":2,"bpm_min":20,"bpm_max":120,"join":true}"""))
+            "min_amp_px":0.02,"min_ratio":0.5,"min_autocorr":0.4,"ref_min_share":0.4,"calm_s":1,"confirm":2,"bpm_min":20,"bpm_max":120,"join":true,"settle":true}"""))
         assertTrue(BreathTune.tuned(m))
         val c = BreathTune.config(m, floatArrayOf(0.1f, 0.1f, 0.5f, 0.5f))
         assertEquals(450, c.maxPoints)
@@ -68,6 +70,7 @@ class BreathTuneTest {
         assertEquals(20.0 / 60, c.minHz, 1e-12)
         assertEquals(2.0, c.maxHz, 1e-12)
         assertTrue(c.join)
+        assertTrue(c.settle)
         assertEquals(0.1f, c.roi!![0], 0f)
         // 진단에는 바꾸지 않은 키도 기본값으로 모두 들어간다
         val e = BreathTune.effective(BreathTune.parse(JSONObject("""{"confirm":1}""")))
@@ -189,7 +192,13 @@ class BreathTuneTest {
         assertEquals("bool", jn.getString("type"))
         assertEquals(false, jn.get("default"))
         assertFalse(jn.has("min"))
-        assertEquals(setOf("big_breath", "small_breath"), s.getJSONObject("presets").keys().asSequence().toSet())
+        val ps = s.getJSONObject("presets")
+        assertEquals(setOf("big_breath", "small_breath"), ps.keys().asSequence().toSet())
+        assertEquals(3.0, ps.getJSONObject("big_breath").getDouble("move_px"), 0.0)
+        assertEquals(1, ps.getJSONObject("big_breath").length())
+        assertEquals(0, ps.getJSONObject("small_breath").length())
+        // 빠른 선택 값은 그대로 breath_tune으로 보내도 받아들여진다
+        for (n in ps.keys()) BreathTune.config(BreathTune.parse(ps.getJSONObject(n)), null)
         // 기본값은 범위 안이고 규칙을 지킨다
         val all = JSONObject().apply { for (k in BreathTune.KEYS) put(k.name, if (k.bool) k.default != 0.0 else k.default) }
         assertFalse(BreathTune.tuned(BreathTune.parse(all)))

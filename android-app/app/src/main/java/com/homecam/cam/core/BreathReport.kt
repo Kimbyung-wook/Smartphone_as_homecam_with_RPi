@@ -212,6 +212,8 @@ class BreathDiag(private val windowMs: Long = 10_000) {
     private val evalBy = LinkedHashMap<String, Int>()
     private val restartBy = LinkedHashMap<String, Int>()
     private val joinBy = LinkedHashMap<String, Int>()
+    private val settleBy = LinkedHashMap<String, Int>()
+    private var trimmedMax = 0.0
     private var evals = 0
     private var lastEval: BreathEstimator.EvalStat? = null
     private var lumaSum = 0.0
@@ -228,8 +230,11 @@ class BreathDiag(private val windowMs: Long = 10_000) {
      * @param eval 이번에 판정했으면 그 재료([BreathEstimator.lastEval]), [restart] 측정 구간을 채우기 전에 다시 시작한 까닭([BreathEstimator.lastRestart])
      */
     fun add(r: BreathEstimator.Result, m: BreathEstimator.MotionStat?, luma: Float = 0f, bucketN: Int = 0,
-            eval: BreathEstimator.EvalStat? = null, restart: String? = null, join: String? = null) {
+            eval: BreathEstimator.EvalStat? = null, restart: String? = null, join: String? = null,
+            settle: String? = null, trimmedS: Double = 0.0) {
         join?.let { joinBy[it] = (joinBy[it] ?: 0) + 1 }
+        settle?.let { settleBy[it] = (settleBy[it] ?: 0) + 1 }
+        if (trimmedS > trimmedMax) trimmedMax = trimmedS
         steps++
         if (eval != null) { evals++; evalBy[eval.reason] = (evalBy[eval.reason] ?: 0) + 1; lastEval = eval }
         else r.reason?.let { if (it in STEP_REASONS) stepBy[it] = (stepBy[it] ?: 0) + 1 }
@@ -278,17 +283,19 @@ class BreathDiag(private val windowMs: Long = 10_000) {
             put("eval_by", org.json.JSONObject().apply { for (k in EVAL_REASONS) put(k, evalBy[k] ?: 0) })
             put("restart_by", org.json.JSONObject().apply { for (k in RESTARTS) put(k, restartBy[k] ?: 0) })
             put("join_by", org.json.JSONObject().apply { for (k in JOINS) put(k, joinBy[k] ?: 0) })
+            put("settle_by", org.json.JSONObject().apply { for (k in SETTLES) put(k, settleBy[k] ?: 0) })
+            put("trimmed_s_max", Math.round(trimmedMax * 10) / 10.0)
             put("last_eval", lastEval?.let(::evalJson) ?: JSONObject.NULL)
         }
         start = nowMs
         steps = 0; tracked = 0; pointsSum = 0; trackedSum = 0; movedSum = 0; movedMax = 0; scatteredSum = 0; scatteredMax = 0
         lostSum = 0; lostMax = 0; commonMax = 0f; moving = 0; by.clear()
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
-        stepBy.clear(); evalBy.clear(); restartBy.clear(); joinBy.clear(); evals = 0; lastEval = null
+        stepBy.clear(); evalBy.clear(); restartBy.clear(); joinBy.clear(); settleBy.clear(); trimmedMax = 0.0; evals = 0; lastEval = null
     }
 
     fun clear() {
-        stepBy.clear(); evalBy.clear(); restartBy.clear(); joinBy.clear(); evals = 0; lastEval = null
+        stepBy.clear(); evalBy.clear(); restartBy.clear(); joinBy.clear(); settleBy.clear(); trimmedMax = 0.0; evals = 0; lastEval = null
         lumaSum = 0.0; lumaMin = Float.MAX_VALUE; bucketFrames = 0; frames = 0
         last = null
         start = Long.MIN_VALUE
@@ -298,10 +305,12 @@ class BreathDiag(private val windowMs: Long = 10_000) {
 
     companion object {
         val CAUSES = listOf("moved", "lost", "common", "few_points", "detector")
+        /** 자리 잡힘 보기 결과 */
+        val SETTLES = listOf("joined_late", "trimmed", "none")
         /** 이어 재기 결과: 이음, 또는 잇지 않은 까닭 */
-        val JOINS = listOf("joined", "not_measuring", "repeat", "long", "common", "few_points", "tracked", "reference", "offset")
+        val JOINS = listOf("joined", "short_pre", "repeat", "long", "common", "few_points", "tracked", "reference", "offset")
         /** 판정 전에 멈춘 0.1초 분석의 까닭 */
-        val STEP_REASONS = listOf("collecting", "few_features", "too_dark", "unstable_features", "moving")
+        val STEP_REASONS = listOf("collecting", "few_features", "too_dark", "unstable_features", "moving", "settling")
         val EVAL_REASONS = listOf("measuring", "confirming", "no_periodic_motion", "incoherent", "irregular", "signal_faded",
             "background_same_rhythm", "no_reference")
         val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points", "bad_reference", "tune", "too_slow")

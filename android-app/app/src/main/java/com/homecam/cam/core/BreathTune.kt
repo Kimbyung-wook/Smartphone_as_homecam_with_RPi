@@ -29,17 +29,22 @@ object BreathTune {
         Key("bpm_min", 12.0, 10.0, 30.0),
         Key("bpm_max", 90.0, 40.0, 150.0),
         Key("join", 0.0, 0.0, 1.0, bool = true),
+        Key("settle", 0.0, 0.0, 1.0, bool = true),
     )
     private val BY_NAME = KEYS.associateBy { it.name }
 
     /** 앱이 알려 주는 규칙(설명용). [check]와 같은 내용 */
     val RULES = listOf("window_min_s<=window_max_s", "bpm_min<bpm_max", "window_min_s*bpm_min/60>=2")
 
-    /** 빠른 선택. 바꾸는 키만 담는다. 값은 실기에서 견준 뒤 정한다(그때까지 비어 있음) */
-    val PRESETS: Map<String, Map<String, Double>> = linkedMapOf("big_breath" to emptyMap(), "small_breath" to emptyMap())
+    /**
+     * 빠른 선택. 바꾸는 키만 담는다.
+     * big_breath: 숨이 커서(2px 넘게) 움직임으로 잘못 보이는 장면. 합성 장면에서 고름(PM 확정)
+     * small_breath: 실기 진단을 본 뒤 정한다(그때까지 비어 있음)
+     */
+    val PRESETS: Map<String, Map<String, Double>> = linkedMapOf("big_breath" to mapOf("move_px" to 3.0), "small_breath" to emptyMap())
 
     /** 키·값을 바꾸면 올린다(웹이 들고 있는 값이 낡았는지 알 수 있게) */
-    const val SPEC_VERSION = 2
+    const val SPEC_VERSION = 3
 
     /**
      * PUT /config의 `breath_tune`을 검사한다. null·빈 객체는 null(기본값). 키 순서는 [KEYS]대로 맞춘다.
@@ -106,6 +111,7 @@ object BreathTune {
             calmS = v("calm_s"),
             confirm = v("confirm").roundToInt(),
             join = v("join") >= 0.5,
+            settle = v("settle") >= 0.5,
         )
     }
 

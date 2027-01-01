@@ -167,7 +167,7 @@ class BreathWorker(
             val res = est.addFrame(f.data, f.w, f.h, f.rowStride, f.pixelStride, f.tsNs, ext)
             if (res != null) {
                 load.onStep((System.nanoTime() - t0) / 1e6)
-                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart ?: s.restartNote, est.lastJoin)
+                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart ?: s.restartNote, est.lastJoin, est.lastSettle, est.lastTrimmedS)
                 s.restartNote = null
                 est.stepMoveCause?.let { s.moveCause = it; if (it == "moved") s.movedAtMs = SystemClock.elapsedRealtime() }
                 val st = BreathReport.state(res).first.name

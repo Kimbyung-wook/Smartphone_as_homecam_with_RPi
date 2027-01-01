@@ -146,7 +146,7 @@ flowchart LR
   | `state` | `WARMUP`(모으는 중, 최소 15초), `MEASURING`(주기가 뚜렷함), `MOVING`(뒤척임·큰 흔들림), `NO_SIGNAL`(잴 수 없음. 호흡이 없다는 뜻이 아님), `OFF`(끔) |
   | `bpm` | 추정 분당 호흡수(소수 1자리). `MEASURING`에서만 있고 다른 상태에서는 null<br>재는 범위는 0.2~1.5Hz(분당 12~90회). 봉우리가 범위 끝 칸이거나 범위 아래에 더 큰 힘이 있으면 숫자를 내지 않는다(`no_periodic_motion`)<br>한계: 점마다 잡음이 실기 수준(약 0.1px)이면 진폭 0.5px 미만(640x480 분석 화소)의 숨은 잴 수 없다 |
   | `confidence` | 0~1. 주기가 얼마나 뚜렷한지이며 호흡이 맞을 확률이 아니다 |
-  | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`, `unstable_features`(점이 잡음에 흔들려 믿고 따라갈 수 없음), `too_dark`(같은 까닭인데 평균 휘도가 40 미만), `no_reference`(흔들림의 기준을 믿을 수 없음: 기준이 된 점 대부분이 공통 흔들림과 맞지 않는 때가 잦거나, 정지한 점에 둘러싸이지 않은 움직임을 네 번 넘게 빼야 함), `invalid_value`(계산 오류로 숫자가 유한하지 않음). `MEASURING`이면 null |
+  | `reason` | 숫자를 내지 않는 까닭. `collecting`, `confirming`, `few_features`, `moving`, `settling`(`MOVING`: 움직임이 그친 뒤 이불이 제자리로 돌아오기를 기다림, IFC-07 `breath_tune.settle`), `no_periodic_motion`, `incoherent`, `irregular`, `signal_faded`, `background_same_rhythm`, `unstable_features`(점이 잡음에 흔들려 믿고 따라갈 수 없음), `too_dark`(같은 까닭인데 평균 휘도가 40 미만), `no_reference`(흔들림의 기준을 믿을 수 없음: 기준이 된 점 대부분이 공통 흔들림과 맞지 않는 때가 잦거나, 정지한 점에 둘러싸이지 않은 움직임을 네 번 넘게 빼야 함), `invalid_value`(계산 오류로 숫자가 유한하지 않음). `MEASURING`이면 null |
   | `warmup_left_s` | `WARMUP`·`collecting`일 때만: 이대로 가만히 있으면 측정 구간(15초)이 찰 때까지 남은 초(0~15, 소수 1자리). 모아 둔 첫 표본의 시각으로 센다. 움직임이나 점 다시 고르기로 구간이 처음부터 시작하면 15로 돌아간다. 구간이 차도 숫자는 확인(`confirming`)을 거친 뒤에 나온다. 그 밖의 상태, `confirming`, 아직 점을 고르기 전에는 null |
   | `region` | 고른 점을 감싼 영역 [x, y, w, h]. 없으면 null |
   | `points` | 고른 특징점 [x, y]. 점수가 높은 순으로 최대 40개. `WARMUP`(`confirming`)에도 올 수 있다. 없으면 빈 배열 |
@@ -342,7 +342,7 @@ flowchart LR
       - `common`: 공통 이동이 4.5px 초과
       - `few_points`: 따라간 점이 12개 미만
       - `detector`: 기존 움직임 감지(IFC-07 `breath_*` 참고)
-    - `step_by`: 판정 전에 멈춘 0.1초 분석의 결과별 횟수. `collecting`(측정 구간 15초를 모으는 중), `few_features`(고른 점이 12개 미만), `too_dark`, `unstable_features`, `moving`
+    - `step_by`: 판정 전에 멈춘 0.1초 분석의 결과별 횟수. `collecting`(측정 구간 15초를 모으는 중), `few_features`(고른 점이 12개 미만), `too_dark`, `unstable_features`, `moving`, `settling`
     - `evals`: 판정(측정 구간이 찬 뒤 1초에 한 번) 횟수. `eval_by`: 판정 결과별 횟수. `measuring`, `confirming`(숫자를 내기 전 확인 중), 그 밖은 IFC-07 `breath` 메시지의 `reason`과 같다
     - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수. `bad_reference`·`tune`은 구간이 찼어도 센다
       - `motion`: 뒤척임·흔들림(`MOVING`을 일으킨 0.1초마다 센다)
@@ -358,6 +358,8 @@ flowchart LR
       - `short_pre`: 움직이기 전 모은 실제 표본이 5초 미만. `repeat`: 측정 구간에 이미 이은 빈 구간이 있음. `long`: 3초 넘게 움직임
       - `common`·`few_points`: 그 까닭의 움직임(통째 흔들림, 점을 따라가지 못함)
       - `tracked`: 점을 다시 찾지 못함. `reference`: 공통 흔들림과 맞지 않음. `offset`: 제자리로 돌아오지 않음
+    - `settle_by`: 자리 잡힘 보기(IFC-07 `breath_tune.settle`)의 결과별 횟수. `joined_late`: 제자리로 돌아오기를 기다렸다가 이음. `trimmed`: 새로 모은 표본의 앞부분(천천히 옮겨 가던 때)을 버림. `none`: 살피는 동안 버린 것이 없음
+    - `trimmed_s_max`: 이 구간에서 한 번에 버린 가장 긴 앞부분(초, 소수 1자리)
     - `points_used`: 지금 고르는 점 수. `points_cut`: 시험 값보다 줄였으면 그 까닭(`too_slow`), 아니면 null
     - `last_eval`: 이 구간 마지막 판정의 재료. 이 구간에 판정이 없으면 null. 계산하기 전에 멈춘 단계의 값은 null. 주파수는 호흡수와 같은 뜻이라 넣지 않는다
       ```json
@@ -553,6 +555,7 @@ flowchart LR
   | `confirm` | 3 | 1~5(정수) | 판정이 이만큼 이어져야 숫자를 낸다 |
   | `bpm_min` | 12 | 10~30 | 찾는 호흡수 하한(분당). 12 미만이면 느린 흔들림(0.15~0.2Hz)이 찾는 범위에 들어온다 |
   | `bpm_max` | 90 | 40~150 | 찾는 호흡수 상한(분당) |
+  | `settle` | false | 참·거짓 | 참이면 자리 잡힘 보기. 움직인 뒤 이불이 천천히 자리 잡는 것을 표본에 섞지 않는다(아래). 바로 멎으면 지금과 같은 때에 끝난다 |
   | `join` | false | 참·거짓 | 참이면 이어 재기. 모으는 중이든 숫자를 내는 중이든 짧게 움직였다가 제자리로 돌아오면 앞 표본을 버리지 않고 잇는다(아래) |
 
   - 이어 재기(`join` 참)
@@ -564,6 +567,11 @@ flowchart LR
     - 판정에서 빈 구간은 그 점의 평균으로 채운다(직선으로 잇지 않음. 가짜 느린 물결을 만들지 않게). 추세도 빈 구간을 빼고 구한다
     - 이은 뒤 4초(판정의 최근 구간)를 모을 때까지 `WARMUP`(`collecting`, 남은 초)이고, 숫자는 확인(`confirm`)을 처음부터 다시 거쳐 낸다. 그때 자리 차이를 다시 맞춘다
     - 이은 구간도 판정의 다른 검사를 모두 그대로 거친다
+  - 자리 잡힘 보기(`settle` 참)
+    - 이어 재기 중: `calm_s`에 제자리가 아니어도 움직인 점의 어긋남이 줄어들고 있으면 0.5초마다 다시 본다(그 사이 `MOVING` `settling`). 늦게 볼 때는 최근 1초 표본으로 자리를 잰다. `calm_s` 뒤 3초 안에 제자리가 되면 잇고(빈 구간 최대 약 6.5초), 아니면 새로 모은다
+    - 새로 모을 때: 기다리지 않고 지금처럼 모은다. 1초마다 점의 이동 평균 자리(가장 느린 숨 한 번 길이, 기본 5초. 숨이 거의 지워짐)를 최근 같은 길이의 평균 자리와 견준다. 차이의 가운데값이 문턱(0.2px와 숨 진폭 추정의 0.7배 가운데 큰 것)을 넘는 가장 늦은 때까지 앞부분을 버린다. 움직임으로 새로 모으기 시작한 뒤 10초 안의 표본만 버린다. 버리면 `WARMUP` 남은 초가 다시 는다
+    - 10초가 지나면 버리지 않는다(느린 흔들림이 이어지는 장면에서 계속 버리지 않게)
+    - 최대 기다림(3초)·살피는 길이(10초)는 바꿀 수 없다
     - 잇지 않으면 전처럼 점을 다시 고르고 15초를 새로 모은다. 까닭은 IFC-05 `breath_diag.join_by`
     - 다시 숫자가 나오기까지: 잇지 않으면 움직임이 그친 뒤 약 17초(잠잠 2 + 모으기 15), 이으면 약 7~9초
 
@@ -575,15 +583,17 @@ flowchart LR
   - 저장해 둔 값이 앱을 바꾼 뒤 범위를 벗어나면 읽을 때 `breath_tune`만 버린다
 - `breath_tune_spec`: 읽기 전용(응답에만 있고 저장하지 않는다). `PUT`에 넣으면 400 `bad_tune:breath_tune_spec`. 웹은 기본값·범위를 따로 들고 있지 않고 이것을 쓴다
   ```json
-  {"version": 2,
+  {"version": 3,
    "keys": {"points": {"type": "int", "default": 300, "min": 100, "max": 600}, "move_px": {"type": "float", "default": 1.5, "min": 1.0, "max": 4.0}},
    "rules": ["window_min_s<=window_max_s", "bpm_min<bpm_max", "window_min_s*bpm_min/60>=2"],
-   "presets": {"big_breath": {}, "small_breath": {}}}
+   "presets": {"big_breath": {"move_px": 3.0}, "small_breath": {}}}
   ```
   - `version`: 키·범위·기본값을 바꾸면 오른다
   - `keys`: 위 표의 키 모두. `type`은 `int`·`float`·`bool`. `bool`은 `default`만 있고 `min`·`max`가 없다
   - `rules`: 위 규칙(설명용 문자열)
-  - `presets`: 빠른 선택(바꾸는 키만). 실기에서 견줘 정할 때까지 빈 객체
+  - `presets`: 빠른 선택(바꾸는 키만)
+    - `big_breath`: `{"move_px": 3.0}`. 숨이 커서 움직임으로 잘못 보이는 장면(합성 장면에서 고름)
+    - `small_breath`: 실기에서 견줘 정할 때까지 빈 객체
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
   - 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:breath_enabled`
 - `record_audio`
@@ -785,6 +795,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2027-01-01 | IFC-07 `breath_tune.settle`(자리 잡힘 보기, 기본 거짓)·`breath_tune_spec` `version` 3, IFC-02 `reason` `settling`, IFC-05 `breath_diag.settle_by`·`trimmed_s_max` 추가(PM 확정). 앱의 `join_by` 목록을 이 문서에 맞춤(`short_pre`가 빠져 있었음), `presets.big_breath` 값 `{"move_px": 3.0}`(PM 확정) |
 | 2027-01-01 | IFC-07 `breath_tune.join`(이어 재기, 참·거짓, 기본 거짓, 모으는 중에도 이음)·`breath_tune_spec` `version` 2, IFC-05 `breath_diag.join_by` 추가(사용자 요청, PM 요청) |
 | 2027-01-01 | IFC-07 `breath_tune`(호흡 측정 시험 값, 관리자)·`breath_tune_spec`(기본값·범위·빠른 선택, 읽기 전용), SSE `breath`에 `tuned`·`move_cause`·`moved_ago_ms`, IFC-05 `breath_tuned`·`breath_diag.tune`·`points_used`·`points_cut`·`restart_by` `tune`·`too_slow` 추가(사용자 요청, PM 확정) |
 | 2027-01-01 | 호흡: 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나 이어서 움직인 것만 셈(줌에서 따로 튀는 점으로 MOVING이 되풀이되던 것, PM 요청). IFC-05 `breath_diag`에 `scattered_avg`·`scattered_max` 추가 |
