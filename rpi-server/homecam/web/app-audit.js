@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 6/11: 최근 접속 기록.
+// 홈캠 웹 화면 6/12: 최근 접속 기록.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====

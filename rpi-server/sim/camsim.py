@@ -44,6 +44,11 @@
   시뮬레이터 전용: 호흡수 추정 흉내. 설정 breath_enabled 가 켜져 있으면 SSE "breath" 를 1초마다 보낸다
   (켠 뒤 BREATH_WARMUP_S 동안 WARMUP, 그 뒤 MEASURING). state 로 상태를 고정(null 이면 풀림), pause 면 보내지 않음(끊김 흉내)
 - 요청마다 SSE "access" 이벤트(ts_ms, ip, method, path(쿼리 없음), status, result)를 보낸다(IFC, SECR-02)
+- 점 움직임 기록(BRR-06, 계약 2027-01-01): POST /breath/rec/start {"max_s"?} · stop · mark {"kind", "n"?},
+  GET /breath/rec/status, GET /breath/rec/file(Content-Length·X-Rec-Id, 저절로 지우지 않음), DELETE /breath/rec?id=
+  (id 가 다르면 409 other_id). 세기 규칙: count_start 는 기록 중에만, 끝·횟수·취소는 멈춘 직후에도. 어기면 409 no_count, 틀린 본문 400 bad_mark. 내용은 합성 바이트(HCBR 머리 + 정해진 무늬)
+- POST /sim/breath-rec {"bytes"?, "chunk_delay_s"?, "no_length"?, "claim_bytes"?, "short_by"?, "expire_s"?, "reset"?}
+  시뮬레이터 전용: 기록 크기(기록 중 이 크기까지 늘어남)·보내는 속도·틀린 응답 흉내. 기록 상태는 GET /sim/breath-rec
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -58,6 +63,7 @@ import math
 import os
 import queue
 import random
+import secrets
 import re
 import shutil
 import subprocess
@@ -355,12 +361,127 @@ def clock_filter() -> str | None:
             ":fontsize=h/14:fontcolor=white:box=1:boxcolor=black@0.6:x=w/40:y=h/40")
 
 
+class FakeBreathRec:
+    """점 움직임 기록 흉내(BRR-05·06). 메모리에만 둔다. 파일 내용은 합성 바이트."""
+    KINDS = ("count_start", "count_end", "count_cancel", "count")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sim = {"bytes": 64 * 1024, "chunk_delay_s": 0.0, "no_length": False, "claim_bytes": None,
+                    "short_by": 0, "expire_s": 1800}
+        self.log = {"starts": 0, "deletes": [], "served": [], "marks": []}   # 시험이 본다(served: 끝까지 보냈는지)
+        self.reset()
+
+    def reset(self):
+        self.state, self.id, self.t0, self.max_s, self.stopped, self.stop_reason = "idle", None, 0.0, 0, None, None
+        self.marks: list = []
+        self.segs: list = []   # 세기 구간 {open, cancel, n}
+        self.config_changed = False
+
+    def _tick(self):
+        now = time.monotonic()
+        if self.state == "recording" and now - self.t0 >= self.max_s:
+            self.state, self.stopped, self.stop_reason = "ready", now, "max_s"
+        if self.state == "ready" and now - self.stopped >= self.sim["expire_s"]:
+            self.reset()
+
+    def size(self) -> int:
+        if self.state == "recording":
+            return min(self.sim["bytes"], int(self.sim["bytes"] * (time.monotonic() - self.t0) / max(self.max_s, 1)))
+        return self.sim["bytes"] if self.state == "ready" else 0
+
+    def status(self) -> dict:
+        with self.lock:
+            self._tick()
+            now = time.monotonic()
+            return {"state": self.state, "id": self.id,
+                    "elapsed_s": round((self.stopped or now) - self.t0, 1) if self.id else 0,
+                    "max_s": self.max_s, "steps": int(((self.stopped or now) - self.t0) * 10) if self.id else 0,
+                    "bytes": self.size(), "stop_reason": self.stop_reason,
+                    "expires_in_s": max(0, round(self.sim["expire_s"] - (now - self.stopped))) if self.state == "ready" else None,
+                    "config_changed": self.config_changed,
+                    "marks": [{"kind": m["kind"], "t_ns": m["t_ns"]} for m in self.marks]}
+
+    def start(self, max_s, breath_on: bool):
+        with self.lock:
+            self._tick()
+            if self.state == "recording":
+                return 409, {"ok": False, "error": "busy"}
+            if not breath_on:
+                return 409, {"ok": False, "error": "breath_off"}
+            if max_s is None:
+                max_s = 600
+            if not isinstance(max_s, int) or isinstance(max_s, bool) or not 60 <= max_s <= 600:
+                return 400, {"ok": False, "error": "bad_max_s"}
+            self.reset()
+            self.state, self.id, self.t0, self.max_s = "recording", secrets.token_hex(8), time.monotonic(), max_s
+            self.log["starts"] += 1
+            return 200, {"id": self.id, "max_s": max_s}
+
+    def stop(self):
+        with self.lock:
+            self._tick()
+            if self.state == "recording":
+                self.state, self.stopped, self.stop_reason = "ready", time.monotonic(), "stopped"
+        return 200, self.status()
+
+    def mark(self, body):
+        kind = body.get("kind") if isinstance(body, dict) else None
+        with self.lock:
+            self._tick()
+            if kind not in self.KINDS:
+                return 400, {"ok": False, "error": "bad_mark"}
+            n = body.get("n")
+            if kind == "count" and (not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 300):
+                return 400, {"ok": False, "error": "bad_mark"}
+            # count_start 는 기록 중에만. 끝·횟수·취소는 저절로 멈춘 직후(ready)에도 받는다(앱 설계 2027-01-01)
+            if self.state != "recording" and (kind == "count_start" or self.state != "ready"):
+                return 409, {"ok": False, "error": "not_recording"}
+            segs = self.segs
+            if kind == "count_start":
+                if segs and segs[-1]["open"]:
+                    segs[-1].update(open=False, cancel=True)   # 열린 세기가 있으면 취소로 닫고 새로 연다
+                segs.append({"open": True, "cancel": False, "n": None})
+            elif kind in ("count_end", "count_cancel"):
+                if not segs or not segs[-1]["open"]:
+                    return 409, {"ok": False, "error": "no_count"}
+                segs[-1].update(open=False, cancel=kind == "count_cancel")
+            else:
+                # 닫힌 구간 가운데 횟수가 없는 마지막 구간. 취소된 구간이면 no_count
+                cand = [s for s in segs if not s["open"] and s["n"] is None]
+                if not cand or cand[-1]["cancel"]:
+                    return 409, {"ok": False, "error": "no_count"}
+                cand[-1]["n"] = n
+            m = {"kind": kind, "t_ns": time.monotonic_ns(), **({"n": n} if kind == "count" else {})}
+            self.marks.append(m)
+            self.log["marks"].append(dict(m))
+            return 200, {"t_ns": m["t_ns"]}
+
+    def delete(self, rid):
+        with self.lock:
+            self._tick()
+            if rid is not None and rid != self.id:
+                self.log["deletes"].append((rid, False))
+                return 409, {"ok": False, "error": "other_id"}
+            self.log["deletes"].append((rid, True))
+            self.reset()
+            return 200, {"ok": True}
+
+    @staticmethod
+    def content(n: int) -> bytes:
+        """합성 내용: HCBR 머리 뒤에 0..255 되풀이(시험이 바이트를 견줄 수 있게)."""
+        head = b"HCBR\x01\x00"
+        body = bytes(range(256)) * (n // 256 + 1)
+        return (head + body)[:n]
+
+
 class FakeCamera:
     frag_ms = 100   # 실시간 조각 길이(실제 공기계 앱과 같게)
     start_delay_ms = 0   # 실시간 연결 뒤 첫 영상까지 기다리는 시간(실제 공기계는 다음 키프레임까지 약 1초)
 
     def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
         self.lock = threading.Lock()
+        self.rec = FakeBreathRec()
         self.cache = cache
         self.ffmpeg = ffmpeg
         self.started = time.time()
@@ -954,6 +1075,13 @@ def make_handler(cam: FakeCamera, token: str):
                 return self.send_json(200, {"lenses": SIM_LENSES})
             if path == "/call-enable":
                 return self.send_json(200, {"enabled": cam.call_enabled})
+            if path == "/breath/rec/status":
+                return self.send_json(200, cam.rec.status())
+            if path == "/breath/rec/file":
+                return self.rec_file()
+            if path == "/sim/breath-rec":
+                return self.send_json(200, {**cam.rec.log, "deletes": [list(d) for d in cam.rec.log["deletes"]],
+                                            "state": cam.rec.status()["state"]})
             self.send_json(404, {"ok": False, "error": "not_found"})
 
         def do_HEAD(self):
@@ -1178,12 +1306,73 @@ def make_handler(cam: FakeCamera, token: str):
                 cam.detect(body["kind"])
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"hq_recording": cam.current is not None})
+            if path == "/breath/rec/start":
+                return self.send_json(*cam.rec.start((body or {}).get("max_s") if isinstance(body, dict) else None,
+                                                     cam.config.get("breath_enabled") is True))
+            if path == "/breath/rec/stop":
+                return self.send_json(*cam.rec.stop())
+            if path == "/breath/rec/mark":
+                return self.send_json(*cam.rec.mark(body))
+            if path == "/sim/breath-rec" and isinstance(body, dict):
+                if body.get("reset"):
+                    cam.rec.reset()
+                    cam.rec.log.update(starts=0, deletes=[], served=[], marks=[])
+                for k in ("bytes", "chunk_delay_s", "no_length", "claim_bytes", "short_by", "expire_s"):
+                    if k in body:
+                        cam.rec.sim[k] = body[k]
+                return self.send_json(200, {"ok": True})
             if path == "/sim/update-approve":
                 if not cam.update["offer"]:
                     return self.send_json(409, {"ok": False, "error": "no_offer"})
                 cam.set_update("requested")
                 return self.send_json(200, {"state": "requested"})
             self.send_json(404, {"ok": False, "error": "not_found"})
+
+        def do_DELETE(self):
+            if not self.authed():
+                return
+            path = urllib.parse.urlsplit(self.path).path
+            self.read_json()
+            if path == "/breath/rec":
+                return self.send_json(*cam.rec.delete(self.q("id")))
+            self.send_json(404, {"ok": False, "error": "not_found"})
+
+        def rec_file(self):
+            """기록 파일. 저절로 지우지 않는다(계약: RPi 가 끝까지 보낸 뒤 DELETE ?id=). 끝까지 보냈는지 기록한다"""
+            r = cam.rec
+            with r.lock:
+                r._tick()
+                state, rid, n = r.state, r.id, r.size()
+            if state == "recording":
+                return self.send_json(409, {"ok": False, "error": "recording"})
+            if state != "ready":
+                return self.send_json(404, {"ok": False, "error": "none"})
+            sim = dict(r.sim)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            if not sim["no_length"]:
+                self.send_header("Content-Length", str(sim["claim_bytes"] if sim["claim_bytes"] is not None else n))
+            else:
+                self.send_header("Connection", "close")
+                self.close_connection = True
+            self.send_header("X-Rec-Id", rid)
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            data = FakeBreathRec.content(n - int(sim["short_by"] or 0))
+            sent = 0
+            try:
+                for i in range(0, len(data), 64 * 1024):
+                    self.wfile.write(data[i:i + 64 * 1024])
+                    sent += len(data[i:i + 64 * 1024])
+                    if sim["chunk_delay_s"]:
+                        time.sleep(sim["chunk_delay_s"])
+                self.wfile.flush()
+            except OSError:
+                self.close_connection = True
+            r.log["served"].append({"id": rid, "sent": sent, "complete": sent == n})
+            if sent < n:
+                self.close_connection = True
 
         def update_apk(self):
             u = cam.update

@@ -71,6 +71,116 @@
 ],
 "s": 404
 },
+"- admin DELETE /api/breath/rec": {
+"a": [
+[
+"audit",
+"breath_rec_delete",
+[
+"cam",
+"port",
+"result",
+"role",
+"sid"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"- admin DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin DELETE /api/ca.crt": {
 "b": {
 "ok": false
@@ -582,6 +692,122 @@
 "x-content-type-options"
 ],
 "s": 200
+},
+"- admin GET /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"breath_rec_download",
+[
+"bytes",
+"cam",
+"complete",
+"deleted",
+"port",
+"result",
+"role",
+"secs",
+"sid"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
+"b": {
+"code": "none",
+"error": "공기계가 요청을 거절했습니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/breath/rec/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"- admin GET /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
 },
 "- admin GET /api/ca.crt": {
 "b": {
@@ -1289,6 +1515,78 @@
 ],
 "s": 404
 },
+"- admin HEAD /api/breath/rec": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/file": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/mark": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/start": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/breath/rec/stop": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin HEAD /api/ca.crt": {
 "h": [
 "cache-control",
@@ -1678,6 +1976,78 @@
 ],
 "s": 501
 },
+"- admin OPTIONS /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/breath/rec/stop": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- admin OPTIONS /api/ca.crt": {
 "b": "(json 아님)",
 "h": [
@@ -2048,6 +2418,78 @@
 "s": 501
 },
 "- admin PATCH /api/audit/download": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/breath/rec/stop": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -2451,6 +2893,99 @@
 "x-content-type-options"
 ],
 "s": 404
+},
+"- admin POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"- admin POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 400
+},
+"- admin POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/breath/rec/stop": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
 },
 "- admin POST /api/ca.crt": {
 "b": {
@@ -3005,6 +3540,102 @@
 "s": 404
 },
 "- admin PUT /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -3589,6 +4220,278 @@
 {
 "method": "DELETE",
 "path": "/api/audit/download",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/mark": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/status": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/breath/rec/stop",
 "port": "web",
 "role": "guest"
 }
@@ -4692,6 +5595,278 @@
 ],
 "s": 403
 },
+"- guest GET /api/breath/rec": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/mark": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/status": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/stop",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest GET /api/ca.crt": {
 "b": {
 "ok": false
@@ -5731,6 +6906,230 @@
 ],
 "s": 403
 },
+"- guest HEAD /api/breath/rec": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/mark": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/status": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/breath/rec/stop",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest HEAD /api/ca.crt": {
 "a": [
 [
@@ -6518,6 +7917,78 @@
 ],
 "s": 501
 },
+"- guest OPTIONS /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/breath/rec/stop": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- guest OPTIONS /api/ca.crt": {
 "b": "(json 아님)",
 "h": [
@@ -6888,6 +8359,78 @@
 "s": 501
 },
 "- guest PATCH /api/audit/download": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/breath/rec/stop": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -7361,6 +8904,278 @@
 {
 "method": "POST",
 "path": "/api/audit/download",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/mark": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/status": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/stop",
 "port": "web",
 "role": "guest"
 }
@@ -8326,6 +10141,278 @@
 {
 "method": "PUT",
 "path": "/api/audit/download",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/file": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/mark": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/status": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/stop",
 "port": "web",
 "role": "guest"
 }
@@ -9346,6 +11433,110 @@
 ],
 "s": 401
 },
+"- hub DELETE /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/breath/rec/stop": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub DELETE /api/ca.crt": {
 "b": {
 "login": true,
@@ -9866,6 +12057,110 @@
 "s": 401
 },
 "- hub GET /api/audit/download": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/breath/rec/stop": {
 "b": {
 "login": true,
 "ok": false
@@ -10404,6 +12699,78 @@
 ],
 "s": 401
 },
+"- hub HEAD /api/breath/rec": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/file": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/mark": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/start": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/breath/rec/stop": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub HEAD /api/ca.crt": {
 "h": [
 "cache-control",
@@ -10792,6 +13159,78 @@
 ],
 "s": 501
 },
+"- hub OPTIONS /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/breath/rec/stop": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- hub OPTIONS /api/ca.crt": {
 "b": "(json 아님)",
 "h": [
@@ -11162,6 +13601,78 @@
 "s": 501
 },
 "- hub PATCH /api/audit/download": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/breath/rec/stop": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -11558,6 +14069,110 @@
 "s": 401
 },
 "- hub POST /api/audit/download": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/breath/rec/stop": {
 "b": {
 "login": true,
 "ok": false
@@ -12090,6 +14705,110 @@
 "s": 401
 },
 "- hub PUT /api/audit/download": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/breath/rec/stop": {
 "b": {
 "login": true,
 "ok": false
@@ -12635,6 +15354,110 @@
 ],
 "s": 401
 },
+"- none DELETE /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/breath/rec/stop": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none DELETE /api/ca.crt": {
 "b": {
 "login": true,
@@ -13155,6 +15978,110 @@
 "s": 401
 },
 "- none GET /api/audit/download": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/breath/rec/stop": {
 "b": {
 "login": true,
 "ok": false
@@ -13708,6 +16635,78 @@
 ],
 "s": 401
 },
+"- none HEAD /api/breath/rec": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/file": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/mark": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/start": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/status": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/breath/rec/stop": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none HEAD /api/ca.crt": {
 "h": [
 "cache-control",
@@ -14096,6 +17095,78 @@
 ],
 "s": 501
 },
+"- none OPTIONS /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/breath/rec/stop": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- none OPTIONS /api/ca.crt": {
 "b": "(json 아님)",
 "h": [
@@ -14466,6 +17537,78 @@
 "s": 501
 },
 "- none PATCH /api/audit/download": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/file": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/mark": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/start": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/status": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/breath/rec/stop": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -14862,6 +18005,110 @@
 "s": 401
 },
 "- none POST /api/audit/download": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/breath/rec/stop": {
 "b": {
 "login": true,
 "ok": false
@@ -15420,6 +18667,110 @@
 ],
 "s": 401
 },
+"- none PUT /api/breath/rec": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/file": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/mark": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/start": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/status": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/breath/rec/stop": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none PUT /api/ca.crt": {
 "b": {
 "login": true,
@@ -15929,6 +19280,110 @@
 ],
 "s": 404
 },
+"cam admin GET /api/breath/rec/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/file?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/mark?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/start?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/status?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec/stop?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/breath/rec?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "cam admin GET /api/ca.crt?cam=zz": {
 "b": {
 "error": "unknown_cam",
@@ -16306,6 +19761,110 @@
 "s": 404
 },
 "cam admin POST /api/audit?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/file?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/mark?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/start?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/status?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec/stop?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/breath/rec?cam=zz": {
 "b": {
 "error": "unknown_cam",
 "ok": false
@@ -16706,6 +20265,110 @@
 "s": 404
 },
 "cam admin PUT /api/audit?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/file?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/mark?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/start?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/status?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec/stop?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/breath/rec?cam=zz": {
 "b": {
 "error": "unknown_cam",
 "ok": false
@@ -17172,6 +20835,278 @@
 {
 "method": "GET",
 "path": "/api/audit",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/file?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/mark?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/start?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/status?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec/stop?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec/stop",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/breath/rec?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/breath/rec",
 "port": "web",
 "role": "guest"
 }
@@ -18027,6 +21962,278 @@
 ],
 "s": 403
 },
+"cam guest POST /api/breath/rec/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/file?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/mark?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/start?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/status?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec/stop?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec/stop",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/breath/rec?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/breath/rec",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cam guest POST /api/ca.crt?cam=zz": {
 "a": [
 [
@@ -18817,6 +23024,278 @@
 {
 "method": "PUT",
 "path": "/api/audit",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/file?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/file",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/mark?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/mark",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/start?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/start",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/status?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/status",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec/stop?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec/stop",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/breath/rec?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/breath/rec",
 "port": "web",
 "role": "guest"
 }
@@ -19701,6 +24180,102 @@
 ],
 "s": 403
 },
+"cross admin DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin DELETE /api/ca.crt": {
 "b": {
 "ok": false
@@ -20050,6 +24625,102 @@
 "s": 403
 },
 "cross admin POST /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -20421,6 +25092,102 @@
 ],
 "s": 403
 },
+"cross admin PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin PUT /api/ca.crt": {
 "b": {
 "ok": false
@@ -20770,6 +25537,102 @@
 "s": 403
 },
 "cross guest DELETE /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -21141,6 +26004,102 @@
 ],
 "s": 403
 },
+"cross guest POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross guest POST /api/ca.crt": {
 "b": {
 "ok": false
@@ -21490,6 +26449,102 @@
 "s": 403
 },
 "cross guest PUT /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -21861,6 +26916,102 @@
 ],
 "s": 403
 },
+"cross none DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none DELETE /api/ca.crt": {
 "b": {
 "ok": false
@@ -22221,6 +27372,102 @@
 ],
 "s": 403
 },
+"cross none POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none POST /api/ca.crt": {
 "b": {
 "ok": false
@@ -22570,6 +27817,102 @@
 "s": 403
 },
 "cross none PUT /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -23220,6 +28563,102 @@
 ],
 "s": 403
 },
+"noorigin admin DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin DELETE /api/ca.crt": {
 "b": {
 "ok": false
@@ -23569,6 +29008,102 @@
 "s": 403
 },
 "noorigin admin POST /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -23940,6 +29475,102 @@
 ],
 "s": 403
 },
+"noorigin admin PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin PUT /api/ca.crt": {
 "b": {
 "ok": false
@@ -24289,6 +29920,102 @@
 "s": 403
 },
 "noorigin guest DELETE /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -24660,6 +30387,102 @@
 ],
 "s": 403
 },
+"noorigin guest POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin guest POST /api/ca.crt": {
 "b": {
 "ok": false
@@ -25009,6 +30832,102 @@
 "s": 403
 },
 "noorigin guest PUT /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -25380,6 +31299,102 @@
 ],
 "s": 403
 },
+"noorigin none DELETE /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/breath/rec/stop": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin none DELETE /api/ca.crt": {
 "b": {
 "ok": false
@@ -25729,6 +31744,102 @@
 "s": 403
 },
 "noorigin none POST /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/breath/rec/stop": {
 "b": {
 "ok": false
 },
@@ -26104,6 +32215,102 @@
 "s": 403
 },
 "noorigin none PUT /api/audit/download": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/file": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/mark": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/start": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/status": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/breath/rec/stop": {
 "b": {
 "ok": false
 },

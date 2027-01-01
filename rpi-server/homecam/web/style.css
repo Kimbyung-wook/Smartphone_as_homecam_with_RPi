@@ -428,3 +428,27 @@ body.grid-on .guest-bar { display: none; }
   .breath-panel:not(.folded) { bottom: 6px; }
   .breath-wave-row canvas { width: 72px; height: 20px; }
 }
+
+/* 점 움직임 기록(시험용, 관리자만, app-breathrec.js) */
+/* 줄을 hidden 으로 숨긴다. display 를 정한 규칙(.tune-btns 등)보다 앞서게 */
+details.rec [hidden], #rec-count-screen [hidden] { display: none !important; }
+details.rec .rec-status { margin: 8px 0 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
+details.rec .rec-combo { margin: 2px 0 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+details.rec .rec-ask { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; margin: 6px 0; }
+details.rec .rec-ask .rec-combo { color: var(--ink); }
+details.rec a.rec-dl { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel); color: inherit; text-decoration: none; }
+details.rec select { min-height: 40px; }
+/* 1분 세기: 어두운 방에서 아이를 보며 쓴다. 테마와 관계없이 검은 바탕에 어두운 글자, 큰 단추. 초록·강조색·움직임 없음 */
+#rec-count-screen { position: fixed; inset: 0; z-index: 50; background: #000; color: #7a6f64; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); text-align: center; }
+#rec-count-screen[hidden] { display: none; }
+#rec-count-screen .rc-note { position: absolute; top: calc(12px + env(safe-area-inset-top)); left: 0; right: 0; margin: 0; font-size: 13px; color: #4f4840; }
+#rec-count-screen .rc-big { margin: 0; font-size: min(34vw, 180px); line-height: 1; font-weight: 300; font-variant-numeric: tabular-nums; color: #6e645a; min-height: 1em; }
+#rec-count-screen .rc-text { margin: 0; font-size: 20px; min-height: 1.5em; }
+#rec-count-screen .rc-in { display: flex; flex-direction: column; gap: 6px; font-size: 18px; }
+#rec-count-screen input { width: min(60vw, 240px); min-height: 72px; font-size: 40px; text-align: center; background: #0d0d0d; color: #8a7e72;
+  border: 1px solid #2a2622; border-radius: 12px; }
+#rec-count-screen .rc-btns { display: flex; flex-direction: column; gap: 14px; width: min(88vw, 420px); margin-top: 8px; }
+#rec-count-screen button { min-height: 88px; font-size: 26px; background: #0d0d0d; color: #8a7e72; border: 1px solid #2a2622; border-radius: 14px; }
+#rec-count-screen button:focus-visible, #rec-count-screen input:focus-visible { outline: 2px solid #5a5048; outline-offset: 2px; }

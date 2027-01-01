@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 7/11: 설정 화면, 렌즈, 실제 적용 값 알림, 호흡 측정 시험 설정.
+// 홈캠 웹 화면 7/12: 설정 화면, 렌즈, 실제 적용 값 알림, 호흡 측정 시험 설정.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====
@@ -714,6 +714,7 @@ async function loadSettings() {
         const p = document.createElement("p"); p.className = "note"; p.id = "tune-old";
         p.textContent = "호흡 측정 시험 설정은 공기계 앱을 업데이트해야 쓸 수 있습니다"; fs.append(p);
       }
+      recPanel.build(fs);   // 점 움직임 기록(시험용, app-breathrec.js). 읽기 전에는 부르지 않는다(이 함수는 시작 뒤에만 불림)
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }

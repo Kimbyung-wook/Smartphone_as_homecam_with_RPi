@@ -75,6 +75,13 @@ ROUTES = (
     R("POST",   "/api/call/offer",    ADMIN,  "call_offer"),
     # 손님도 끊을 수 있다: 관리자 시간이 통화 중에 끝나도 끊어야 한다. 손님은 자기 세션이 건 통화만(처리 함수가 봄)
     R("POST",   "/api/call/hangup",   GUEST,  "call_hangup"),
+    # 점 움직임 기록(시험용, BRP-01). 관리자만. 내용은 RPi 에 남기지 않는다(handlers/breathrec.py)
+    R("POST",   "/api/breath/rec/start",  ADMIN, "breath_rec_start"),
+    R("POST",   "/api/breath/rec/stop",   ADMIN, "breath_rec_stop"),
+    R("POST",   "/api/breath/rec/mark",   ADMIN, "breath_rec_mark"),
+    R("GET",    "/api/breath/rec/status", ADMIN, "breath_rec_status"),
+    R("GET",    "/api/breath/rec/file",   ADMIN, "breath_rec_file"),
+    R("DELETE", "/api/breath/rec",        ADMIN, "breath_rec_delete"),
 )
 del R
 

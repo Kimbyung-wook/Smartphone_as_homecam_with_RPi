@@ -37,6 +37,7 @@ from .audiolog import RecordAudioLog
 from .config import CameraConfig, Config
 from .state import CamState, State, call_accepts
 from . import routes
+from .handlers.breathrec import BreathRecMixin
 from .handlers.auth import ADMIN_S, ADMIN_SESSION_FAILS, COOKIE, AuthMixin  # noqa: F401 (밖에서 server.X 로 쓰던 이름)
 from .handlers.hub import (HUB_NONCE, HUB_NONCE_KEEP, HUB_NONCE_TTL_S, HUB_SIG_VERSION, HUB_TAG,  # noqa: F401
                            HUB_WAIT_MAX_S, HUB_WAITERS_MAX, HubMixin, HubNonces, HubRejects, HubSeen)
@@ -193,6 +194,7 @@ class App:
         self.call_cam: str | None = None   # 마지막으로 영상통화를 건 공기계(끊기 요청에 cam 이 없을 때)
         self.diag_times: list[float] = []   # 웹 진단 로그 시각(너무 자주 남기지 않게)
         self.diag_lock = threading.Lock()
+        self.breath_rec_lock = threading.Lock()   # 점 움직임 기록 내려받기는 모든 공기계를 통틀어 한 번에 하나(BRP-02)
         self.tls_ctx = tls_context(cfg) if cfg.tls_enabled else None
         self.tls_info = tls_info(cfg)
         self.version = version.read()
@@ -369,7 +371,7 @@ def ntp_synced() -> bool | None:
     return (d / "synchronized").exists()
 
 
-class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BaseHTTPRequestHandler):
+class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BreathRecMixin, BaseHTTPRequestHandler):
     """요청 처리. 연결·본문·응답 도우미와 문(허브·웹 API)은 여기, 경로별 처리 함수는 handlers/ 믹스인,
     누가 어느 경로를 쓰는지는 routes.ROUTES 표"""
     protocol_version = "HTTP/1.1"

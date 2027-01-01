@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 1/11: 공통 도구, 공기계 고르기, 손님 모드(역할), 탭, 첫 화면 진단.
+// 홈캠 웹 화면 1/12: 공통 도구, 공기계 고르기, 손님 모드(역할), 탭, 첫 화면 진단.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====
@@ -23,7 +23,7 @@ function liveTarget(gaps) {
 // ---------------- 공기계 고르기(여러 대) ----------------
 // 공기계마다 다른 API(영상·녹화·설정·상태·회전·통화)에는 고른 공기계를 cam 인자로 붙인다.
 // 공기계가 한 대면 붙이지 않는다(1대 구성의 요청은 그대로). 고른 공기계는 보는 기기마다 기억한다
-const CAM_API = /^\/api\/(live|media\/|thumb\/|timeline|state|config|lenses|view|call\/)/;
+const CAM_API = /^\/api\/(live|media\/|thumb\/|timeline|state|config|lenses|view|call\/|breath\/rec)/;
 const camSel = {
   id: null,      // 고른 공기계 id. null = 첫 공기계(cam 인자 없음)
   list: [],      // [{id, name, ok, call_accept}] (/api/state cams)
@@ -31,7 +31,7 @@ const camSel = {
     try { this.id = localStorage.getItem("homecam.cam") || null; } catch (_) { /* 기본: 첫 공기계 */ }
   },
   url(path) {
-    if (!this.id || !CAM_API.test(path)) return path;
+    if (!this.id || !CAM_API.test(path) || /[?&]cam=/.test(path)) return path;   // 공기계를 정해 보내는 요청(1분 세기)은 그대로
     return `${path}${path.includes("?") ? "&" : "?"}cam=${encodeURIComponent(this.id)}`;
   },
   name() {

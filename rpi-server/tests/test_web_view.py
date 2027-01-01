@@ -18,6 +18,8 @@ WEB = Path(__file__).resolve().parent.parent / "homecam" / "web"
 # 나눈 화면 코드(app-*.js)에서 나누기 전 app.js 부분을 감싼 표지 줄
 APP_BEGIN = "// ==== 여기부터 나누기 전 app.js 그대로 ===="
 APP_END = "// ==== 여기까지 나누기 전 app.js 그대로 ===="
+# 나눈 뒤 새로 더한 화면 파일. 나누기 전 app.js 에서 옮긴 코드가 없으므로 위 표시를 두지 않는다
+NEW_APP_FILES = {"app-breathrec.js"}
 NODE = shutil.which("node")
 ROTS = (0, 90, 180, 270)
 FLIPS = ((False, False), (True, False), (False, True), (True, True))
@@ -258,7 +260,8 @@ process.stdout.write(JSON.stringify(run(cases)));
 
 def app_src():
     """화면 코드 전체: index.html 이 읽는 app-*.js 를 그 순서대로, 각 파일의 머리말·끝줄(나누며 더한 줄)을 빼고 이은 것.
-    나누기 전 app.js(첫 두 줄 머리말 제외)와 같다. 시험은 이 글을 정규식으로 읽는다"""
+    옮겨 온 파일 부분은 나누기 전 app.js(첫 두 줄 머리말 제외)와 같다. 새로 더한 파일(NEW_APP_FILES)은 첫 줄("use strict")만 빼고 통째로.
+    시험은 이 글을 정규식으로 읽는다"""
     html = (WEB / "index.html").read_text(encoding="utf-8")
     names = re.findall(r'<script src="/(app-[a-z]+\.js)"></script>', html)
     if not names:
@@ -266,6 +269,9 @@ def app_src():
     out = []
     for name in names:
         t = (WEB / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+        if name in NEW_APP_FILES:
+            out.append(t.split("\n", 1)[1])
+            continue
         a, b = t.index(APP_BEGIN + "\n") + len(APP_BEGIN) + 1, t.index(APP_END + "\n")
         out.append(t[a:b])
     return "".join(out)
@@ -284,7 +290,8 @@ class SplitFilesTest(unittest.TestCase):
         for name in names:
             t = (WEB / name).read_text(encoding="utf-8")
             self.assertTrue(t.startswith('"use strict";\n'), name)
-            self.assertEqual((t.count(APP_BEGIN), t.count(APP_END)), (1, 1), name)
+            # 옮겨 온 파일은 표시 한 쌍, 새 파일은 표시 없음
+            self.assertEqual((t.count(APP_BEGIN), t.count(APP_END)), (0, 0) if name in NEW_APP_FILES else (1, 1), name)
         self.assertLess(html.index('src="/theme.js"'), html.index('src="/app-core.js"'))
 
 
@@ -296,7 +303,8 @@ class BootGuardTest(unittest.TestCase):
         names = re.findall(r'<script src="/(app-[a-z]+\.js)"></script>', html)
         for name in names:
             t = (WEB / name).read_text(encoding="utf-8")
-            self.assertIn(f'(window.homecamParts = window.homecamParts || []).push("{name[4:-3]}");', t.split(APP_END)[1], name)
+            tail = t if name in NEW_APP_FILES else t.split(APP_END)[1]
+            self.assertIn(f'(window.homecamParts = window.homecamParts || []).push("{name[4:-3]}");', tail, name)
         start = (WEB / "app-start.js").read_text(encoding="utf-8").split(APP_BEGIN)[0]
         want = re.search(r"const want = \[(.*?)\];", start).group(1)
         self.assertEqual(re.findall(r'"([a-z]+)"', want), [n[4:-3] for n in names[:-1]])   # index.html 순서와 같음

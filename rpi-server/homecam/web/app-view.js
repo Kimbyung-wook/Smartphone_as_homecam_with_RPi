@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 8/11: 크게 보기·화면 회전, canvas 전체 보기, 전체 보기 진단, 초점 고르기.
+// 홈캠 웹 화면 8/12: 크게 보기·화면 회전, canvas 전체 보기, 전체 보기 진단, 초점 고르기.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====
