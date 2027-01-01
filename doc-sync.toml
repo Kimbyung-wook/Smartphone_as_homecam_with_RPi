@@ -27,7 +27,7 @@ globs = ["edge-driver/*"]
 # 실기 시험 표(설계 8.1절, RT-nn). 마지막 칸이 "상태"
 [requirements]
 path = "docs/design.md"
-id_pattern = '\bRT-\d{2}\b'
+id_pattern = '\bRT-\d{2,3}\b'
 status_column = -1
 segment_separator = " · "         # 첫 조각만 대조. 예: 확인(S21U 2026-12-05) · Note8 확인 전
 confirm_prefixes = ["확인("]       # "확인 전"은 확인 주장이 아님
