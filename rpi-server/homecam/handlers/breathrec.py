@@ -2,8 +2,10 @@
 
 - 기록 내용(점 이동·센 횟수)은 RPi 의 디스크·캐시·로그·허브 응답·/api/state 에 두지 않는다
 - 본문은 정해진 키만 공기계로 보내고, 응답도 정해진 키만 웹에 보낸다(센 횟수 n 은 어디에도 돌려주지 않음)
-- 내려받기: 한 번에 하나, 크기 상한 40MB, 시간 한도, 속도 제한. 메모리에는 64KB 조각 하나만 둔다
-  PC 에 마지막 바이트까지 쓰면 그 기록의 id 로 DELETE 를 보낸다(계약 1: 지우는 주체는 RPi, id 가 다르면 공기계가 409)
+- 내려받기: 한 번에 하나, 크기 상한 40MB, 시간 한도(쓰기·읽기 대기 포함), 속도 제한. 메모리에는 64KB 조각 하나만 둔다
+  내려받기는 지우지 않는다(BRX-03: 마지막 조각이 커널 버퍼에만 들어가고 PC 가 끊기면 기록을 잃음).
+  화면이 "PC 에 저장됐는지 확인한 뒤 지우기"로 DELETE ?id= 를 부른다(id 가 다르면 공기계가 409 other_id)
+- 다른 사이트에서 연 내려받기는 받지 않는다(BRX-01, Sec-Fetch-Site)
 - 감사 기록에는 시작·내려받기·지움이 있었다는 사실만 남긴다(값 없음)
 """
 
@@ -26,16 +28,38 @@ REC_MAX_BYTES = 40 * 1024 * 1024 + 64 * 1024   # 공기계 상한 40MB + 머리 
 REC_CHUNK = 64 * 1024
 REC_RATE_BPS = 2 * 1024 * 1024   # 초당 보내는 양. 코어 1개(AES 명령 없음)에서 영상 중계·센서 수집기 몫을 남긴다(BRP-03)
 REC_READ_TIMEOUT_S = 10          # 공기계에서 한 번 읽기
-REC_TOTAL_S = 120                # 내려받기 전체
+REC_TOTAL_S = 120                # 내려받기 전체(공기계 읽기·PC 쓰기 대기 포함, BRX-02)
+REC_WRITE_TIMEOUT_S = 30         # PC 쓰기 한 번(server.STREAM_TIMEOUT_S 와 같음). 남은 전체 시간보다 길게 두지 않는다
+REC_FETCH_SITES = ("same-origin", "none")   # Sec-Fetch-Site 가 있으면 이것만(주소창·화면의 링크)
+REC_STATES = ("idle", "recording", "ready")
+REC_WORD = re.compile(r"^[a-z_]{1,32}$")
 REC_COUNT_MAX = 300
 
 
+def _num(v, integer=False):
+    """정수(또는 유한한 수)만. bool·문자열·무한대는 None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return None
+    return int(v) if integer and isinstance(v, float) and v.is_integer() else (v if not integer or isinstance(v, int) else None)
+
+
 def rec_status(obj) -> dict:
-    """공기계 상태에서 정해진 키만. marks 는 종류·시각만(센 횟수는 넣지 않음)."""
+    """공기계 상태에서 정해진 키만, 정해진 형만(BRX-04). marks 는 종류·시각만(센 횟수는 넣지 않음)."""
     obj = obj if isinstance(obj, dict) else {}
-    out = {k: obj.get(k) for k in REC_STATUS_KEYS}
+    rid, reason = obj.get("id"), obj.get("stop_reason")
+    out = {"state": obj.get("state") if obj.get("state") in REC_STATES else None,
+           "id": rid if isinstance(rid, str) and REC_ID.match(rid) else None,
+           "elapsed_s": _num(obj.get("elapsed_s")),
+           "max_s": _num(obj.get("max_s"), True),
+           "steps": _num(obj.get("steps"), True),
+           "bytes": _num(obj.get("bytes"), True),
+           "stop_reason": reason if isinstance(reason, str) and REC_WORD.match(reason) else None,
+           "expires_in_s": _num(obj.get("expires_in_s")),
+           "config_changed": obj.get("config_changed") if isinstance(obj.get("config_changed"), bool) else None}
     marks = obj.get("marks")
-    out["marks"] = [{"kind": m.get("kind"), "t_ns": m.get("t_ns")} for m in marks
+    out["marks"] = [{"kind": m.get("kind"), "t_ns": _num(m.get("t_ns"), True)} for m in marks
                     if isinstance(m, dict) and m.get("kind") in REC_KINDS][:200] if isinstance(marks, list) else []
     return out
 
@@ -89,30 +113,34 @@ class BreathRecMixin:
         self.audit("breath_rec_delete", sid=self.sid, result=code, cam=self.cam_field)
 
     def breath_rec_file(self):
-        """기록 파일을 PC 로 흘려보낸다. 끝까지 쓰면 그 id 로 지운다. 끊기면 지우지 않는다(다시 받을 수 있음)."""
+        """기록 파일을 PC 로 흘려보낸다. 지우지 않는다(다시 받을 수 있음. 지우기는 화면에서 따로).
+        ?id= 가 있으면 그 기록일 때만 보낸다(화면이 지울 id 와 받은 파일이 같게)."""
+        site = self.headers.get("Sec-Fetch-Site")
+        if site is not None and site not in REC_FETCH_SITES:
+            return self.send_json(403, {"ok": False, "code": "cross_site", "error": "이 화면에서 연 내려받기만 받습니다"})
+        want = self.query.get("id", [None])[0]
+        if want is not None and not REC_ID.match(want):
+            return self.send_json(400, {"ok": False})
         lock = self.app.breath_rec_lock
         if not lock.acquire(blocking=False):
             return self.send_json(409, {"ok": False, "code": "download_busy", "error": "다른 내려받기가 진행 중입니다"})
         t0 = time.monotonic()
-        sent, complete, deleted, result = 0, False, False, 0
         try:
-            result, sent, complete, rid = self._rec_stream(t0)
-            if complete:
-                s, _ = self.cam_call("DELETE", "/breath/rec", None, {"id": rid})
-                deleted = s == 200
-                if not deleted:
-                    log.info("점 움직임 기록%s: 받은 뒤 지우지 못함(공기계 응답 %s, 30분 뒤 저절로 지워짐)", self.unit.cam.label, s)
-            self.audit("breath_rec_download", sid=self.sid, bytes=sent, complete=complete, deleted=deleted,
+            result, sent, complete = self._rec_stream(t0, want)
+            self.audit("breath_rec_download", sid=self.sid, bytes=sent, complete=complete,
                        secs=round(time.monotonic() - t0, 1), result=result, cam=self.cam_field)
         finally:
             lock.release()   # 감사 기록까지 남긴 뒤 푼다
 
-    def _rec_stream(self, t0: float) -> tuple[int, int, bool, str | None]:
-        """(웹 상태 코드, 보낸 바이트, 끝까지 보냄, 기록 id)."""
+    def _left(self, t0: float) -> float:
+        return REC_TOTAL_S - (time.monotonic() - t0)
+
+    def _rec_stream(self, t0: float, want: str | None) -> tuple[int, int, bool]:
+        """(웹 상태 코드, 보낸 바이트, 끝까지 보냄)."""
         try:
             resp = self.unit.cam.request("GET", "/breath/rec/file", timeout=REC_READ_TIMEOUT_S)
         except CameraUnavailable:
-            return self.cam_reply(0, None), 0, False, None
+            return self.cam_reply(0, None), 0, False
         conn = resp._homecam_conn
         try:
             if resp.status != 200:
@@ -120,7 +148,7 @@ class BreathRecMixin:
                     obj = json.loads(resp.read(65536) or b"null")
                 except (ValueError, OSError):
                     obj = None
-                return self.cam_reply(resp.status, obj), 0, False, None
+                return self.cam_reply(resp.status, obj), 0, False
             rid = resp.getheader("X-Rec-Id") or ""
             try:
                 length = int(resp.getheader("Content-Length") or "")
@@ -131,7 +159,11 @@ class BreathRecMixin:
                 log.info("점 움직임 기록%s: 파일 응답이 맞지 않아 받지 않음(길이 %s)", self.unit.cam.label,
                          "없음" if length < 0 else ("0" if length == 0 else "상한 넘음"))
                 self.send_json(502, {"ok": False, "error": "공기계 기록 파일이 맞지 않습니다"})
-                return 502, 0, False, None
+                return 502, 0, False
+            if want is not None and rid != want:
+                # 화면이 본 기록과 다르다(그사이 새로 기록함). 받은 파일과 지울 id 가 어긋나지 않게 보내지 않는다
+                self.send_json(409, {"ok": False, "code": "other_id", "error": "기록이 바뀌었습니다. 상태를 다시 읽으세요"})
+                return 409, 0, False
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(length))
@@ -141,12 +173,19 @@ class BreathRecMixin:
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
-            self.stream_timeout()
             sent, why = 0, None
             while sent < length:
-                if time.monotonic() - t0 > REC_TOTAL_S:
+                left = self._left(t0)
+                if left <= 0:
                     why = "시간 초과"
                     break
+                # 읽기·쓰기 대기도 전체 한도 안에(BRX-02). 읽지 않는 PC 가 잠금을 오래 쥐지 못하게 조각마다 남은 시간으로 맞춘다
+                try:
+                    self.connection.settimeout(max(0.05, min(REC_WRITE_TIMEOUT_S, left)))
+                    if conn.sock is not None:
+                        conn.sock.settimeout(max(0.05, min(REC_READ_TIMEOUT_S, left)))
+                except OSError:
+                    pass
                 try:
                     chunk = resp.read(min(REC_CHUNK, length - sent))
                 except OSError:
@@ -162,7 +201,7 @@ class BreathRecMixin:
                 sent += len(chunk)
                 ahead = sent / REC_RATE_BPS - (time.monotonic() - t0)
                 if ahead > 0:
-                    time.sleep(min(ahead, 1.0))
+                    time.sleep(max(0.0, min(ahead, 1.0, self._left(t0))))
             complete = sent == length
             if complete:
                 try:
@@ -170,7 +209,7 @@ class BreathRecMixin:
                 except OSError:
                     complete, why = False, "PC 가 끊음"
             if not complete:
-                log.info("점 움직임 기록%s: 내려받기를 끝내지 못함(%s). 지우지 않음", self.unit.cam.label, why)
-            return 200, sent, complete, rid
+                log.info("점 움직임 기록%s: 내려받기를 끝내지 못함(%s)", self.unit.cam.label, why)
+            return 200, sent, complete
         finally:
             conn.close()   # PC 쪽이 끊겼으면 공기계 연결도 바로 끊는다(공기계가 다 보낸 것으로 알지 않게)

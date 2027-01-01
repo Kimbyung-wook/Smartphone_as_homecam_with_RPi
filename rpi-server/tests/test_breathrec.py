@@ -65,9 +65,10 @@ class BreathRecTest(unittest.TestCase):
         r.sim.update(bytes=64 * 1024, chunk_delay_s=0.0, no_length=False, claim_bytes=None, short_by=0, expire_s=1800)
 
     @classmethod
-    def raw(cls, method, path, body=None, cookie=None, timeout=15):
+    def raw(cls, method, path, body=None, cookie=None, timeout=15, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=timeout)
         h = {"Origin": f"http://127.0.0.1:{cls.port}"} if method in ("POST", "PUT", "DELETE") else {}
+        h.update(headers or {})
         if cookie:
             h["Cookie"] = cookie
         data = None
@@ -142,13 +143,17 @@ class BreathRecTest(unittest.TestCase):
         self.assertEqual(r.getheader("Cache-Control"), "no-store")
         self.assertRegex(r.getheader("Content-Disposition"), r'^attachment; filename="breath-rec-\d{8}-\d{6}\.hcbr"$')
         self.assertIsNone(r.getheader("X-Rec-Id"))   # 공기계 id 는 웹에 넘기지 않는다
-        self.assertTrue(wait_for(lambda: self.fake.rec.log["deletes"] == [(rid, True)]))   # 끝까지 보낸 뒤 그 id 로 지움
-        self.assertEqual(self.call("GET", "/api/breath/rec/status")[1]["state"], "idle")
         d = self.last_audit("breath_rec_download", self.n_dl)
-        self.assertEqual((d["complete"], d["deleted"], d["bytes"], d["result"]), (True, True, 64 * 1024, 200))
+        self.assertEqual((d["complete"], d["bytes"], d["result"]), (True, 64 * 1024, 200))
+        self.assertNotIn("deleted", d)
+        # 받기는 지우지 않는다(BRX-03). 화면이 PC 저장을 확인한 뒤 그 id 로 지운다
+        self.assertEqual(self.fake.rec.log["deletes"], [])
+        self.assertEqual(self.call("GET", "/api/breath/rec/status")[1]["state"], "ready")
         n_del = len(self.audits("breath_rec_delete"))
-        s, j, _ = self.call("DELETE", "/api/breath/rec")
+        s, j, _ = self.call("DELETE", f"/api/breath/rec?id={rid}")
         self.assertEqual((s, j), (200, {"ok": True}))
+        self.assertEqual(self.fake.rec.log["deletes"], [(rid, True)])
+        self.assertEqual(self.call("GET", "/api/breath/rec/status")[1]["state"], "idle")
         self.assertEqual(self.last_audit("breath_rec_delete", n_del)["result"], 200)
 
     def test_nothing_left(self):
@@ -169,7 +174,12 @@ class BreathRecTest(unittest.TestCase):
         for x in items:
             self.assertLessEqual(set(x), allowed, x)
         text = json.dumps(items) + "\n".join(self.logs)
-        self.assertNotIn(str(COUNT), text)
+        # 시각·포트·sid·걸린 시간에는 같은 숫자가 우연히 섞일 수 있어 그 칸은 빼고, 로그는 따로 선 숫자만 본다
+        chance = {"t", "ms", "ts", "port", "sid", "secs", "seq", "h", "prev"}
+        fixed = json.dumps([{k: v for k, v in x.items() if k not in chance} for x in items])
+        alone = r"(?<![0-9A-Za-z.])%d(?![0-9A-Za-z])" % COUNT
+        self.assertNotRegex(fixed, alone)
+        self.assertNotRegex("\n".join(self.logs), alone)
         self.assertNotIn("HCBR", text)
         self.assertNotIn("t_ns", text)
         self.assertFalse([x for x in self.app.audit.recent(500) if x.get("ev", "") in ("breath_rec_mark", "breath_rec_stop")])
@@ -266,7 +276,7 @@ class BreathRecTest(unittest.TestCase):
         self.assertEqual(self.fake.rec.status()["state"], "ready")
         self.assertEqual(self.fake.rec.status()["id"], rid)
         d = self.last_audit("breath_rec_download", self.n_dl)
-        self.assertEqual((d["complete"], d["deleted"]), (False, False))
+        self.assertFalse(d["complete"])
 
     def test_one_at_a_time(self):
         self.record_ready(640 * 1024)
@@ -321,18 +331,80 @@ class BreathRecTest(unittest.TestCase):
         finally:
             breathrec.REC_RATE_BPS, breathrec.REC_TOTAL_S = old
 
-    def test_delete_fails_after_download(self):
+    def test_download_keeps_record(self):
+        """받기는 몇 번이든 되고 지우지 않는다. ?id= 가 지금 기록과 다르면 보내지 않는다(받은 파일과 지울 id 가 같게)"""
+        rid = self.record_ready()
+        for _ in range(2):
+            s, body, _ = self.call("GET", f"/api/breath/rec/file?id={rid}")
+            self.assertEqual((s, len(body)), (200, 64 * 1024))
+            self.assertTrue(wait_for(lambda: not self.app.breath_rec_lock.locked()))
+        self.assertEqual(self.fake.rec.log["deletes"], [])
+        self.assertEqual(self.fake.rec.status()["id"], rid)
+        served = len(self.fake.rec.log["served"])
+        s, j, _ = self.call("GET", "/api/breath/rec/file?id=0000000000000000")
+        self.assertEqual((s, j.get("code")), (409, "other_id"))
+        self.assertEqual(self.call("GET", "/api/breath/rec/file?id=../x")[0], 400)
+        self.assertEqual(self.fake.rec.log["deletes"], [])
+        s, j, _ = self.call("DELETE", "/api/breath/rec?id=0000000000000000")
+        self.assertEqual((s, j.get("code")), (409, "other_id"))
+        self.assertEqual(self.fake.rec.status()["id"], rid)
+        self.assertLessEqual(len(self.fake.rec.log["served"]), served + 1)
+
+    def test_cross_site_download(self):
+        """BRX-01: Sec-Fetch-Site 가 있으면 same-origin·none 만(다른 사이트에서 연 내려받기는 403, 공기계에 묻지도 않음)"""
         self.record_ready()
-        orig = self.fake.rec.delete
-        self.fake.rec.delete = lambda rid: (500, {"ok": False, "error": "boom"})
+        for site in ("cross-site", "same-site", "bogus"):
+            r, raw = self.raw("GET", "/api/breath/rec/file", cookie=self.admin, headers={"Sec-Fetch-Site": site})
+            self.assertEqual((r.status, json.loads(raw).get("code")), (403, "cross_site"), site)
+        self.assertEqual(self.fake.rec.log["served"], [])
+        for site in ("same-origin", "none"):
+            r, raw = self.raw("GET", "/api/breath/rec/file", cookie=self.admin, headers={"Sec-Fetch-Site": site})
+            self.assertEqual((r.status, len(raw)), (200, 64 * 1024), site)
+            self.assertTrue(wait_for(lambda: not self.app.breath_rec_lock.locked()))
+
+    def test_reader_that_does_not_read(self):
+        """BRX-02: 읽지 않는 PC 도 전체 한도 안에 잠금을 놓는다(쓰기 대기가 한도에 든다)"""
+        import socket
+        self.record_ready(30 * 1024 * 1024)
+        old = breathrec.REC_RATE_BPS, breathrec.REC_TOTAL_S
+        breathrec.REC_RATE_BPS, breathrec.REC_TOTAL_S = 10 ** 10, 1.5
+        sk = socket.socket()
         try:
-            s, body, _ = self.call("GET", "/api/breath/rec/file")
-            self.assertEqual(s, 200)
+            sk.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sk.connect(("127.0.0.1", self.port))
+            sk.sendall(f"GET /api/breath/rec/file HTTP/1.1\r\nHost: x\r\nCookie: {self.admin}\r\n\r\n".encode())
+            self.assertTrue(wait_for(lambda: self.app.breath_rec_lock.locked(), 5))
+            t0 = time.monotonic()
+            self.assertTrue(wait_for(lambda: not self.app.breath_rec_lock.locked(), 10))
+            self.assertLess(time.monotonic() - t0, 4.0)   # 고치기 전에는 쓰기 한도(30초)까지 쥠
         finally:
-            self.assertTrue(wait_for(lambda: not self.app.breath_rec_lock.locked(), 20))
-            self.fake.rec.delete = orig
+            sk.close()
+            breathrec.REC_RATE_BPS, breathrec.REC_TOTAL_S = old
         d = self.last_audit("breath_rec_download", self.n_dl)
-        self.assertEqual((d["complete"], d["deleted"]), (True, False))   # 30분 만료로 지워진다(공기계)
+        self.assertFalse(d["complete"])
+        self.assertEqual(self.fake.rec.log["deletes"], [])
+
+    def test_status_types(self):
+        """BRX-04: 공기계 상태 값은 정해진 형만 넘긴다"""
+        orig = self.fake.rec.status
+        self.fake.rec.status = lambda: {
+            "state": "<b>x</b>", "id": "a b", "elapsed_s": "5", "max_s": True, "steps": 1.5, "bytes": [1],
+            "stop_reason": "Bad Reason!", "expires_in_s": {"x": 1}, "config_changed": "yes",
+            "marks": [{"kind": "count", "t_ns": "1", "n": 9}, {"kind": "evil", "t_ns": 1}, "x"], "extra": 1}
+        try:
+            s, j, _ = self.call("GET", "/api/breath/rec/status")
+        finally:
+            self.fake.rec.status = orig
+        self.assertEqual(s, 200)
+        self.assertEqual(j, {"state": None, "id": None, "elapsed_s": None, "max_s": None, "steps": None, "bytes": None,
+                             "stop_reason": None, "expires_in_s": None, "config_changed": None,
+                             "marks": [{"kind": "count", "t_ns": None}]})
+        ok = breathrec.rec_status({"state": "ready", "id": "ab12", "elapsed_s": 12.3, "max_s": 600, "steps": 3.0, "bytes": 10,
+                                   "stop_reason": "max_s", "expires_in_s": 1799, "config_changed": False,
+                                   "marks": [{"kind": "count_end", "t_ns": 5}]})
+        self.assertEqual(ok, {"state": "ready", "id": "ab12", "elapsed_s": 12.3, "max_s": 600, "steps": 3, "bytes": 10,
+                              "stop_reason": "max_s", "expires_in_s": 1799, "config_changed": False,
+                              "marks": [{"kind": "count_end", "t_ns": 5}]})
 
 
 if __name__ == "__main__":

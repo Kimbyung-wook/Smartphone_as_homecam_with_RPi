@@ -18,7 +18,7 @@ const REC_ERR = {
   breath_off: "호흡수 추정이 꺼져 있습니다. 켜고 저장한 뒤 기록하세요",
   busy: "이미 기록 중입니다", not_recording: "기록 중이 아닙니다", recording: "기록 중에는 받을 수 없습니다. 먼저 멈추세요",
   none: "받을 기록이 없습니다", download_busy: "다른 내려받기가 진행 중입니다", other_id: "기록이 바뀌어 지우지 않았습니다",
-  no_count: "맞는 세기 구간이 없습니다", bad_mark: "보낸 값이 맞지 않습니다",
+  no_count: "맞는 세기 구간이 없습니다", bad_mark: "보낸 값이 맞지 않습니다", cross_site: "이 화면에서 연 내려받기만 받습니다",
   not_found: "점 움직임 기록은 공기계 앱을 업데이트해야 쓸 수 있습니다",
 };
 // 파일은 PC 로 받는다. 손가락으로 쓰는 기기(스마트폰)에는 받는 단추 대신 안내(스마트폰에 파일이 남지 않게)
@@ -46,7 +46,7 @@ function recCombo() {
 }
 
 const recPanel = {
-  el: null, st: null, timer: 0, combo: "", busy: false, cam: null,
+  el: null, st: null, timer: 0, combo: "", busy: false, cam: null, got: null,
   // 설정 탭의 호흡 묶음 아래(접힘). 펼쳤을 때만 상태를 읽는다
   build(fs) {
     this.stop();
@@ -57,7 +57,7 @@ const recPanel = {
     sum.append(title, badge);
     const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
     const note = mk("p", "note warn", "참고용, 의료기기 아님. 호흡 측정을 고치려고 점의 움직임을 모으는 시험 기능입니다");
-    const what = mk("p", "note", "기록은 공기계 메모리에만 있고 30분 뒤 저절로 지워집니다. PC 브라우저로 받으면 공기계에서 지웁니다");
+    const what = mk("p", "note", "기록은 공기계 메모리에만 있고 30분 뒤 저절로 지워집니다. PC 브라우저로 받은 뒤, 파일이 저장됐는지 확인하고 지우세요");
     const status = mk("p", "rec-status"); status.id = "rec-status"; status.setAttribute("aria-live", "polite");
     const combo = mk("p", "rec-combo"); combo.id = "rec-combo";
     const unsaved = mk("p", "note warn", "저장하지 않은 바뀐 값은 기록에 들어가지 않습니다. 먼저 저장하세요"); unsaved.id = "rec-unsaved"; unsaved.hidden = true;
@@ -79,16 +79,18 @@ const recPanel = {
     const row3 = mk("div", "tune-btns"); row3.id = "rec-ready-row";
     const dl = Object.assign(mk("a", "rec-dl", "PC로 받기"), { id: "rec-dl", download: "" });
     dl.setAttribute("role", "button");
-    dl.addEventListener("click", () => setTimeout(() => this.poll(), 1500));
+    // 받은 기록의 id 를 기억해 두고, 지우기는 그 id 로만 한다(BRX-03: 받기는 지우지 않음)
+    dl.addEventListener("click", () => { this.got = this.st && this.st.id; this.paint(); });
     const touch = mk("p", "note", "PC 브라우저에서 받으세요(스마트폰에 파일이 남습니다)"); touch.id = "rec-touch";
     row3.append(dl, btn("rec-del", "기록 지우기", () => this.del()));
+    const keep = mk("p", "note"); keep.id = "rec-keep";
     const short = mk("p", "note", "기록이 곧 멈춰서(남은 시간 65초 미만) 1분 세기를 시작할 수 없습니다. 멈춘 뒤의 점 움직임은 없습니다");
     short.id = "rec-short"; short.hidden = true;
     const msg = mk("p", "note warn"); msg.id = "rec-msg"; msg.hidden = true; msg.setAttribute("role", "status");
-    box.append(sum, note, what, status, combo, unsaved, changed, row1, ask, row2, short, row3, touch, msg);
+    box.append(sum, note, what, status, combo, unsaved, changed, row1, ask, row2, short, row3, keep, touch, msg);
     box.addEventListener("toggle", () => (box.open ? this.poll() : this.stop()));
     fs.append(box);
-    this.el = box; this.st = null; this.cam = camSel.id;
+    this.el = box; this.st = null; this.cam = camSel.id; this.got = null;
     this.paint();
   },
   // 문서에 붙기 전(build 안)에도 찾도록 패널 안에서 찾는다
@@ -153,7 +155,15 @@ const recPanel = {
     this.q("rec-ready-row").hidden = state !== "ready";
     this.q("rec-dl").hidden = touch;
     this.q("rec-touch").hidden = !(state === "ready" && touch);
-    if (state === "ready") this.q("rec-dl").href = camSel.url("/api/breath/rec/file");
+    if (this.got && (!s || this.got !== s.id)) this.got = null;   // 받은 기록이 없어졌거나 바뀜
+    const id = s && s.id;
+    if (state === "ready" && id) this.q("rec-dl").href = camSel.url(`/api/breath/rec/file?id=${encodeURIComponent(id)}`);
+    setText(this.q("rec-dl"), this.got ? "다시 받기" : "PC로 받기");
+    setText(this.q("rec-del"), this.got ? "PC에 저장됐는지 확인한 뒤 지우기" : "기록 지우기");
+    this.q("rec-del").disabled = !id;
+    this.q("rec-keep").hidden = state !== "ready";
+    setText(this.q("rec-keep"), `${this.got ? "받은 파일이 PC에 있는지 확인한 뒤 지우세요. 다시 받을 수도 있습니다. " : ""}`
+      + "지우지 않아도 30분 뒤, 새로 기록할 때, 공기계 앱이 다시 시작될 때 없어집니다");
   },
   askStart() {
     setText(this.q("rec-ask-text"), `이 조합으로 ${this.q("rec-len").selectedOptions[0].textContent} 기록합니다: ${recCombo()}`);
@@ -179,12 +189,15 @@ const recPanel = {
     }
     await this.poll();
   },
+  // 지우기는 늘 id 를 붙인다(받은 기록이 있으면 그 id). 공기계가 지금 기록과 id 가 다르면 409 other_id 로 지우지 않는다
   async del() {
-    if (!window.confirm("공기계의 기록을 지울까요? 지우면 되살릴 수 없습니다")) return;
-    const id = this.st && this.st.id;
+    const id = this.got || (this.st && this.st.id);
+    if (!id) return;
+    if (!window.confirm(this.got ? "PC에 파일이 저장된 것을 확인했나요? 지우면 공기계의 기록은 되살릴 수 없습니다"
+      : "아직 받지 않은 기록입니다. 공기계의 기록을 지울까요? 지우면 되살릴 수 없습니다")) return;
     try {
-      await apiJson(`/api/breath/rec${id ? `?id=${encodeURIComponent(id)}` : ""}`, { method: "DELETE" });
-      this.combo = ""; this.err("");
+      await apiJson(`/api/breath/rec?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+      this.combo = ""; this.got = null; this.err("");
     } catch (e) {
       if (e.message !== "login") this.err(REC_ERR[e.code] || e.message);
     }
