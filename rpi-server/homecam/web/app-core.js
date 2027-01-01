@@ -100,9 +100,11 @@ async function apiJson(path, opts) {
 
 // ---------------- 손님 모드(관리자 암호) ----------------
 // 웹 암호로 로그인하면 손님(실시간 보기·소리·공기계 고르기·격자). 녹화·영상통화·설정·상태는 관리자 암호를 넣어야 쓴다.
-// 역할은 RPi가 서명한 쿠키 안에만 있다(이 화면은 /api/state 의 role 로 알기만 함). 관리자는 30분 뒤 손님으로 돌아간다
+// 역할은 RPi가 서명한 쿠키 안에만 있다(이 화면은 /api/state 의 role 로 알기만 함). 관리자는 30분 뒤 손님으로 돌아간다.
+// "30분 연장"은 사람이 누를 때만 지금부터 30분으로 다시 맞춘다(RPi가 정함, 암호를 넣은 때부터 4시간까지). 저절로 늘리지 않는다
+const ADMIN_SOON_S = 5 * 60;   // 남은 시간이 이보다 적으면 연장 단추를 눈에 띄게(설정을 고치다 끝나지 않게)
 const role = {
-  admin: false, set: true, leftS: 0, lockS: 0, after: null,
+  admin: false, set: true, leftS: 0, moreS: null, lockS: 0, after: null, extending: false,
   apply(s) {
     const was = this.admin;
     this.admin = s.role ? s.role === "admin" : true;   // 옛 RPi(역할 없음)는 모두 관리자
@@ -111,6 +113,8 @@ const role = {
     document.body.classList.toggle("guest", !this.admin);
     $("admin-pill").hidden = !(this.admin && s.role);
     $("admin-left").textContent = `${Math.max(1, Math.ceil(this.leftS / 60))}분`;
+    if (s.admin_more_s !== undefined) this.moreS = s.admin_more_s;
+    this.paintExtend();
     this.lockS = s.admin_lock_s || 0;   // 관리자 암호를 여러 번 틀려 잠긴 남은 시간(RPi가 알려 줌)
     $("guest-bar-btn").hidden = !this.set;
     $("guest-bar-btn").disabled = this.lockS > 0;
@@ -120,6 +124,36 @@ const role = {
       : this.lockS > 0 ? `관리자 암호를 여러 번 틀려 잠겼습니다(${mins(this.lockS)}분 남음)`
       : "녹화·영상통화·설정·상태는 관리자 암호가 필요합니다";
     if (was && !this.admin) this.dropped();
+  },
+  paintExtend(why) {
+    const btn = $("admin-extend"), note = $("admin-extend-why");
+    const known = typeof this.moreS === "number";   // 옛 RPi(값 없음)는 단추를 숨긴다
+    btn.hidden = !known;
+    const full = known && this.moreS <= 0;
+    btn.disabled = this.extending || full;
+    btn.classList.toggle("soon", known && !full && this.leftS < ADMIN_SOON_S);
+    const t = why || (full ? "암호를 넣은 때부터 4시간이 한도라 더 늘릴 수 없습니다" : "");
+    note.hidden = !t; note.textContent = full ? "4시간 한도" : t;   // 자세한 까닭은 단추 title
+    btn.title = t;
+  },
+  async extend() {   // 관리자 시간 연장. 화면(저장 안 한 설정, 탭, 스크롤)은 건드리지 않는다
+    if (this.extending || !this.admin) return;
+    this.extending = true; this.paintExtend();
+    let r, j = {};
+    try {
+      r = await api("/api/admin/extend", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      this.extending = false; this.paintExtend(e.message === "login" ? "" : "RPi에 연결하지 못했습니다");
+      return;
+    }
+    this.extending = false;
+    if (r.ok || j.code === "extend_limit") {
+      this.apply({ role: "admin", admin_set: true, admin_left_s: j.admin_left_s || this.leftS, admin_more_s: j.admin_more_s ?? 0 });
+      return;
+    }
+    this.paintExtend(j.error || `오류 ${r.status}`);
+    pollState();   // 관리자 시간이 이미 끝났으면 전처럼 손님으로(다시 쓰려면 암호)
   },
   dropped() {   // 관리자 → 손님(시간 끝, 손님으로). 녹화 재생·설정·상태에서 실시간 보기로 돌아온다
     if (breathView.drawing) { breathView.stopDraw(); focusPick.hint("관리자 시간이 끝나 영역 그리기를 취소했습니다", 4000); }
@@ -150,7 +184,7 @@ const role = {
     $("elevate-pw").value = "";
     if (r.ok) {
       $("elevate-dialog").close();
-      this.apply({ role: "admin", admin_set: true, admin_left_s: j.admin_left_s || 1800 });
+      this.apply({ role: "admin", admin_set: true, admin_left_s: j.admin_left_s || 1800, admin_more_s: j.admin_more_s });
       pollState();
       const after = this.after; this.after = null;
       if (after) after();
@@ -171,6 +205,7 @@ $("elevate-form").addEventListener("submit", (e) => { e.preventDefault(); role.s
 $("elevate-cancel").addEventListener("click", () => { role.after = null; $("elevate-dialog").close(); });
 $("guest-bar-btn").addEventListener("click", () => role.ask());
 $("demote").addEventListener("click", () => role.demote());
+$("admin-extend").addEventListener("click", () => role.extend());
 const pad = (n) => String(n).padStart(2, "0");
 function fmtTime(ms, withSec = true) {
   const d = new Date(ms);

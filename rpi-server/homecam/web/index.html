@@ -15,7 +15,7 @@
   <select class="cam-pick" id="cam-pick" aria-label="공기계 고르기" hidden></select>
   <button type="button" class="grid-btn" id="grid-btn" aria-pressed="false" hidden>모두 보기</button>
   <!-- 관리자일 때만(손님 모드). 남은 시간이 지나면 손님으로 돌아간다 -->
-  <span class="admin-pill" id="admin-pill" hidden>관리자 <b id="admin-left"></b><button type="button" id="demote">손님으로</button></span>
+  <span class="admin-pill" id="admin-pill" hidden>관리자 <b id="admin-left"></b><button type="button" id="admin-extend">30분 연장</button><small id="admin-extend-why" hidden></small><button type="button" id="demote">손님으로</button></span>
   <div class="pills">
     <span class="pill" title="공기계 연결"><span class="dot" id="dot-cam"></span>공기계</span>
     <span class="pill pill-det" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
@@ -112,10 +112,10 @@
       </div>
     </div>
 
-    <div class="events">
-      <h2>이 구간의 이벤트 (누르면 고화질 재생)</h2>
+    <details class="events" id="events-box">
+      <summary><h2>이 구간의 이벤트 <span id="event-count"></span></h2><small>누르면 고화질 재생</small></summary>
       <ul id="event-list"></ul>
-    </div>
+    </details>
   </section>
 
   <section class="tab" id="tab-settings">

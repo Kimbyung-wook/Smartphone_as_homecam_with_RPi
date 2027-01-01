@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import sysinfo
 from ..breath import guest_view as breath_guest_view, guest_view_rect as breath_guest_rect
 from ..state import call_accepts
+from .auth import admin_more
 
 # 로그 이름은 나누기 전과 같게 둔다(로그 형식에 로거 이름이 들어감: "INFO homecam.server: ...")
 log = logging.getLogger("homecam.server")
@@ -66,6 +67,9 @@ class StatusMixin:
         view = u.view.get(st["camera"].get("upright_rotation"))
         role = {"role": self.role, "admin_left_s": self.admin_left_s,
                 "admin_set": bool(app.cfg.admin_password_hash)}
+        if self.role == "admin":   # "30분 연장"으로 늘릴 수 있는 초(0 이면 단추를 막는다)
+            s = self.sess
+            role["admin_more_s"] = admin_more(s["admin_until"], s.get("admin_since"), s["exp"])
         if self.role != "admin":
             role["admin_lock_s"] = app.admin_limiter.remaining(self.client_ip)   # 관리자 시도 잠김(화면 표시)
         if self.role != "admin":

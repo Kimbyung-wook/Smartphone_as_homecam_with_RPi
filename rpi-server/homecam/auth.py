@@ -172,13 +172,18 @@ class Sessions:
     def _sign(self, payload: str) -> str:
         return _b64(hmac.new(self.key, payload.encode(), hashlib.sha256).digest())
 
-    def create(self, role: str = "g", admin_until: int = 0, expires: int | None = None) -> str:
-        """새 세션 쿠키. role: g 손님 / a 관리자(admin_until 까지). expires 를 주면 그 만료를 이어 쓴다."""
+    def create(self, role: str = "g", admin_until: int = 0, expires: int | None = None,
+               admin_since: int | None = None, nonce: str | None = None) -> str:
+        """새 세션 쿠키. role: g 손님 / a 관리자(admin_until 까지). expires 를 주면 그 만료를 이어 쓴다.
+        admin_since: 관리자 암호를 넣은 때(연장 한도의 기준). 주면 관리자 쿠키에 한 칸 더 적는다(서명 안).
+        nonce: 주면 그 세션을 이어 쓴다(연장). 로그아웃·손님으로 내리기는 nonce 로 끊으므로 이어 쓴 쿠키도 함께 끊긴다"""
         if role not in ("g", "a"):
             raise ValueError(role)
         exp = int(expires) if expires else int(self.clock()) + self.max_age
         adm = int(admin_until) if role == "a" else 0
-        payload = f"{exp}.{secrets.token_urlsafe(12)}.{role}.{adm}"
+        payload = f"{exp}.{nonce or secrets.token_urlsafe(12)}.{role}.{adm}"
+        if role == "a" and admin_since is not None:
+            payload += f".{int(admin_since)}"
         return f"{payload}.{self._sign(payload)}"
 
     def valid(self, token: str | None) -> bool:
@@ -189,12 +194,14 @@ class Sessions:
         return self.parse(token)[0]
 
     def parse(self, token: str | None) -> tuple[str, dict | None]:
-        """(check 결과, 세션 정보). 정보: exp, nonce, role(g/a), admin_until. 예전 세 칸 쿠키는 손님."""
+        """(check 결과, 세션 정보). 정보: exp, nonce, role(g/a), admin_until, admin_since(모르면 None).
+        예전 세 칸 쿠키는 손님. 여섯 칸은 관리자 암호를 넣은 때가 적힌 관리자 쿠키"""
         if not token:
             return "none", None
         if len(token) > 200:
             return "bad", None
         parts = token.split(".")
+        since_s = None
         if len(parts) == 3:
             exp_s, nonce, sig = parts
             role, adm_s = "g", "0"
@@ -202,6 +209,9 @@ class Sessions:
         elif len(parts) == 5:
             exp_s, nonce, role, adm_s, sig = parts
             payload = f"{exp_s}.{nonce}.{role}.{adm_s}"
+        elif len(parts) == 6:
+            exp_s, nonce, role, adm_s, since_s, sig = parts
+            payload = f"{exp_s}.{nonce}.{role}.{adm_s}.{since_s}"
         else:
             return "bad", None
         if not hmac.compare_digest(self._sign(payload), sig):
@@ -211,7 +221,10 @@ class Sessions:
             return "bad", None
         if role == "g" and adm_s != "0":
             return "bad", None
-        info = {"exp": int(exp_s), "nonce": nonce, "role": role, "admin_until": int(adm_s)}
+        if since_s is not None and not (role == "a" and since_s.isdigit() and int(since_s) <= int(adm_s)):
+            return "bad", None
+        info = {"exp": int(exp_s), "nonce": nonce, "role": role, "admin_until": int(adm_s),
+                "admin_since": int(since_s) if since_s is not None else None}
         if info["exp"] <= self.clock():
             return "expired", info
         with self._lock:

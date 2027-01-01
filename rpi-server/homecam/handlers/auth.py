@@ -7,6 +7,7 @@ import time
 
 from ..audit import session_id
 from ..auth import verify_password
+from ..config import ADMIN_MAX_S
 
 # 로그 이름은 나누기 전과 같게 둔다(로그 형식에 로거 이름이 들어감: "INFO homecam.server: ...")
 log = logging.getLogger("homecam.server")
@@ -14,6 +15,18 @@ log = logging.getLogger("homecam.server")
 COOKIE = "homecam_session"
 ADMIN_S = 30 * 60          # 관리자로 올린 뒤 유지 시간(절대). 지나면 손님으로 내려간다
 ADMIN_SESSION_FAILS = 1    # 한 세션에서 관리자 암호를 이만큼 틀리면 그 세션을 끊는다(사용자 결정: 한 번)
+
+
+def admin_cap(until: int, since: int | None, exp: int) -> int:
+    """관리자 시간의 끝(암호를 넣은 때 + ADMIN_MAX_S, 세션 만료 가운데 이른 쪽)."""
+    if since is None:   # 이 판 전에 만든 관리자 쿠키: 올린 때를 적지 않았다. 올린 뒤 ADMIN_S 만큼 준 것으로 본다
+        since = max(0, until - ADMIN_S)
+    return min(since + ADMIN_MAX_S, exp)
+
+
+def admin_more(until: int, since: int | None, exp: int) -> int:
+    """한도까지 더 늘릴 수 있는 초(0 이면 한도에 닿음). 화면이 단추를 막고 까닭을 보이는 데 쓴다"""
+    return max(0, admin_cap(until, since, exp) - until)
 
 
 class AuthMixin:
@@ -105,13 +118,37 @@ class AuthMixin:
                                       {"Set-Cookie": self.cookie("", 0)})
             return self.send_json(403, {"ok": False, "error": "관리자 암호가 맞지 않습니다",
                                         "left": ADMIN_SESSION_FAILS - fails})
-        until = int(app.sessions.clock()) + ADMIN_S
-        token = app.sessions.create("a", until, self.sess["exp"])
+        now = int(app.sessions.clock())
+        until = now + ADMIN_S
+        token = app.sessions.create("a", until, self.sess["exp"], admin_since=now)
         app.sessions.revoke(old)
         self.audit("elevate_ok", sid=self.sid, new_sid=session_id(token), fails=before, ua=self.ua)
         log.info("관리자로 올림: %s", ip)
-        self.send_json(200, {"ok": True, "admin_left_s": ADMIN_S},
+        self.send_json(200, {"ok": True, "admin_left_s": ADMIN_S, "admin_more_s": admin_more(until, now, self.sess["exp"])},
                        {"Set-Cookie": self.cookie(token, max(0, self.sess["exp"] - int(app.sessions.clock())))})
+
+    def admin_extend(self):
+        """관리자 시간 연장("30분 연장"). 관리자일 때만(경로 표 ADMIN). 지금부터 ADMIN_S 로 다시 맞춘다(남은 시간에 더하지 않음).
+        암호를 넣은 때부터 ADMIN_MAX_S 까지, 세션 만료까지만. 본문의 값은 읽지 않는다(시간은 서버가 정함).
+        같은 nonce 로 새 쿠키를 준다: 누른 세션만 바뀌고, 로그아웃·손님으로 내리기·다른 기기 로그아웃은 전처럼 끊는다"""
+        app = self.app
+        self.read_body(1024)
+        info = self.sess
+        now = int(app.sessions.clock())
+        since = info.get("admin_since")
+        if since is None:
+            since = max(0, info["admin_until"] - ADMIN_S)   # admin_cap 과 같은 기준
+        cap = admin_cap(info["admin_until"], since, info["exp"])
+        if cap <= info["admin_until"]:
+            self.audit("admin_extend", sid=self.sid, result="limit")
+            return self.send_json(409, {"ok": False, "code": "extend_limit", "admin_left_s": self.admin_left_s,
+                                        "admin_more_s": 0,
+                                        "error": f"관리자 시간은 암호를 넣은 때부터 {ADMIN_MAX_S // 3600}시간까지만 늘릴 수 있습니다"})
+        until = max(info["admin_until"], min(now + ADMIN_S, cap))   # 줄이지는 않는다(막 올린 뒤 누르면 그대로)
+        token = app.sessions.create("a", until, info["exp"], admin_since=since, nonce=info["nonce"])
+        self.audit("admin_extend", sid=self.sid, result="ok")
+        self.send_json(200, {"ok": True, "admin_left_s": until - now, "admin_more_s": admin_more(until, since, info["exp"])},
+                       {"Set-Cookie": self.cookie(token, max(0, info["exp"] - now))})
 
     def demote(self):
         """손님으로 내리기. 새 손님 쿠키를 주고 관리자 쿠키는 무효로 한다."""
@@ -139,7 +176,7 @@ class AuthMixin:
         self.read_body(1024)
         app.sessions.rotate()
         # 이 기기는 지금 역할(관리자)과 관리자 만료를 그대로 이어 쓴다
-        token = app.sessions.create("a", info["admin_until"], info["exp"])
+        token = app.sessions.create("a", info["admin_until"], info["exp"], admin_since=info.get("admin_since"))
         self.audit("logout_others", sid=session_id(token), ua=self.ua)
         log.warning("다른 기기 모두 로그아웃")
         return self.send_json(200, {"ok": True}, {"Set-Cookie": self.cookie(token, app.sessions.max_age)})

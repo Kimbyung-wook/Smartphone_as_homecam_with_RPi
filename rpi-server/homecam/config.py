@@ -14,6 +14,10 @@ class ConfigError(Exception):
     pass
 
 
+# 관리자 시간은 암호를 넣은 때부터 모두 합쳐 이만큼까지만 늘릴 수 있다("30분 연장", handlers/auth.py)
+ADMIN_MAX_S = 4 * 3600
+
+
 CAMERA_ID = re.compile(r"[a-z0-9_-]{1,16}")
 RTSP_USER = re.compile(r"[A-Za-z0-9._-]{1,32}")
 

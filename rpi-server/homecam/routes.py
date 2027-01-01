@@ -50,6 +50,7 @@ ROUTES = (
     R("POST",   "/api/demote",        GUEST,  "demote", cam=False),
     R("POST",   "/api/logout",        GUEST,  "logout"),
     R("POST",   "/api/logout-others", ADMIN,  "logout_others"),
+    R("POST",   "/api/admin/extend",  ADMIN,  "admin_extend"),   # 관리자 시간 30분 연장(본문 없음, 시간은 서버가 정함)
     # 상태·기록
     R("GET",    "/api/cams",          GUEST,  "api_cams"),
     R("GET",    "/api/state",         GUEST,  "api_state"),

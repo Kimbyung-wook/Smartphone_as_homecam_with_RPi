@@ -263,9 +263,22 @@ const timeline = {
   setInterval(() => { if (timeline.live) timeline.draw(); timeline.ensure(); }, 1000);
 })();
 
+// "이 구간의 이벤트"는 접어 둔다(기본 접힘). 펼침은 이 기기 브라우저에 기억한다(저장이 안 되면 접힘으로 시작).
+// 접고 펴는 것은 details 한 곳이라 목록을 다시 그려도(시간대·공기계 바꿈) 그대로다. 시간줄·배지·재생은 목록과 따로 돈다
+const EVENTS_OPEN_KEY = "homecam.eventsOpen";
+(() => {
+  const box = $("events-box");
+  try { box.open = localStorage.getItem(EVENTS_OPEN_KEY) === "1"; } catch (_) { box.open = false; }
+  box.addEventListener("toggle", () => {
+    try { localStorage.setItem(EVENTS_OPEN_KEY, box.open ? "1" : "0"); } catch (_) { /* 기억 못 해도 동작 */ }
+  });
+})();
+const EVENT_LIST_MAX = 30;
 let lastListKey = "";
 function renderEventList() {
-  const evs = timeline.visibleEvents().slice(0, 30);
+  const all = timeline.visibleEvents(), evs = all.slice(0, EVENT_LIST_MAX);
+  // 접혀 있어도 개수는 보인다. 목록은 최근 30건까지라 넘으면 그렇게 적는다
+  setText($("event-count"), all.length > EVENT_LIST_MAX ? `${all.length}건(최근 ${EVENT_LIST_MAX}건만 보임)` : `${all.length}건`);
   const key = evs.map((e) => e.id).join(",");
   if (key === lastListKey) return;
   lastListKey = key;

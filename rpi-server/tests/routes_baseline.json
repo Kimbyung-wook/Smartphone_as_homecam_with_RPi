@@ -35,6 +35,42 @@
 ],
 "s": 404
 },
+"- admin DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin DELETE /api/audit": {
 "b": {
 "ok": false
@@ -701,6 +737,42 @@
 ],
 "s": 404
 },
+"- admin GET /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin GET /api/audit": {
 "h": [
 "cache-control",
@@ -1190,6 +1262,7 @@
 "k": {
 "": [
 "admin_left_s",
+"admin_more_s",
 "admin_set",
 "breath",
 "breath_dropped",
@@ -1577,6 +1650,33 @@
 "s": 404
 },
 "- admin HEAD /api/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/admin/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/admin/extend": {
 "h": [
 "cache-control",
 "content-type",
@@ -2082,6 +2182,33 @@
 ],
 "s": 501
 },
+"- admin OPTIONS /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/admin/extend": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- admin OPTIONS /api/audit": {
 "b": "(json 아님)",
 "h": [
@@ -2560,6 +2687,33 @@
 "s": 501
 },
 "- admin PATCH /api/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/admin/extend": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -3062,6 +3216,56 @@
 "x-content-type-options"
 ],
 "s": 404
+},
+"- admin POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/admin/extend": {
+"a": [
+[
+"audit",
+"admin_extend",
+[
+"port",
+"result",
+"role",
+"sid"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"set-cookie",
+"x-content-type-options"
+],
+"s": 200
 },
 "- admin POST /api/audit": {
 "b": {
@@ -3782,6 +3986,42 @@
 ],
 "s": 404
 },
+"- admin PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin PUT /api/audit": {
 "b": {
 "ok": false
@@ -4433,6 +4673,108 @@
 {
 "method": "DELETE",
 "path": "/api/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/admin": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/admin/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/admin/extend": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/admin/extend",
 "port": "web",
 "role": "guest"
 }
@@ -5944,6 +6286,108 @@
 ],
 "s": 403
 },
+"- guest GET /api/admin": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/admin/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/admin/extend": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin/extend",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest GET /api/audit": {
 "a": [
 [
@@ -7409,6 +7853,90 @@
 ],
 "s": 403
 },
+"- guest HEAD /api/admin": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/admin/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/admin/extend": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/admin/extend",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest HEAD /api/audit": {
 "a": [
 [
@@ -8589,6 +9117,33 @@
 ],
 "s": 501
 },
+"- guest OPTIONS /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/admin/extend": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- guest OPTIONS /api/audit": {
 "b": "(json 아님)",
 "h": [
@@ -9067,6 +9622,33 @@
 "s": 501
 },
 "- guest PATCH /api/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/admin/extend": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -9573,6 +10155,108 @@
 {
 "method": "POST",
 "path": "/api/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/admin": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/admin/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/admin/extend": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin/extend",
 "port": "web",
 "role": "guest"
 }
@@ -10946,6 +11630,108 @@
 {
 "method": "PUT",
 "path": "/api/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/admin": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/admin/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/admin/extend": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin/extend",
 "port": "web",
 "role": "guest"
 }
@@ -12437,6 +13223,45 @@
 ],
 "s": 401
 },
+"- hub DELETE /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/admin/extend": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub DELETE /api/audit": {
 "b": {
 "login": true,
@@ -13113,6 +13938,45 @@
 "s": 404
 },
 "- hub GET /api/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/admin/extend": {
 "b": {
 "login": true,
 "ok": false
@@ -13819,6 +14683,33 @@
 ],
 "s": 401
 },
+"- hub HEAD /api/admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/admin/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/admin/extend": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub HEAD /api/audit": {
 "h": [
 "cache-control",
@@ -14315,6 +15206,33 @@
 ],
 "s": 501
 },
+"- hub OPTIONS /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/admin/extend": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- hub OPTIONS /api/audit": {
 "b": "(json 아님)",
 "h": [
@@ -14793,6 +15711,33 @@
 "s": 501
 },
 "- hub PATCH /api/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/admin/extend": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -15285,6 +16230,45 @@
 "s": 405
 },
 "- hub POST /api/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/admin/extend": {
 "b": {
 "login": true,
 "ok": false
@@ -15973,6 +16957,45 @@
 "s": 405
 },
 "- hub PUT /api/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/admin/extend": {
 "b": {
 "login": true,
 "ok": false
@@ -16674,6 +17697,45 @@
 ],
 "s": 401
 },
+"- none DELETE /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/admin/extend": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none DELETE /api/audit": {
 "b": {
 "login": true,
@@ -17350,6 +18412,45 @@
 "s": 404
 },
 "- none GET /api/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/admin/extend": {
 "b": {
 "login": true,
 "ok": false
@@ -18071,6 +19172,33 @@
 ],
 "s": 401
 },
+"- none HEAD /api/admin": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/admin/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/admin/extend": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none HEAD /api/audit": {
 "h": [
 "cache-control",
@@ -18567,6 +19695,33 @@
 ],
 "s": 501
 },
+"- none OPTIONS /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/admin/extend": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- none OPTIONS /api/audit": {
 "b": "(json 아님)",
 "h": [
@@ -19045,6 +20200,33 @@
 "s": 501
 },
 "- none PATCH /api/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/admin": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/admin/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/admin/extend": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -19537,6 +20719,45 @@
 "s": 405
 },
 "- none POST /api/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/admin/extend": {
 "b": {
 "login": true,
 "ok": false
@@ -20251,6 +21472,45 @@
 ],
 "s": 401
 },
+"- none PUT /api/admin": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/admin/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/admin/extend": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none PUT /api/audit": {
 "b": {
 "login": true,
@@ -20916,6 +22176,45 @@
 ],
 "s": 404
 },
+"cam admin GET /api/admin/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/admin/extend?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/admin?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "cam admin GET /api/audit/days?cam=zz": {
 "b": {
 "error": "unknown_cam",
@@ -21449,6 +22748,45 @@
 "s": 404
 },
 "cam admin POST /api/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/admin/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/admin/extend?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/admin?cam=zz": {
 "b": {
 "error": "unknown_cam",
 "ok": false
@@ -22017,6 +23355,45 @@
 ],
 "s": 404
 },
+"cam admin PUT /api/admin/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/admin/extend?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/admin?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "cam admin PUT /api/audit/days?cam=zz": {
 "b": {
 "error": "unknown_cam",
@@ -22564,6 +23941,108 @@
 {
 "method": "GET",
 "path": "/api/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/admin/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/admin/extend?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin/extend",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/admin?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/admin",
 "port": "web",
 "role": "guest"
 }
@@ -23827,6 +25306,108 @@
 ],
 "s": 403
 },
+"cam guest POST /api/admin/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/admin/extend?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin/extend",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/admin?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/admin",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cam guest POST /api/audit/days?cam=zz": {
 "a": [
 [
@@ -25025,6 +26606,108 @@
 {
 "method": "PUT",
 "path": "/api/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/admin/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/admin/extend?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin/extend",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/admin?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/admin",
 "port": "web",
 "role": "guest"
 }
@@ -26383,6 +28066,42 @@
 ],
 "s": 403
 },
+"cross admin DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin DELETE /api/audit": {
 "b": {
 "ok": false
@@ -26876,6 +28595,42 @@
 "s": 405
 },
 "cross admin POST /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -27391,6 +29146,42 @@
 ],
 "s": 403
 },
+"cross admin PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin PUT /api/audit": {
 "b": {
 "ok": false
@@ -27884,6 +29675,42 @@
 "s": 405
 },
 "cross guest DELETE /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -28399,6 +30226,42 @@
 ],
 "s": 403
 },
+"cross guest POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross guest POST /api/audit": {
 "b": {
 "ok": false
@@ -28892,6 +30755,42 @@
 "s": 405
 },
 "cross guest PUT /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -29407,6 +31306,42 @@
 ],
 "s": 403
 },
+"cross none DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none DELETE /api/audit": {
 "b": {
 "ok": false
@@ -29911,6 +31846,42 @@
 ],
 "s": 403
 },
+"cross none POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none POST /api/audit": {
 "b": {
 "ok": false
@@ -30404,6 +32375,42 @@
 "s": 405
 },
 "cross none PUT /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -31198,6 +33205,42 @@
 ],
 "s": 403
 },
+"noorigin admin DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin DELETE /api/audit": {
 "b": {
 "ok": false
@@ -31691,6 +33734,42 @@
 "s": 405
 },
 "noorigin admin POST /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -32206,6 +34285,42 @@
 ],
 "s": 403
 },
+"noorigin admin PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin PUT /api/audit": {
 "b": {
 "ok": false
@@ -32699,6 +34814,42 @@
 "s": 405
 },
 "noorigin guest DELETE /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -33214,6 +35365,42 @@
 ],
 "s": 403
 },
+"noorigin guest POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin guest POST /api/audit": {
 "b": {
 "ok": false
@@ -33707,6 +35894,42 @@
 "s": 405
 },
 "noorigin guest PUT /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -34222,6 +36445,42 @@
 ],
 "s": 403
 },
+"noorigin none DELETE /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin none DELETE /api/audit": {
 "b": {
 "ok": false
@@ -34715,6 +36974,42 @@
 "s": 405
 },
 "noorigin none POST /api/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/admin/extend": {
 "b": {
 "ok": false
 },
@@ -35245,6 +37540,42 @@
 ],
 "s": 403
 },
+"noorigin none PUT /api/admin": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/admin/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/admin/extend": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin none PUT /api/audit": {
 "b": {
 "ok": false
@@ -35735,6 +38066,7 @@
 "k": {
 "": [
 "admin_left_s",
+"admin_more_s",
 "admin_set",
 "breath",
 "breath_dropped",
@@ -36070,6 +38402,7 @@
 "k": {
 "": [
 "admin_left_s",
+"admin_more_s",
 "admin_set",
 "breath",
 "breath_dropped",
@@ -36225,6 +38558,7 @@
 "k": {
 "": [
 "admin_left_s",
+"admin_more_s",
 "admin_set",
 "breath",
 "breath_dropped",

@@ -247,6 +247,11 @@ canvas.timeline {
 .events { padding: 4px 16px 16px; }
 .events h2, .card h2 { font-size: 14px; color: var(--muted); font-weight: 600; margin: 10px 0 6px; }
 .events ul { list-style: none; margin: 0; padding: 0; }
+/* 이 구간의 이벤트: 제목 줄(summary)을 누르거나 키보드(Enter·Space)로 접고 편다 */
+.events > summary { cursor: pointer; display: list-item; }   /* list-item: 접힘 삼각형을 브라우저마다 그대로 둔다 */
+.events > summary h2 { display: inline; margin: 10px 0 6px; }
+.events > summary small { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.events > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .events li button {
   width: 100%; display: flex; justify-content: space-between; text-align: left; margin-bottom: 6px;
 }
@@ -418,6 +423,10 @@ body.grid-on .guest-bar { display: none; }
 .admin-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .admin-pill[hidden] { display: none; }
 .admin-pill button { min-height: 28px; padding: 2px 8px; font-size: 12px; }
+.admin-pill small { color: var(--muted); }
+.admin-pill small[hidden], .admin-pill button[hidden] { display: none; }
+/* 남은 시간이 5분 아래: 연장 단추를 눈에 띄게(초록 안심 색이 아닌 주황, 알림 창은 없음) */
+.admin-pill button.soon { background: var(--event); border-color: var(--event); color: #fff; font-weight: 600; }
 #elevate-pw { width: 100%; min-height: 40px; font-size: 16px; }
 .elevate-msg { min-height: 1.2em; color: var(--bad); }
 @media (max-width: 514px) {
