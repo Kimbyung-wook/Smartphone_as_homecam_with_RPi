@@ -62,6 +62,9 @@ class AdminAuditTest(unittest.TestCase):
         cls.srv.shutdown()
         cls.tmp.cleanup()
 
+    def setUp(self):
+        self.admin = self.login(True)   # 시험마다 새 세션(거절 기록은 세션마다 1분에 한 번이라 섞이지 않게)
+
     @classmethod
     def raw(cls, method, path, body=None, cookie=None, headers=None, data=None):
         c = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=15)
@@ -211,6 +214,42 @@ class AdminAuditTest(unittest.TestCase):
             self.assertNotIn(UA, text)
             self.assertNotIn("config_change", text)
 
+    def test_guest_path_variation_one_line(self):
+        """AUD-01: 손님이 경로를 바꿔 가며 관리자 경로를 되풀이해도 (세션, 메서드)마다 10분에 한 줄. 경로는 첫 줄에만"""
+        g = self.login(False)
+        n0 = len(self.evs("role_denied"))
+        for i in range(50):
+            self.assertEqual(self.raw("GET", f"/api/config/{i}", cookie=g)[0], 403)
+        wait_for(lambda: len(self.evs("role_denied")) > n0)
+        got = self.evs("role_denied")[:len(self.evs("role_denied")) - n0]
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["path"], "/api/config/0")
+        self.assertEqual(self.raw("POST", "/api/config/x", {}, g)[0], 403)   # 메서드가 다르면 따로 한 줄
+        self.assertTrue(wait_for(lambda: len(self.evs("role_denied")) - n0 == 2))
+
+    def test_admin_rejects_throttled_successes_kept(self):
+        """AUD-02: 관리자의 거절은 (세션, 사건, 결과)마다 1분에 한 번 + 막은 수. 성공한 변경은 모두 남김"""
+        ck = self.login(True)
+        n0 = len(self.evs("config_change"))
+        for _ in range(20):
+            self.assertEqual(self.raw("PUT", "/api/config", cookie=ck, data=b"{bad")[0], 400)
+        wait_for(lambda: len(self.evs("config_change")) > n0)
+        import time
+        time.sleep(0.3)
+        self.assertEqual(len(self.evs("config_change")) - n0, 1)
+        self.app.audit.clock = (lambda base=self.app.audit.clock: (lambda: base() + 61))()   # 1분 뒤
+        try:
+            self.raw("PUT", "/api/config", cookie=ck, data=b"{bad")
+            self.assertTrue(wait_for(lambda: len(self.evs("config_change")) - n0 == 2))
+            self.assertEqual(self.evs("config_change")[0]["skipped"], 19)
+        finally:
+            self.app.audit.clock = __import__("time").time
+        n1 = len(self.evs("config_change"))
+        for z in (1.1, 1.2, 1.3):
+            self.raw("PUT", "/api/config", {"zoom": z}, ck)
+        self.assertTrue(wait_for(lambda: len(self.evs("config_change")) - n1 == 3))
+        self.assertEqual([x["result"] for x in self.evs("config_change")[:3]], [200, 200, 200])
+
     def test_missing_audits_filled(self):
         """빠졌던 관리자 명령: 기록 멈춤, 영상통화 거절, 기록 시작 거절"""
         for ev, m, p, b in (("breath_rec_stop", "POST", "/api/breath/rec/stop", {}),
@@ -232,7 +271,7 @@ class AuditScreenTest(unittest.TestCase):
         a, b = src.index("const AUDIT_TEXT"), src.index("let auditItems")
         script = ("const fmtDay = () => '오늘', fmtTime = () => '12:00', fmtAgo = () => '', START_REASON = {};\n"
                   + src[a:b] + "\nconst run = (cs) => cs.map((it) => [auditDetail(it), auditCam(it), "
-                  "AUDIT_GROUP.admin(it.ev, it), AUDIT_TEXT[it.ev] || it.ev]);\n"
+                  "AUDIT_GROUP.admin(it.ev, it), ownName(AUDIT_TEXT, it.ev) || it.ev]);\n"
                   "const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
                   "process.stdout.write(JSON.stringify(run(cases)));")
         r = subprocess.run([NODE, "-e", script], input=json.dumps(cases), capture_output=True, text=True,
@@ -268,6 +307,23 @@ class AuditScreenTest(unittest.TestCase):
         self.assertEqual(out[8][0], "최대 10분")
         self.assertEqual(out[8][3], "점 움직임 기록 시작")
         self.assertFalse(out[9][2])                                                 # 시청은 관리자 조작 보기에 없음
+
+    def test_odd_names_and_skips(self):
+        """AUD-04: constructor 같은 키 이름도 영문 그대로. 줄인 기록의 수와 하루 한도 생략 줄도 보임"""
+        out = self.run_js([
+            {"ev": "config_change", "role": "admin", "changes": {"constructor": [1, 2], "toString": "***"},
+             "result": 200, "cam": "cam1"},
+            {"ev": "config_change", "role": "admin", "keys": ["__proto__", "hasOwnProperty"], "result": 400,
+             "skipped": 19, "cam": "cam1"},
+            {"ev": "audit_skipped", "n": 321, "day_bytes": 123456},
+            {"ev": "audit_pruned", "day": "2026-05-01", "why": "days"},
+            {"ev": "constructor"},
+        ])
+        self.assertEqual(out[0][0], "constructor 1 → 2, toString 바뀜")
+        self.assertEqual(out[1][0], "항목: __proto__, hasOwnProperty · 같은 일 19번 더(기록 줄임) · 거절·실패(결과 400)")
+        self.assertEqual(out[2][0], "321줄 생략(하루 기록 한도)")
+        self.assertEqual(out[3][0], "2026-05-01 파일 · 보관 기간 지남")
+        self.assertNotIn("undefined", json.dumps(out, ensure_ascii=False))
 
     def test_text_content_only(self):
         src = (WEB / "app-audit.js").read_text(encoding="utf-8")

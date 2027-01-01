@@ -1180,9 +1180,13 @@ class GuestModeTest(unittest.TestCase):
         for path in ("/api/cams", "/api/state", "/api/view"):
             self.assertEqual(self.req("GET", path, headers=ck)[0], 200, path)
         self.assertEqual(self.req("POST", "/api/diag", {"stage": "load"}, {**ck, "Content-Type": "application/json"})[0], 200)
-        # 같은 세션·같은 경로의 거부는 10분에 한 번만 남긴다
-        denied = [x for x in self.app.audit.recent(300) if x["ev"] == "role_denied" and x.get("path") == "/api/media/*"]
-        self.assertEqual(len(denied), 2)   # GET·HEAD 각 한 번(같은 sid)
+        # 같은 세션·같은 메서드의 거부는 경로가 달라도 10분에 한 번만 남긴다(AUD-01). 경로는 첫 줄의 것
+        sid = next(x["sid"] for x in self.app.audit.recent(300) if x["ev"] == "role_denied")
+        denied = [x for x in self.app.audit.recent(300) if x["ev"] == "role_denied" and x.get("sid") == sid]
+        methods = {m for m, _ in self.ADMIN_PATHS}
+        self.assertEqual(sorted(x["method"] for x in denied), sorted(methods))
+        self.assertEqual({x["method"]: x["path"] for x in denied},
+                         {"GET": "/api/timeline", "HEAD": "/api/media/*", "POST": "/api/call/offer", "PUT": "/api/config"})
         self.assertTrue(all(x["role"] == "guest" for x in denied))
 
     def test_guest_state_is_reduced(self):

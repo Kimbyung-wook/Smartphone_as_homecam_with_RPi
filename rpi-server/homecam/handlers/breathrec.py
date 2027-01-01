@@ -77,19 +77,19 @@ class BreathRecMixin:
     def breath_rec_start(self):
         body = self.read_json(1024)
         if body is None:
-            return self.audit("breath_rec_start", sid=self.sid, result="bad_body", **self.op_tag)
+            return self.audit_op("breath_rec_start", "bad_body", sid=self.sid, **self.op_tag)
         max_s = body.get("max_s")
         if "max_s" in body and not _int_in(max_s, 60, 600):
-            self.audit("breath_rec_start", sid=self.sid, result=400, **self.op_tag)   # 잘못 보낸 값은 적지 않음
+            self.audit_op("breath_rec_start", 400, sid=self.sid, **self.op_tag)   # 잘못 보낸 값은 적지 않음
             return self.send_json(400, {"ok": False, "error": "max_s 는 60~600 사이 정수입니다"})
         status, obj = self.cam_call("POST", "/breath/rec/start", {"max_s": max_s} if "max_s" in body else {})
         code = self._rec_reply(status, obj, ("id", "max_s"))
-        self.audit("breath_rec_start", sid=self.sid, max_s=max_s, result=code, **self.op_tag)
+        self.audit_op("breath_rec_start", code, sid=self.sid, max_s=max_s, **self.op_tag)
 
     def breath_rec_stop(self):
         self.read_body(1024)
         code = self._rec_reply(*self.cam_call("POST", "/breath/rec/stop", {}))
-        self.audit("breath_rec_stop", sid=self.sid, result=code, **self.op_tag)
+        self.audit_op("breath_rec_stop", code, sid=self.sid, **self.op_tag)
 
     def breath_rec_mark(self):
         """표시 남기기. 감사에 남기지 않는다(BRP-04: 1분 세기 표시와 센 횟수는 측정에 딸린 값. tests/test_routes AUDIT_EXEMPT)"""
@@ -109,12 +109,12 @@ class BreathRecMixin:
         self.read_body(1024)
         rid = self.query.get("id", [None])[0]
         if rid is not None and not REC_ID.match(rid):
-            self.audit("breath_rec_delete", sid=self.sid, result=400, **self.op_tag)
+            self.audit_op("breath_rec_delete", 400, sid=self.sid, **self.op_tag)
             return self.send_json(400, {"ok": False})
         params = {"id": rid} if rid else None
         status, obj = self.cam_call("DELETE", "/breath/rec", None, params)
         code = self.cam_reply(status, {"ok": True} if status == 200 else obj)
-        self.audit("breath_rec_delete", sid=self.sid, result=code, **self.op_tag)
+        self.audit_op("breath_rec_delete", code, sid=self.sid, **self.op_tag)
 
     def breath_rec_file(self):
         """기록 파일을 PC 로 흘려보낸다. 지우지 않는다(다시 받을 수 있음. 지우기는 화면에서 따로).

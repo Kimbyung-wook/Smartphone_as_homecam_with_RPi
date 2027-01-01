@@ -466,3 +466,35 @@ class InstallRtspTest(unittest.TestCase):
                 p.write_text(body, encoding="utf-8")
                 r = subprocess.run([sys.executable, "-", str(p)], input=py, capture_output=True, text=True)
                 self.assertEqual(r.stdout.split(), want.split())
+
+
+class AuditConfigTest(unittest.TestCase):
+    """감사 로그 용량: 기본 60MB(하루 약 680KB). 옛 설정의 max_mb 도 그대로 읽고, 범위 밖은 거절"""
+
+    def test_default_and_written(self):
+        from homecam.audit import AuditLog
+        c = cfg_of("")
+        self.assertEqual((c.audit_keep_days, c.audit_max_mb), (90, 60))
+        self.assertEqual(AuditLog(None, c.audit_keep_days, c.audit_max_mb * 1024 * 1024).day_max // 1024, 682)
+        self.assertEqual(cfg_of("[audit]\nmax_mb = 20\n").audit_max_mb, 20)
+        for bad in ("max_mb = 0", "max_mb = 2000", "keep_days = 3"):
+            with self.assertRaises(ConfigError):
+                cfg_of("[audit]\n%s\n" % bad)
+
+    def test_small_day_cap_warns(self):
+        from homecam.audit import AuditLog
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertLogs("homecam.audit", "WARNING") as logs:
+                AuditLog(Path(d), 90, 20 * 1024 * 1024)
+            self.assertIn("227 KB", logs.output[0])
+            with self.assertNoLogs("homecam.audit", "WARNING"):
+                AuditLog(Path(d), 90, 60 * 1024 * 1024)
+
+    def test_example_matches_default(self):
+        import tomllib
+        ex = tomllib.loads((Path(__file__).parent.parent / "config.example.toml").read_text(encoding="utf-8"))
+        self.assertEqual(ex["audit"], {"keep_days": 90, "max_mb": 60})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -119,6 +119,7 @@
 "result",
 "role",
 "sid",
+"skipped",
 "ua"
 ],
 {
@@ -3380,6 +3381,7 @@
 "result",
 "role",
 "sid",
+"skipped",
 "ua"
 ],
 {
@@ -3488,6 +3490,7 @@
 "result",
 "role",
 "sid",
+"skipped",
 "ua"
 ],
 {
@@ -4279,6 +4282,7 @@
 "result",
 "role",
 "sid",
+"skipped",
 "ua"
 ],
 {
@@ -4587,6 +4591,7 @@
 "result",
 "role",
 "sid",
+"skipped",
 "ua"
 ],
 {
@@ -4763,25 +4768,6 @@
 "s": 405
 },
 "- guest DELETE /api/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4797,25 +4783,6 @@
 "s": 403
 },
 "- guest DELETE /api/admin": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4831,25 +4798,6 @@
 "s": 403
 },
 "- guest DELETE /api/admin/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4865,25 +4813,6 @@
 "s": 403
 },
 "- guest DELETE /api/admin/extend": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4899,25 +4828,6 @@
 "s": 403
 },
 "- guest DELETE /api/audit": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4933,25 +4843,6 @@
 "s": 403
 },
 "- guest DELETE /api/audit/days": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -4967,25 +4858,6 @@
 "s": 403
 },
 "- guest DELETE /api/audit/download": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5001,25 +4873,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5035,25 +4888,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5069,25 +4903,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/file": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5103,25 +4918,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/mark": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5137,25 +4933,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5171,25 +4948,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/start": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5205,25 +4963,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/status": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5239,25 +4978,6 @@
 "s": 403
 },
 "- guest DELETE /api/breath/rec/stop": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5273,25 +4993,6 @@
 "s": 403
 },
 "- guest DELETE /api/ca.crt": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5307,25 +5008,6 @@
 "s": 403
 },
 "- guest DELETE /api/call/hangup": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5341,25 +5023,6 @@
 "s": 403
 },
 "- guest DELETE /api/call/offer": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5375,25 +5038,6 @@
 "s": 403
 },
 "- guest DELETE /api/cams": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/cams",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5409,25 +5053,6 @@
 "s": 403
 },
 "- guest DELETE /api/config": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5452,7 +5077,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "DELETE",
@@ -5477,25 +5103,6 @@
 "s": 403
 },
 "- guest DELETE /api/diag": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5511,25 +5118,6 @@
 "s": 403
 },
 "- guest DELETE /api/elevate": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/elevate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5545,25 +5133,6 @@
 "s": 403
 },
 "- guest DELETE /api/face-count": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5579,25 +5148,6 @@
 "s": 403
 },
 "- guest DELETE /api/face-count/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5613,25 +5163,6 @@
 "s": 403
 },
 "- guest DELETE /api/face-count/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5647,25 +5178,6 @@
 "s": 403
 },
 "- guest DELETE /api/face-count/reset": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5681,25 +5193,6 @@
 "s": 403
 },
 "- guest DELETE /api/lenses": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5715,25 +5208,6 @@
 "s": 403
 },
 "- guest DELETE /api/live": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5758,7 +5232,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "DELETE",
@@ -5783,25 +5258,6 @@
 "s": 403
 },
 "- guest DELETE /api/login/x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5826,7 +5282,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "DELETE",
@@ -5860,7 +5317,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "DELETE",
@@ -5915,25 +5373,6 @@
 "s": 403
 },
 "- guest DELETE /api/media/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5949,25 +5388,6 @@
 "s": 403
 },
 "- guest DELETE /api/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -5983,25 +5403,6 @@
 "s": 403
 },
 "- guest DELETE /api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6017,25 +5418,6 @@
 "s": 403
 },
 "- guest DELETE /api/state/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6051,25 +5433,6 @@
 "s": 403
 },
 "- guest DELETE /api/system": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6100,25 +5463,6 @@
 "s": 403
 },
 "- guest DELETE /api/thumb/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6134,25 +5478,6 @@
 "s": 403
 },
 "- guest DELETE /api/timeline": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6168,25 +5493,6 @@
 "s": 403
 },
 "- guest DELETE /api/view": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "DELETE",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6357,25 +5663,6 @@
 "s": 404
 },
 "- guest GET /api/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6391,25 +5678,6 @@
 "s": 403
 },
 "- guest GET /api/admin": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6425,25 +5693,6 @@
 "s": 403
 },
 "- guest GET /api/admin/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6459,25 +5708,6 @@
 "s": 403
 },
 "- guest GET /api/admin/extend": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6502,7 +5732,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "GET",
@@ -6527,25 +5758,6 @@
 "s": 403
 },
 "- guest GET /api/audit/days": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6561,25 +5773,6 @@
 "s": 403
 },
 "- guest GET /api/audit/download": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6595,25 +5788,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6629,25 +5803,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6663,25 +5818,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/file": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6697,25 +5833,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/mark": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6731,25 +5848,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6765,25 +5863,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/start": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6799,25 +5878,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/status": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6833,25 +5893,6 @@
 "s": 403
 },
 "- guest GET /api/breath/rec/stop": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6879,25 +5920,6 @@
 "s": 404
 },
 "- guest GET /api/call/hangup": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6913,25 +5935,6 @@
 "s": 403
 },
 "- guest GET /api/call/offer": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -6971,25 +5974,6 @@
 "s": 200
 },
 "- guest GET /api/config": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7005,25 +5989,6 @@
 "s": 403
 },
 "- guest GET /api/demote": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/demote",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7039,25 +6004,6 @@
 "s": 403
 },
 "- guest GET /api/diag": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7082,7 +6028,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "GET",
@@ -7107,25 +6054,6 @@
 "s": 403
 },
 "- guest GET /api/face-count": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7141,25 +6069,6 @@
 "s": 403
 },
 "- guest GET /api/face-count/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7175,25 +6084,6 @@
 "s": 403
 },
 "- guest GET /api/face-count/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7209,25 +6099,6 @@
 "s": 403
 },
 "- guest GET /api/face-count/reset": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7243,25 +6114,6 @@
 "s": 403
 },
 "- guest GET /api/lenses": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7331,7 +6183,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "GET",
@@ -7356,25 +6209,6 @@
 "s": 403
 },
 "- guest GET /api/login/x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7390,25 +6224,6 @@
 "s": 403
 },
 "- guest GET /api/logout": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/logout",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7433,7 +6248,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "GET",
@@ -7488,25 +6304,6 @@
 "s": 403
 },
 "- guest GET /api/media/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7522,25 +6319,6 @@
 "s": 403
 },
 "- guest GET /api/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7605,25 +6383,6 @@
 "s": 200
 },
 "- guest GET /api/state/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7639,25 +6398,6 @@
 "s": 403
 },
 "- guest GET /api/system": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7688,25 +6428,6 @@
 "s": 403
 },
 "- guest GET /api/thumb/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7722,25 +6443,6 @@
 "s": 403
 },
 "- guest GET /api/timeline": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -7930,25 +6632,6 @@
 "s": 404
 },
 "- guest HEAD /api/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -7958,25 +6641,6 @@
 "s": 403
 },
 "- guest HEAD /api/admin": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -7986,25 +6650,6 @@
 "s": 403
 },
 "- guest HEAD /api/admin/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8014,25 +6659,6 @@
 "s": 403
 },
 "- guest HEAD /api/admin/extend": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8042,25 +6668,6 @@
 "s": 403
 },
 "- guest HEAD /api/audit": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8070,25 +6677,6 @@
 "s": 403
 },
 "- guest HEAD /api/audit/days": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8098,25 +6686,6 @@
 "s": 403
 },
 "- guest HEAD /api/audit/download": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8126,25 +6695,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8154,25 +6704,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8182,25 +6713,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/file": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8210,25 +6722,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/mark": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8238,25 +6731,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8266,25 +6740,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/start": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8294,25 +6749,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/status": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8322,25 +6758,6 @@
 "s": 403
 },
 "- guest HEAD /api/breath/rec/stop": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8350,25 +6767,6 @@
 "s": 403
 },
 "- guest HEAD /api/ca.crt": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8378,25 +6776,6 @@
 "s": 403
 },
 "- guest HEAD /api/call/hangup": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8406,25 +6785,6 @@
 "s": 403
 },
 "- guest HEAD /api/call/offer": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8443,7 +6803,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "HEAD",
@@ -8462,25 +6823,6 @@
 "s": 403
 },
 "- guest HEAD /api/config": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8490,25 +6832,6 @@
 "s": 403
 },
 "- guest HEAD /api/demote": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/demote",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8518,25 +6841,6 @@
 "s": 403
 },
 "- guest HEAD /api/diag": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8555,7 +6859,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "HEAD",
@@ -8574,25 +6879,6 @@
 "s": 403
 },
 "- guest HEAD /api/face-count": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8602,25 +6888,6 @@
 "s": 403
 },
 "- guest HEAD /api/face-count/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8630,25 +6897,6 @@
 "s": 403
 },
 "- guest HEAD /api/face-count/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8658,25 +6906,6 @@
 "s": 403
 },
 "- guest HEAD /api/face-count/reset": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8686,25 +6915,6 @@
 "s": 403
 },
 "- guest HEAD /api/lenses": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8714,25 +6924,6 @@
 "s": 403
 },
 "- guest HEAD /api/live": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8751,7 +6942,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "HEAD",
@@ -8770,25 +6962,6 @@
 "s": 403
 },
 "- guest HEAD /api/login/x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8798,25 +6971,6 @@
 "s": 403
 },
 "- guest HEAD /api/logout": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/logout",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8835,7 +6989,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "HEAD",
@@ -8872,25 +7027,6 @@
 "s": 403
 },
 "- guest HEAD /api/media/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8900,25 +7036,6 @@
 "s": 403
 },
 "- guest HEAD /api/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8937,25 +7054,6 @@
 "s": 200
 },
 "- guest HEAD /api/state/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -8965,25 +7063,6 @@
 "s": 403
 },
 "- guest HEAD /api/system": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -9002,25 +7081,6 @@
 "s": 403
 },
 "- guest HEAD /api/thumb/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -9030,25 +7090,6 @@
 "s": 403
 },
 "- guest HEAD /api/timeline": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -9058,25 +7099,6 @@
 "s": 403
 },
 "- guest HEAD /api/view": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -10245,25 +8267,6 @@
 "s": 405
 },
 "- guest POST /api/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10279,25 +8282,6 @@
 "s": 403
 },
 "- guest POST /api/admin": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10313,25 +8297,6 @@
 "s": 403
 },
 "- guest POST /api/admin/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10347,25 +8312,6 @@
 "s": 403
 },
 "- guest POST /api/admin/extend": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10381,25 +8327,6 @@
 "s": 403
 },
 "- guest POST /api/audit": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10415,25 +8342,6 @@
 "s": 403
 },
 "- guest POST /api/audit/days": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10449,25 +8357,6 @@
 "s": 403
 },
 "- guest POST /api/audit/download": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10483,25 +8372,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10517,25 +8387,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10551,25 +8402,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/file": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10585,25 +8417,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/mark": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10619,25 +8432,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10653,25 +8447,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/start": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10687,25 +8462,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/status": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10721,25 +8477,6 @@
 "s": 403
 },
 "- guest POST /api/breath/rec/stop": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10755,25 +8492,6 @@
 "s": 403
 },
 "- guest POST /api/ca.crt": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10803,25 +8521,6 @@
 "s": 403
 },
 "- guest POST /api/call/offer": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10846,7 +8545,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "POST",
@@ -10871,25 +8571,6 @@
 "s": 403
 },
 "- guest POST /api/config": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10938,25 +8619,6 @@
 "s": 400
 },
 "- guest POST /api/face-count": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -10972,25 +8634,6 @@
 "s": 403
 },
 "- guest POST /api/face-count/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11006,25 +8649,6 @@
 "s": 403
 },
 "- guest POST /api/face-count/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11040,25 +8664,6 @@
 "s": 403
 },
 "- guest POST /api/face-count/reset": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11074,25 +8679,6 @@
 "s": 403
 },
 "- guest POST /api/lenses": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11108,25 +8694,6 @@
 "s": 403
 },
 "- guest POST /api/live": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11154,25 +8721,6 @@
 "s": 400
 },
 "- guest POST /api/login/x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11222,7 +8770,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "POST",
@@ -11277,25 +8826,6 @@
 "s": 403
 },
 "- guest POST /api/media/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11311,25 +8841,6 @@
 "s": 403
 },
 "- guest POST /api/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11345,25 +8856,6 @@
 "s": 403
 },
 "- guest POST /api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11379,25 +8871,6 @@
 "s": 403
 },
 "- guest POST /api/state/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11413,25 +8886,6 @@
 "s": 403
 },
 "- guest POST /api/system": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11462,25 +8916,6 @@
 "s": 403
 },
 "- guest POST /api/thumb/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11496,25 +8931,6 @@
 "s": 403
 },
 "- guest POST /api/timeline": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11530,25 +8946,6 @@
 "s": 403
 },
 "- guest POST /api/view": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11720,25 +9117,6 @@
 "s": 405
 },
 "- guest PUT /api/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11754,25 +9132,6 @@
 "s": 403
 },
 "- guest PUT /api/admin": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11788,25 +9147,6 @@
 "s": 403
 },
 "- guest PUT /api/admin/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11822,25 +9162,6 @@
 "s": 403
 },
 "- guest PUT /api/admin/extend": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11856,25 +9177,6 @@
 "s": 403
 },
 "- guest PUT /api/audit": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11890,25 +9192,6 @@
 "s": 403
 },
 "- guest PUT /api/audit/days": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11924,25 +9207,6 @@
 "s": 403
 },
 "- guest PUT /api/audit/download": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11958,25 +9222,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -11992,25 +9237,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12026,25 +9252,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/file": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12060,25 +9267,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/mark": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12094,25 +9282,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12128,25 +9297,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/start": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12162,25 +9312,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/status": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12196,25 +9327,6 @@
 "s": 403
 },
 "- guest PUT /api/breath/rec/stop": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12230,25 +9342,6 @@
 "s": 403
 },
 "- guest PUT /api/ca.crt": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12264,25 +9357,6 @@
 "s": 403
 },
 "- guest PUT /api/call/hangup": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12298,25 +9372,6 @@
 "s": 403
 },
 "- guest PUT /api/call/offer": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12332,25 +9387,6 @@
 "s": 403
 },
 "- guest PUT /api/cams": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/cams",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12366,25 +9402,6 @@
 "s": 403
 },
 "- guest PUT /api/config": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12409,7 +9426,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "PUT",
@@ -12434,25 +9452,6 @@
 "s": 403
 },
 "- guest PUT /api/diag": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12468,25 +9467,6 @@
 "s": 403
 },
 "- guest PUT /api/elevate": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/elevate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12502,25 +9482,6 @@
 "s": 403
 },
 "- guest PUT /api/face-count": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12536,25 +9497,6 @@
 "s": 403
 },
 "- guest PUT /api/face-count/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12570,25 +9512,6 @@
 "s": 403
 },
 "- guest PUT /api/face-count/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12604,25 +9527,6 @@
 "s": 403
 },
 "- guest PUT /api/face-count/reset": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12638,25 +9542,6 @@
 "s": 403
 },
 "- guest PUT /api/lenses": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12672,25 +9557,6 @@
 "s": 403
 },
 "- guest PUT /api/live": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12715,7 +9581,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "PUT",
@@ -12740,25 +9607,6 @@
 "s": 403
 },
 "- guest PUT /api/login/x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12783,7 +9631,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "PUT",
@@ -12817,7 +9666,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "PUT",
@@ -12872,25 +9722,6 @@
 "s": 403
 },
 "- guest PUT /api/media/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12906,25 +9737,6 @@
 "s": 403
 },
 "- guest PUT /api/nope": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12940,25 +9752,6 @@
 "s": 403
 },
 "- guest PUT /api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -12974,25 +9767,6 @@
 "s": 403
 },
 "- guest PUT /api/state/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -13008,25 +9782,6 @@
 "s": 403
 },
 "- guest PUT /api/system": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -13057,25 +9812,6 @@
 "s": 403
 },
 "- guest PUT /api/thumb/lq_1_2": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -13091,25 +9827,6 @@
 "s": 403
 },
 "- guest PUT /api/timeline": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -13125,25 +9842,6 @@
 "s": 403
 },
 "- guest PUT /api/view": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24031,25 +20729,6 @@
 "s": 405
 },
 "cam guest GET /api/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24065,25 +20744,6 @@
 "s": 403
 },
 "cam guest GET /api/admin/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24099,25 +20759,6 @@
 "s": 403
 },
 "cam guest GET /api/admin/extend?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24133,25 +20774,6 @@
 "s": 403
 },
 "cam guest GET /api/admin?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24167,25 +20789,6 @@
 "s": 403
 },
 "cam guest GET /api/audit/days?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24201,25 +20804,6 @@
 "s": 403
 },
 "cam guest GET /api/audit/download?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24244,7 +20828,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "GET",
@@ -24269,25 +20854,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24303,25 +20869,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/file?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24337,25 +20884,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/mark?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24371,25 +20899,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24405,25 +20914,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/start?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24439,25 +20929,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/status?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24473,25 +20944,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec/stop?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24507,25 +20959,6 @@
 "s": 403
 },
 "cam guest GET /api/breath/rec?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24554,25 +20987,6 @@
 "s": 404
 },
 "cam guest GET /api/call/hangup?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24588,25 +21002,6 @@
 "s": 403
 },
 "cam guest GET /api/call/offer?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24635,25 +21030,6 @@
 "s": 404
 },
 "cam guest GET /api/config?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24669,25 +21045,6 @@
 "s": 403
 },
 "cam guest GET /api/demote?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/demote",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24703,25 +21060,6 @@
 "s": 403
 },
 "cam guest GET /api/diag?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24737,25 +21075,6 @@
 "s": 403
 },
 "cam guest GET /api/elevate?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/elevate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24771,25 +21090,6 @@
 "s": 403
 },
 "cam guest GET /api/face-count/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24805,25 +21105,6 @@
 "s": 403
 },
 "cam guest GET /api/face-count/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24839,25 +21120,6 @@
 "s": 403
 },
 "cam guest GET /api/face-count/reset?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24873,25 +21135,6 @@
 "s": 403
 },
 "cam guest GET /api/face-count?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24907,25 +21150,6 @@
 "s": 403
 },
 "cam guest GET /api/lenses?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24954,25 +21178,6 @@
 "s": 404
 },
 "cam guest GET /api/login/x?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -24988,25 +21193,6 @@
 "s": 403
 },
 "cam guest GET /api/login?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/login",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25022,25 +21208,6 @@
 "s": 403
 },
 "cam guest GET /api/logout-others?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/logout-others",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25056,25 +21223,6 @@
 "s": 403
 },
 "cam guest GET /api/logout?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/logout",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25120,25 +21268,6 @@
 "s": 403
 },
 "cam guest GET /api/media/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25154,25 +21283,6 @@
 "s": 403
 },
 "cam guest GET /api/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25188,25 +21298,6 @@
 "s": 403
 },
 "cam guest GET /api/state/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25235,25 +21326,6 @@
 "s": 404
 },
 "cam guest GET /api/system?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25284,25 +21356,6 @@
 "s": 403
 },
 "cam guest GET /api/thumb/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25318,25 +21371,6 @@
 "s": 403
 },
 "cam guest GET /api/timeline?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25377,25 +21411,6 @@
 "s": 404
 },
 "cam guest POST /api/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25411,25 +21426,6 @@
 "s": 403
 },
 "cam guest POST /api/admin/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25445,25 +21441,6 @@
 "s": 403
 },
 "cam guest POST /api/admin/extend?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25479,25 +21456,6 @@
 "s": 403
 },
 "cam guest POST /api/admin?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25513,25 +21471,6 @@
 "s": 403
 },
 "cam guest POST /api/audit/days?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25547,25 +21486,6 @@
 "s": 403
 },
 "cam guest POST /api/audit/download?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25581,25 +21501,6 @@
 "s": 403
 },
 "cam guest POST /api/audit?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25615,25 +21516,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25649,25 +21531,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/file?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25683,25 +21546,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/mark?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25717,25 +21561,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25751,25 +21576,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/start?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25785,25 +21591,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/status?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25819,25 +21606,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec/stop?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25853,25 +21621,6 @@
 "s": 403
 },
 "cam guest POST /api/breath/rec?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25887,25 +21636,6 @@
 "s": 403
 },
 "cam guest POST /api/ca.crt?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25934,25 +21664,6 @@
 "s": 404
 },
 "cam guest POST /api/call/offer?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -25977,7 +21688,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "POST",
@@ -26002,25 +21714,6 @@
 "s": 403
 },
 "cam guest POST /api/config?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26070,25 +21763,6 @@
 "s": 400
 },
 "cam guest POST /api/face-count/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26104,25 +21778,6 @@
 "s": 403
 },
 "cam guest POST /api/face-count/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26138,25 +21793,6 @@
 "s": 403
 },
 "cam guest POST /api/face-count/reset?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26172,25 +21808,6 @@
 "s": 403
 },
 "cam guest POST /api/face-count?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26206,25 +21823,6 @@
 "s": 403
 },
 "cam guest POST /api/lenses?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26240,25 +21838,6 @@
 "s": 403
 },
 "cam guest POST /api/live?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26274,25 +21853,6 @@
 "s": 403
 },
 "cam guest POST /api/login/x?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26320,25 +21880,6 @@
 "s": 400
 },
 "cam guest POST /api/logout-others?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/logout-others",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26397,25 +21938,6 @@
 "s": 403
 },
 "cam guest POST /api/media/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26431,25 +21953,6 @@
 "s": 403
 },
 "cam guest POST /api/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26465,25 +21968,6 @@
 "s": 403
 },
 "cam guest POST /api/state/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26499,25 +21983,6 @@
 "s": 403
 },
 "cam guest POST /api/state?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26533,25 +21998,6 @@
 "s": 403
 },
 "cam guest POST /api/system?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26582,25 +22028,6 @@
 "s": 403
 },
 "cam guest POST /api/thumb/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26616,25 +22043,6 @@
 "s": 403
 },
 "cam guest POST /api/timeline?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26650,25 +22058,6 @@
 "s": 403
 },
 "cam guest POST /api/view?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26696,25 +22085,6 @@
 "s": 405
 },
 "cam guest PUT /api/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26730,25 +22100,6 @@
 "s": 403
 },
 "cam guest PUT /api/admin/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26764,25 +22115,6 @@
 "s": 403
 },
 "cam guest PUT /api/admin/extend?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin/extend",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26798,25 +22130,6 @@
 "s": 403
 },
 "cam guest PUT /api/admin?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/admin",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26832,25 +22145,6 @@
 "s": 403
 },
 "cam guest PUT /api/audit/days?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit/days",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26866,25 +22160,6 @@
 "s": 403
 },
 "cam guest PUT /api/audit/download?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit/download",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26900,25 +22175,6 @@
 "s": 403
 },
 "cam guest PUT /api/audit?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/audit",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26934,25 +22190,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -26968,25 +22205,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/file?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/file",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27002,25 +22220,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/mark?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/mark",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27036,25 +22235,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27070,25 +22250,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/start?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/start",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27104,25 +22265,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/status?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/status",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27138,25 +22280,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec/stop?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec/stop",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27172,25 +22295,6 @@
 "s": 403
 },
 "cam guest PUT /api/breath/rec?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/breath/rec",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27206,25 +22310,6 @@
 "s": 403
 },
 "cam guest PUT /api/ca.crt?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/ca.crt",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27240,25 +22325,6 @@
 "s": 403
 },
 "cam guest PUT /api/call/hangup?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/call/hangup",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27274,25 +22340,6 @@
 "s": 403
 },
 "cam guest PUT /api/call/offer?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/call/offer",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27308,25 +22355,6 @@
 "s": 403
 },
 "cam guest PUT /api/cams?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/cams",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27342,25 +22370,6 @@
 "s": 403
 },
 "cam guest PUT /api/config?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/config",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27385,7 +22394,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "PUT",
@@ -27410,25 +22420,6 @@
 "s": 403
 },
 "cam guest PUT /api/diag?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/diag",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27444,25 +22435,6 @@
 "s": 403
 },
 "cam guest PUT /api/elevate?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/elevate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27478,25 +22450,6 @@
 "s": 403
 },
 "cam guest PUT /api/face-count/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27512,25 +22465,6 @@
 "s": 403
 },
 "cam guest PUT /api/face-count/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27546,25 +22480,6 @@
 "s": 403
 },
 "cam guest PUT /api/face-count/reset?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count/reset",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27580,25 +22495,6 @@
 "s": 403
 },
 "cam guest PUT /api/face-count?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/face-count",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27614,25 +22510,6 @@
 "s": 403
 },
 "cam guest PUT /api/lenses?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/lenses",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27648,25 +22525,6 @@
 "s": 403
 },
 "cam guest PUT /api/live?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/live",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27682,25 +22540,6 @@
 "s": 403
 },
 "cam guest PUT /api/login/x?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/login/x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27716,25 +22555,6 @@
 "s": 403
 },
 "cam guest PUT /api/login?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/login",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27750,25 +22570,6 @@
 "s": 403
 },
 "cam guest PUT /api/logout-others?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/logout-others",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27784,25 +22585,6 @@
 "s": 403
 },
 "cam guest PUT /api/logout?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/logout",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27848,25 +22630,6 @@
 "s": 403
 },
 "cam guest PUT /api/media/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27882,25 +22645,6 @@
 "s": 403
 },
 "cam guest PUT /api/nope?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/nope",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27916,25 +22660,6 @@
 "s": 403
 },
 "cam guest PUT /api/state/?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27950,25 +22675,6 @@
 "s": 403
 },
 "cam guest PUT /api/state?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -27984,25 +22690,6 @@
 "s": 403
 },
 "cam guest PUT /api/system?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -28033,25 +22720,6 @@
 "s": 403
 },
 "cam guest PUT /api/thumb/lq_1_2?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -28067,25 +22735,6 @@
 "s": 403
 },
 "cam guest PUT /api/timeline?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/timeline",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -28101,25 +22750,6 @@
 "s": 403
 },
 "cam guest PUT /api/view?cam=zz": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/view",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39743,25 +34373,6 @@
 "s": 404
 },
 "path guest GET /api/%73tate": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/%73tate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39777,25 +34388,6 @@
 "s": 403
 },
 "path guest GET /api/../api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/../api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39811,25 +34403,6 @@
 "s": 403
 },
 "path guest GET /api/./state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/./state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39845,25 +34418,6 @@
 "s": 403
 },
 "path guest GET /api//state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api//state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39879,25 +34433,6 @@
 "s": 403
 },
 "path guest GET /api/State": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/State",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39913,25 +34448,6 @@
 "s": 403
 },
 "path guest GET /api/login%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/login%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -39947,25 +34463,6 @@
 "s": 403
 },
 "path guest GET /api/logout/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/logout/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40026,25 +34523,6 @@
 "s": 403
 },
 "path guest GET /api/state%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/state%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40060,25 +34538,6 @@
 "s": 403
 },
 "path guest GET /api/state%2F": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/state%2F",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40094,25 +34553,6 @@
 "s": 403
 },
 "path guest GET /api/state;x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "GET",
-"path": "/api/state;x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40340,7 +34780,8 @@
 "path",
 "port",
 "role",
-"sid"
+"sid",
+"skipped"
 ],
 {
 "method": "HEAD",
@@ -40359,25 +34800,6 @@
 "s": 403
 },
 "path guest HEAD /api/../api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/../api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40387,25 +34809,6 @@
 "s": 403
 },
 "path guest HEAD /api/./state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/./state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40415,25 +34818,6 @@
 "s": 403
 },
 "path guest HEAD /api//state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api//state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40443,25 +34827,6 @@
 "s": 403
 },
 "path guest HEAD /api/State": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/State",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40471,25 +34836,6 @@
 "s": 403
 },
 "path guest HEAD /api/login%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/login%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40499,25 +34845,6 @@
 "s": 403
 },
 "path guest HEAD /api/logout/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/logout/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40527,25 +34854,6 @@
 "s": 403
 },
 "path guest HEAD /api/media/..%2Fx": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/media/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40573,25 +34881,6 @@
 "s": 403
 },
 "path guest HEAD /api/state%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/state%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40601,25 +34890,6 @@
 "s": 403
 },
 "path guest HEAD /api/state%2F": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/state%2F",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40629,25 +34899,6 @@
 "s": 403
 },
 "path guest HEAD /api/state;x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/state;x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40675,25 +34926,6 @@
 "s": 200
 },
 "path guest HEAD /api/system?role=guest": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/system",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40703,25 +34935,6 @@
 "s": 403
 },
 "path guest HEAD /api/thumb/..%2F..%2Fx": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "HEAD",
-"path": "/api/thumb/*",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "h": [
 "cache-control",
 "content-type",
@@ -40806,25 +35019,6 @@
 "s": 405
 },
 "path guest POST /api/%73tate": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/%73tate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40840,25 +35034,6 @@
 "s": 403
 },
 "path guest POST /api/../api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/../api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40874,25 +35049,6 @@
 "s": 403
 },
 "path guest POST /api/./state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/./state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40908,25 +35064,6 @@
 "s": 403
 },
 "path guest POST /api//state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api//state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40942,25 +35079,6 @@
 "s": 403
 },
 "path guest POST /api/State": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/State",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -40976,25 +35094,6 @@
 "s": 403
 },
 "path guest POST /api/login%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/login%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41010,25 +35109,6 @@
 "s": 403
 },
 "path guest POST /api/logout/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/logout/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41089,25 +35169,6 @@
 "s": 403
 },
 "path guest POST /api/state%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41123,25 +35184,6 @@
 "s": 403
 },
 "path guest POST /api/state%2F": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state%2F",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41157,25 +35199,6 @@
 "s": 403
 },
 "path guest POST /api/state;x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "POST",
-"path": "/api/state;x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41338,25 +35361,6 @@
 "s": 405
 },
 "path guest PUT /api/%73tate": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/%73tate",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41372,25 +35376,6 @@
 "s": 403
 },
 "path guest PUT /api/../api/state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/../api/state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41406,25 +35391,6 @@
 "s": 403
 },
 "path guest PUT /api/./state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/./state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41440,25 +35406,6 @@
 "s": 403
 },
 "path guest PUT /api//state": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api//state",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41474,25 +35421,6 @@
 "s": 403
 },
 "path guest PUT /api/State": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/State",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41508,25 +35436,6 @@
 "s": 403
 },
 "path guest PUT /api/login%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/login%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41542,25 +35451,6 @@
 "s": 403
 },
 "path guest PUT /api/logout/": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/logout/",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41621,25 +35511,6 @@
 "s": 403
 },
 "path guest PUT /api/state%00": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state%00",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41655,25 +35526,6 @@
 "s": 403
 },
 "path guest PUT /api/state%2F": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state%2F",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,
@@ -41689,25 +35541,6 @@
 "s": 403
 },
 "path guest PUT /api/state;x": {
-"a": [
-[
-"audit",
-"role_denied",
-[
-"method",
-"path",
-"port",
-"role",
-"sid"
-],
-{
-"method": "PUT",
-"path": "/api/state;x",
-"port": "web",
-"role": "guest"
-}
-]
-],
 "b": {
 "admin_set": true,
 "elevate": true,

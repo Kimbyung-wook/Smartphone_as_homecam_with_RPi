@@ -354,6 +354,7 @@ sudo nano /etc/homecam/config.toml
 | `[camera] token` | 공기계용 토큰. 공기계 앱 설치 화면에도 같은 값 |
 | `[tls] san_ips` | RPi 고정 주소 하나. 예: `["<RPi 주소>"]` |
 | `[call] allow_s` | 통화 허용 시간(기본 60초). 보통 그대로 |
+| `[audit] keep_days`, `max_mb` | 감사 로그 보관 일수(기본 90일)와 합계 상한(기본 60MB). 보통 그대로. 하루 상한은 `max_mb ÷ keep_days`(기본 약 680KB)이다. 옛 설정에 `max_mb = 20`이 적혀 있으면 하루 약 227KB라, 지우거나 60으로 바꾼다(켤 때 일반 로그에 경고가 남는다) |
 
 - 토큰과 비밀번호 해시는 메시지, 문서, 사진으로 남기지 않는다
 

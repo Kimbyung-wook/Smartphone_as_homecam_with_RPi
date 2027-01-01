@@ -83,4 +83,4 @@ class FaceCountMixin:
         else:
             self.send_json(200, {"face_count": face_count_view(obj)})
             code = 200
-        self.audit("face_count_reset", sid=self.sid, result=code, **self.op_tag)   # 한 일만(값 없음)
+        self.audit_op("face_count_reset", code, sid=self.sid, **self.op_tag)   # 한 일만(값 없음)

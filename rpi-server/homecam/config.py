@@ -73,7 +73,7 @@ class Config:
     call_allow_s: float = 60.0  # 허브 스위치를 켠 뒤 새 통화를 받는 시간
     # [audit] 감사 로그(<state_dir>/audit). 보관 일수와 전체 용량 상한(SD 카드 보호)
     audit_keep_days: int = 90
-    audit_max_mb: int = 20
+    audit_max_mb: int = 60
     # [rtsp] SmartThings 앱 카메라 그룹용 RTSP(ST-04, IFR-01·IFR-02). 기본 끔
     rtsp_enabled: bool = False
     rtsp_port: int = 8554
@@ -174,7 +174,7 @@ def load(path: str | Path) -> Config:
         hold_s=float(d.get("hold_s", 30)),
         call_allow_s=float(call.get("allow_s", 60)),
         audit_keep_days=int(au.get("keep_days", 90)),
-        audit_max_mb=int(au.get("max_mb", 20)),
+        audit_max_mb=int(au.get("max_mb", 60)),
         rtsp_enabled=bool(rt.get("enabled", False)),
         rtsp_port=int(rt.get("port", 8554)),
         rtsp_user=str(rt.get("user", "homecam")),

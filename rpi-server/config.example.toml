@@ -95,6 +95,12 @@ allow = []
 max_sessions = 8
 max_per_cam = 4
 
+[audit]
+# 감사 로그(<state_dir>/audit, 접속·조회·변경 기록). 보통 그대로 둔다
+keep_days = 90   # 보관 일수(7~3650)
+# 합계 상한(1~1024 MB). 하루 상한 = max_mb ÷ keep_days(기본 약 680KB). 하루 상한이 256KB보다 작으면 켤 때 경고한다
+max_mb = 60
+
 [log]
 # INFO 이하는 홈캠 전용 journald 네임스페이스(메모리)로만 간다(journalctl --namespace=homecam). 허브 조회는 기록하지 않는다.
 level = "INFO"

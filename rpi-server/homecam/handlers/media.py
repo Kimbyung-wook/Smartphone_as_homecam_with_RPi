@@ -253,22 +253,22 @@ class MediaMixin:
     def call_offer(self):
         body = self.read_json(64 * 1024)
         if body is None:
-            return self.audit("call_start", sid=self.sid, result="bad_body", **self.op_tag)
+            return self.audit_op("call_start", "bad_body", sid=self.sid, **self.op_tag)
         if not self.app.state.call_enabled:
             # 공기계도 막지만 RPi에서 먼저 막는다(VIEW-08)
-            self.audit("call_start", sid=self.sid, result=403, why="call_not_enabled", **self.op_tag)
+            self.audit_op("call_start", 403, sid=self.sid, why="call_not_enabled", **self.op_tag)
             return self.send_json(403, {"ok": False, "error": "영상통화가 허용되어 있지 않습니다"})
         if not call_accepts(self.unit.state.camera):
-            self.audit("call_start", sid=self.sid, result=403, why="call_not_accepted", **self.op_tag)
+            self.audit_op("call_start", 403, sid=self.sid, why="call_not_accepted", **self.op_tag)
             return self.send_json(403, {"ok": False, "error": "이 공기계는 통화 받기가 꺼져 있습니다", "code": "call_not_accepted"})
         sdp = body.get("sdp")
         if not isinstance(sdp, str) or len(sdp) > 60_000:
-            self.audit("call_start", sid=self.sid, result=400, **self.op_tag)
+            self.audit_op("call_start", 400, sid=self.sid, **self.op_tag)
             return self.send_json(400, {"ok": False})
         self.app.call_cam = self.unit.id
         self.app.call_nonce = self.sess["nonce"]
         status = self.cam_json("POST", "/call/offer", {"sdp": sdp})
-        self.audit("call_start", sid=self.sid, result=status, **self.op_tag)
+        self.audit_op("call_start", status, sid=self.sid, **self.op_tag)
 
 
 def _items(obj) -> list[dict]:

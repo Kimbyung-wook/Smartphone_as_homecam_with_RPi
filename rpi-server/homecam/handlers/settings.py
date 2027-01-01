@@ -38,22 +38,22 @@ class SettingsMixin:
         upright = self.unit.state.camera.info.get("upright_rotation")
         body = self.read_json(1024)
         if body is None:   # 읽을 수 없는 본문(응답은 read_json 이 보냄). 거절도 남긴다
-            return self.audit("view_change", sid=self.sid, keys=[], result="bad_body", **self.op_tag)
+            return self.audit_op("view_change", "bad_body", sid=self.sid, keys=[], **self.op_tag)
         # 보낸 값만 바꾼다(회전만 보내는 예전 웹도 그대로 동작)
         sent = {k: body[k] for k in VIEW_KEYS if k in body} if isinstance(body, dict) else {}
         before = self.unit.view.get(upright)
         out = self.unit.view.set(upright=upright, **sent) if sent else None
         if out is None:
             # 거절: 잘못 보낸 값은 적지 않고 어떤 칸이었는지만
-            self.audit("view_change", sid=self.sid, keys=sorted(sent), result=400, **self.op_tag)
+            self.audit_op("view_change", 400, sid=self.sid, keys=sorted(sent), **self.op_tag)
             return self.send_json(400, {"ok": False, "error": "회전은 auto, 0, 90, 180, 270 중 하나, "
                                         "반전(flip_h, flip_v)은 true 또는 false 입니다"})
         log.info("화면 회전%s %s, 좌우 반전 %s, 상하 반전 %s", self.unit.cam.label,
                  "자동" if out["rotation"] == "auto" else f"{out['rotation']}°",
                  "켬" if out["flip_h"] else "끔", "켬" if out["flip_v"] else "끔")
         changes = {k: [before.get(k), out[k]] for k in VIEW_KEYS if before.get(k) != out[k]}   # 실제로 바뀐 것만
-        self.audit("view_change", sid=self.sid, rotation=out["rotation"], flip_h=out["flip_h"],
-                   flip_v=out["flip_v"], changes=changes, result=200, **self.op_tag)
+        self.audit_op("view_change", 200, sid=self.sid, rotation=out["rotation"], flip_h=out["flip_h"],
+                   flip_v=out["flip_v"], changes=changes, **self.op_tag)
         return self.send_json(200, out)
 
     def config_get(self):
@@ -62,7 +62,7 @@ class SettingsMixin:
     def config_put(self):
         body = self.read_json(64 * 1024)
         if body is None:   # 읽을 수 없는 본문(응답은 read_json 이 보냄). 거절도 남긴다
-            return self.audit("config_change", sid=self.sid, keys=[], result="bad_body", **self.op_tag)
+            return self.audit_op("config_change", "bad_body", sid=self.sid, keys=[], **self.op_tag)
         return self.put_config(body)
 
     def lenses(self):
@@ -97,8 +97,8 @@ class SettingsMixin:
         if before is None:
             extra["before_unknown"] = True   # 바꾸기 전 설정을 읽지 못함: 이전 값은 null 로 두고 지어내지 않는다
         accepted = obj if status == 200 and isinstance(obj, dict) else None
-        self.audit("config_change", sid=self.sid, keys=log_keys(send), changes=config_changes(before, send, accepted),
-                   result=status, **self.op_tag, **extra)
+        self.audit_op("config_change", status, sid=self.sid, keys=log_keys(send),
+                      changes=config_changes(before, send, accepted), **self.op_tag, **extra)
 
     def follow_zoom(self, plan: dict, obj: dict) -> tuple[dict, dict]:
         """줌·렌즈를 바꾼 뒤. 공기계가 실제로 받아들인 줌이 계산에 쓴 줌과 다르면(범위로 잘림) 그 줌으로 다시 계산해

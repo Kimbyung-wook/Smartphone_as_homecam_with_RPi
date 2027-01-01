@@ -427,6 +427,15 @@ class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, Breat
             fields["role"] = role
         self.app.audit.write(ev, self.client_ip, port=port, **fields)
 
+    def audit_op(self, ev: str, result, **fields):
+        """관리자 조작 기록. 성공(200·"ok")은 모두 남기고, 거절·실패는 (세션, 사건, 결과)마다 1분에 한 번 +
+        그동안 막은 수(skipped)만(AUD-02: 거절을 되풀이해 기록을 채우지 못하게)"""
+        if result in (200, "ok"):
+            return self.audit(ev, result=result, **fields)
+        n = self.app.audit.once_n((self.client_ip, "op_reject", self.sid, ev, str(result)), 60)
+        if n is not None:
+            self.audit(ev, result=result, skipped=n or None, **fields)
+
     def audit_once(self, key: tuple, window_s: float, ev: str, **fields):
         if self.app.audit.once((self.client_ip, *key), window_s):
             self.audit(ev, **fields)
@@ -655,8 +664,10 @@ class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, Breat
             self.audit_once(("admin_expired", info["nonce"]), 86400, "admin_expired", sid=self.sid)
         if not routes.allowed(r, self.role):
             where = re.sub(r"^(/api/(?:media|thumb)/).*", r"\1*", path)[:80]
-            self.audit_once(("role_denied", self.sid, method, where), 600, "role_denied", sid=self.sid,
-                            method=method, path=where)
+            # 키에 경로를 넣지 않는다(AUD-01: 경로를 바꿔 가며 기록을 채우지 못하게). 경로는 첫 줄에만, 막은 수는 다음 줄에
+            n = self.app.audit.once_n((self.client_ip, "role_denied", self.sid, method), 600)
+            if n is not None:
+                self.audit("role_denied", sid=self.sid, method=method, path=where, skipped=n or None)
             return self.send_json(403, {"ok": False, "elevate": True, "admin_set": bool(app.cfg.admin_password_hash),
                                         "error": "관리자 암호가 필요합니다"})
         if r is not None and not r.cam:

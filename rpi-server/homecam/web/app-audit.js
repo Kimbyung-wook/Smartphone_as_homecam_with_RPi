@@ -28,6 +28,7 @@ const AUDIT_TEXT = {
   admin_extend: "관리자 시간 30분 연장", face_count_reset: "얼굴 잡힘 세기 다시 세기",
   breath_rec_start: "점 움직임 기록 시작", breath_rec_stop: "점 움직임 기록 멈춤",
   breath_rec_download: "점 움직임 기록 내려받기", breath_rec_delete: "점 움직임 기록 지우기",
+  audit_skipped: "기록 생략(하루 한도)", audit_pruned: "오래된 접속 기록 지움", admin_expired: "관리자 시간 끝남",
 };
 // 관리자 조작(보기 "관리자 조작"): 관리자 세션이 바꾸거나 명령한 일
 const AUDIT_ADMIN_OPS = new Set(["config_change", "view_change", "call_start", "call_hangup", "logout_others", "admin_extend",
@@ -49,13 +50,15 @@ const AUDIT_FIELD = {
   breath_tune: ["호흡 측정 시험 설정"], breath_hires: ["분석 출력 키우기"], face_count_enabled: ["얼굴 잡힘 세기"],
   rotation: ["화면 회전"], flip_h: ["좌우 반전"], flip_v: ["상하 반전"], other: ["알 수 없는 항목"],
 };
+// 표에서 이름 찾기: 표 자신의 키만(AUD-04: constructor·toString 같은 이름이 Object 속성을 읽지 않게)
+const ownName = (table, k) => (typeof k === "string" && Object.hasOwn(table, k) ? table[k] : undefined);
 const AUDIT_RESULT = { bad_body: "읽을 수 없는 요청", call_not_enabled: "영상통화 허용 꺼짐", call_not_accepted: "통화 받기 꺼짐" };
 // 값 하나를 읽기 쉽게. null 은 이전 값을 모르면 "모름", 아니면 "없음". 글자는 길이를 자른다(화면에는 textContent 로만)
 function auditValue(k, v, unknown) {
   if (v === null || v === undefined) return unknown ? "모름" : "없음";
   if (typeof v === "boolean") return v ? "켬" : "끔";
   if (k === "rotation") return v === "auto" ? "자동" : `${v}°`;
-  const unit = (AUDIT_FIELD[k] || [])[1];
+  const unit = (ownName(AUDIT_FIELD, k) || [])[1];
   if (typeof v === "number") return `${v}${unit || ""}`;
   return String(v).slice(0, 80);
 }
@@ -64,7 +67,7 @@ function auditChanges(it) {
   if (!ch || typeof ch !== "object" || Array.isArray(ch)) return null;
   const unknown = it.before_unknown === true;
   const parts = Object.entries(ch).slice(0, 40).map(([k, v]) => {
-    const name = (AUDIT_FIELD[k] || [k])[0];
+    const name = (ownName(AUDIT_FIELD, k) || [k])[0];
     return Array.isArray(v) && v.length === 2 ? `${name} ${auditValue(k, v[0], unknown)} → ${auditValue(k, v[1], false)}` : `${name} 바뀜`;
   });
   return parts.length ? parts.join(", ") + (unknown ? " (이전 값을 읽지 못함)" : "") : null;
@@ -265,7 +268,7 @@ const AUDIT_GROUP = {
   view: (e) => /^(live_|rtsp_start|rtsp_end|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
   change: (e) => /^(config_change|view_change|ota_|hub_call_enable|call_allow_off|logout_others)/.test(e),
   deny: (e) => AUDIT_DENY.has(e),
-  device: (e) => /^(cam_|hub_|server_|ota_|conn_limit)/.test(e),
+  device: (e) => /^(cam_|hub_|server_|ota_|conn_limit|audit_skipped|audit_pruned)/.test(e),
 };
 function uaShort(ua) {
   if (!ua) return "";
@@ -281,15 +284,18 @@ function auditDetail(it) {
   if (typeof it.secs === "number") out.push(it.secs >= 60 ? `${Math.floor(it.secs / 60)}분 ${it.secs % 60}초` : `${it.secs}초`);
   const changed = auditChanges(it);
   if (changed) out.push(changed);
-  else if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.map((k) => (AUDIT_FIELD[k] || [k])[0]).join(", ") || "-"}`);
+  else if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.map((k) => (ownName(AUDIT_FIELD, k) || [k])[0]).join(", ") || "-"}`);
   if (typeof it.max_s === "number") out.push(`최대 ${Math.round(it.max_s / 60)}분`);
   if (typeof it.frm === "number" && typeof it.to === "number")
     out.push(`${fmtDay(it.frm)} ${fmtTime(it.frm, false)} ~ ${fmtTime(it.to, false)}`);
   if (it.why === "global") out.push("여러 곳에서 실패가 많아 모두 막음");
   if (it.src === "timeout") out.push("허용 시간 끝");
-  if (typeof it.result === "string") out.push(AUDIT_RESULT[it.result] || CAM_RESULT[it.result] || it.result);
-  if (typeof it.why === "string" && AUDIT_RESULT[it.why]) out.push(AUDIT_RESULT[it.why]);
-  if (it.code) out.push(CAM_RESULT[it.code] || it.code);
+  if (typeof it.result === "string") out.push(ownName(AUDIT_RESULT, it.result) || ownName(CAM_RESULT, it.result) || it.result);
+  if (ownName(AUDIT_RESULT, it.why)) out.push(ownName(AUDIT_RESULT, it.why));
+  if (it.code) out.push(ownName(CAM_RESULT, it.code) || it.code);
+  if (typeof it.skipped === "number" && it.skipped > 0) out.push(`같은 일 ${it.skipped}번 더(기록 줄임)`);
+  if (it.ev === "audit_skipped" && typeof it.n === "number") out.push(`${it.n}줄 생략(하루 기록 한도)`);
+  if (it.ev === "audit_pruned") out.push(`${it.day || "?"} 파일 · ${it.why === "size" ? "용량 상한" : "보관 기간 지남"}`);
   if (it.method && it.path) out.push(`${it.method} ${it.path}`);
   if (typeof it.status === "number") out.push(`응답 ${it.status}`);
   if (it.error) out.push(String(it.error));
@@ -329,7 +335,7 @@ function renderAudit() {
     if (AUDIT_DENY.has(it.ev)) li.className = "deny";
     const t = Date.parse(it.t);
     const what = document.createElement("div"); what.className = "what";
-    what.textContent = `${Number.isNaN(t) ? it.t : `${fmtDay(t)} ${fmtTime(t)}`} · ${AUDIT_TEXT[it.ev] || it.ev}`;
+    what.textContent = `${Number.isNaN(t) ? it.t : `${fmtDay(t)} ${fmtTime(t)}`} · ${ownName(AUDIT_TEXT, it.ev) || it.ev}`;
     const sub = document.createElement("div"); sub.className = "sub";
     // 관리자 조작은 바꾼 내용 · 공기계 · 접속 주소 · 브라우저 차례(모두 textContent)
     const cam = AUDIT_ADMIN_OPS.has(it.ev) ? auditCam(it) : "";
