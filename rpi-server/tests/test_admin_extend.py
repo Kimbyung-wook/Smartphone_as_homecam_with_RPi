@@ -181,5 +181,42 @@ class AdminExtendTest(unittest.TestCase):
         self.assertEqual(len(g.split(".")), 5)   # 손님 쿠키 모양은 그대로
 
 
+    def test_clock_goes_back(self):
+        """AXT-02(전부터, 그대로 두기로 함): 세션 시계는 벽시계라 뒤로 가면 남은 시간이 그만큼 늘어난다.
+        지금 동작을 적어 둔다. 연장은 끝 시각을 줄이지 않고, 한도까지 남은 초(admin_more_s)는 끝 시각 기준이라 그대로다"""
+        ck = self.admin()
+        self.clock.t -= 60 * 60   # 시계가 1시간 뒤로
+        self.assertEqual(self.left(ck), ("admin", ADMIN_S + 3600, ADMIN_MAX_S - ADMIN_S))
+        s, j, new = self.extend(ck)   # 지금+30분이 끝 시각보다 이르므로 그대로(줄이지 않음)
+        self.assertEqual((s, j["admin_left_s"], j["admin_more_s"]), (200, ADMIN_S + 3600, ADMIN_MAX_S - ADMIN_S))
+        self.clock.t += 60 * 60   # 시계가 돌아옴: 늘어난 것은 사라진다
+        self.assertEqual(self.left(new or ck)[:2], ("admin", ADMIN_S))
+
+    def test_old_cookie_logout_others_then_extend(self):
+        """다섯 칸(이 판 전) 관리자 쿠키로 다른 기기 로그아웃을 한 뒤 연장해도 한도가 늘지 않는다.
+        다섯 칸은 "끝 시각 - 30분"에 올린 것으로 보고, 다른 기기 로그아웃은 끝 시각을 그대로 이어 쓴다"""
+        t0 = int(self.clock())
+        old = "homecam_session=" + self.app.sessions.create("a", t0 + ADMIN_S, t0 + 86400)   # t0 에 올린 옛 쿠키
+        self.clock.t += 20 * 60
+        s, _, mine = self.raw("POST", "/api/logout-others", {}, old)
+        self.assertEqual(s, 200)
+        self.assertEqual(len(mine.split("=", 1)[1].split(".")), 5)   # 올린 때를 모르는 채로 이어 쓴다(새로 지어내지 않음)
+        self.assertEqual(self.left(mine), ("admin", ADMIN_S - 20 * 60, ADMIN_MAX_S - ADMIN_S))
+        ck, step = mine, 5 * 60   # 남은 10분 안에 처음 누르고, 그 뒤 25분마다 눌러 한도까지
+        while True:
+            self.clock.t += step
+            step = 25 * 60
+            s, j, new = self.extend(ck)
+            ck = new or ck
+            if s != 200 or j["admin_more_s"] == 0:
+                break
+        self.assertEqual(s, 200)
+        self.assertEqual(int(self.clock()) + j["admin_left_s"], t0 + ADMIN_MAX_S)   # 끝은 처음 올린 때 + 4시간
+        self.assertEqual(self.extend(ck)[0], 409)
+        s, _, again = self.raw("POST", "/api/logout-others", {}, ck)   # 한도에 닿은 뒤 다시 해도 늘지 않음
+        self.assertEqual((s, self.left(again)[2]), (200, 0))
+        self.assertEqual(self.extend(again)[0], 409)
+
+
 if __name__ == "__main__":
     unittest.main()
