@@ -172,7 +172,7 @@ class BreathRecTest(unittest.TestCase):
         self.call("DELETE", "/api/breath/rec")
         time.sleep(0.3)   # 감사 기록은 응답 뒤에 남는다
         items = [x for x in self.app.audit.recent(500) if x.get("ev", "").startswith("breath_rec")]
-        allowed = {"t", "ms", "ts", "ev", "ip", "port", "role", "sid", "cam", "max_s", "result", "bytes", "complete", "deleted",
+        allowed = {"t", "ms", "ts", "ev", "ip", "port", "role", "sid", "cam", "cam_name", "ua", "max_s", "result", "bytes", "complete", "deleted",
                    "secs", "seq", "h", "prev"}
         for x in items:
             self.assertLessEqual(set(x), allowed, x)
@@ -185,7 +185,8 @@ class BreathRecTest(unittest.TestCase):
         self.assertNotRegex("\n".join(self.logs), alone)
         self.assertNotIn("HCBR", text)
         self.assertNotIn("t_ns", text)
-        self.assertFalse([x for x in self.app.audit.recent(500) if x.get("ev", "") in ("breath_rec_mark", "breath_rec_stop")])
+        self.assertFalse([x for x in self.app.audit.recent(500) if x.get("ev", "") == "breath_rec_mark"])   # 표시는 남기지 않음(BRP-04)
+        self.assertTrue([x for x in self.app.audit.recent(500) if x.get("ev", "") == "breath_rec_stop"])     # 멈춤은 사실만(관리자 조작)
         s, j, _ = self.call("GET", "/api/state")
         self.assertFalse([k for k in j if k == "rec" or k.startswith("breath_rec")])   # 웹 상태에는 기록 칸이 없다
 

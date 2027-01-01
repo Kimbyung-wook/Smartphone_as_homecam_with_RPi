@@ -605,6 +605,12 @@ class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, Breat
         """감사 로그의 cam 필드. 첫 공기계면 남기지 않는다(1대 구성의 기록은 그대로)."""
         return None if self.unit is self.app.primary else self.unit.id
 
+    @property
+    def op_tag(self) -> dict:
+        """관리자 조작 감사 기록에 붙이는 것: 어느 공기계(이름 cam1 등과 설정에 붙인 이름)와 브라우저(User-Agent).
+        공기계 고유 ID·주소는 넣지 않는다. 접속 주소(ip)는 감사 기록이 늘 남긴다"""
+        return {"cam": self.unit.id, "cam_name": self.unit.name, "ua": self.ua}
+
     # ---------- 웹 API (IFW) ----------
     def session_token(self) -> str | None:
         raw = self.headers.get("Cookie")

@@ -140,13 +140,13 @@ class AuthMixin:
             since = max(0, info["admin_until"] - ADMIN_S)   # admin_cap 과 같은 기준
         cap = admin_cap(info["admin_until"], since, info["exp"])
         if cap <= info["admin_until"]:
-            self.audit("admin_extend", sid=self.sid, result="limit")
+            self.audit("admin_extend", sid=self.sid, result="limit", ua=self.ua)
             return self.send_json(409, {"ok": False, "code": "extend_limit", "admin_left_s": self.admin_left_s,
                                         "admin_more_s": 0,
                                         "error": f"관리자 시간은 암호를 넣은 때부터 {ADMIN_MAX_S // 3600}시간까지만 늘릴 수 있습니다"})
         until = max(info["admin_until"], min(now + ADMIN_S, cap))   # 줄이지는 않는다(막 올린 뒤 누르면 그대로)
         token = app.sessions.create("a", until, info["exp"], admin_since=since, nonce=info["nonce"])
-        self.audit("admin_extend", sid=self.sid, result="ok")
+        self.audit("admin_extend", sid=self.sid, result="ok", ua=self.ua)
         self.send_json(200, {"ok": True, "admin_left_s": until - now, "admin_more_s": admin_more(until, since, info["exp"])},
                        {"Set-Cookie": self.cookie(token, max(0, info["exp"] - now))})
 

@@ -595,8 +595,11 @@ class ServerTest(unittest.TestCase):
                         {"rotation": 90, "flip_h": "x"}, b"[true]"):
                 self.assertEqual(self.req("PUT", "/api/view", bad, js)[0], 400, bad)
             self.assertEqual(self.req("GET", "/api/view", headers=ck)[1]["rotation"], 180)   # 잘못된 요청은 아무것도 안 바꿈
-            ev = [x for x in self.app.audit.recent(50) if x["ev"] == "view_change"][0]
+            evs = [x for x in self.app.audit.recent(50) if x["ev"] == "view_change"]
+            self.assertTrue(evs[0]["result"] in (400, "bad_body") and "rotation" not in evs[0])   # 거절도 남김(값은 적지 않음)
+            ev = next(x for x in evs if x["result"] == 200)
             self.assertEqual((ev["rotation"], ev["flip_h"], ev["flip_v"]), (180, False, True))
+            self.assertEqual((ev["cam"], ev["cam_name"]), ("cam1", self.app.primary.name))
         finally:
             self.req("PUT", "/api/view", {"rotation": "auto", "flip_h": False, "flip_v": False}, js)
 

@@ -23,7 +23,57 @@ const AUDIT_TEXT = {
   cam_access: "공기계 접근 거절", cam_access_ok: "공기계 접근(정상, 하루 한 번)",
   rtsp_start: "SmartThings 앱 시청 시작(RTSP)", rtsp_end: "SmartThings 앱 시청 끝(RTSP)",
   rtsp_denied: "RTSP 접속 거절",
+  elevate_ok: "관리자로 올림", elevate_fail: "관리자 암호 틀림", elevate_blocked: "관리자 암호 시도 막힘",
+  elevate_session_revoked: "관리자 암호가 틀려 로그아웃", demote: "손님으로 내림", role_denied: "손님이 관리자 기능 요청(거절)",
+  admin_extend: "관리자 시간 30분 연장", face_count_reset: "얼굴 잡힘 세기 다시 세기",
+  breath_rec_start: "점 움직임 기록 시작", breath_rec_stop: "점 움직임 기록 멈춤",
+  breath_rec_download: "점 움직임 기록 내려받기", breath_rec_delete: "점 움직임 기록 지우기",
 };
+// 관리자 조작(보기 "관리자 조작"): 관리자 세션이 바꾸거나 명령한 일
+const AUDIT_ADMIN_OPS = new Set(["config_change", "view_change", "call_start", "call_hangup", "logout_others", "admin_extend",
+  "face_count_reset", "breath_rec_start", "breath_rec_stop", "breath_rec_download", "breath_rec_delete", "audit_download",
+  "elevate_ok", "demote"]);
+// 설정 변경 기록(config_change·view_change changes)의 항목 이름과 값 모양. 모르는 항목은 영문 이름 그대로
+const AUDIT_FIELD = {
+  zoom: ["줌", "배"], lens_id: ["렌즈"], fps: ["fps"], lq_width: ["저화질 가로"], lq_height: ["저화질 세로"],
+  hq_width: ["고화질 가로"], hq_height: ["고화질 세로"], lq_bitrate: ["저화질 비트레이트"], hq_bitrate: ["고화질 비트레이트"],
+  lq_segment_s: ["저화질 파일 길이", "초"], pre_buffer_s: ["감지 전 저장", "초"], post_roll_s: ["감지 뒤 더 녹화", "초"],
+  max_event_s: ["고화질 파일 최대 길이", "초"], lq_quota_gb: ["저화질 용량", "GB"], total_quota_gb: ["전체 녹화 용량", "GB"],
+  min_free_gb: ["남길 빈 공간", "GB"], lq_retention_days: ["저화질 보관", "일"], motion_enabled: ["움직임 감지"],
+  motion_sensitivity: ["움직임 민감도"], motion_zones: ["움직임 감지 구역"], sound_enabled: ["소리 감지"],
+  sound_threshold_dbfs: ["소리 문턱", "dBFS"], sound_min_ms: ["문턱을 넘는 시간", "ms"], record_audio: ["소리 녹음"],
+  night_mode: ["야간 모드"], night_source: ["야간 밝기 기준"], night_on_lux: ["야간 켜는 밝기", "lux"],
+  night_off_lux: ["야간 끄는 밝기", "lux"], night_hold_s: ["야간 유지 시간", "초"], noise_mode: ["노이즈 제거"],
+  focus_mode: ["초점 방식"], focus_af: ["초점 AF"], focus_x: ["초점 가로"], focus_y: ["초점 세로"],
+  thermal_guard: ["과열 보호"], call_accept: ["통화 받기"], breath_enabled: ["호흡 측정"], breath_roi: ["호흡 측정 영역"],
+  breath_tune: ["호흡 측정 시험 설정"], breath_hires: ["분석 출력 키우기"], face_count_enabled: ["얼굴 잡힘 세기"],
+  rotation: ["화면 회전"], flip_h: ["좌우 반전"], flip_v: ["상하 반전"], other: ["알 수 없는 항목"],
+};
+const AUDIT_RESULT = { bad_body: "읽을 수 없는 요청", call_not_enabled: "영상통화 허용 꺼짐", call_not_accepted: "통화 받기 꺼짐" };
+// 값 하나를 읽기 쉽게. null 은 이전 값을 모르면 "모름", 아니면 "없음". 글자는 길이를 자른다(화면에는 textContent 로만)
+function auditValue(k, v, unknown) {
+  if (v === null || v === undefined) return unknown ? "모름" : "없음";
+  if (typeof v === "boolean") return v ? "켬" : "끔";
+  if (k === "rotation") return v === "auto" ? "자동" : `${v}°`;
+  const unit = (AUDIT_FIELD[k] || [])[1];
+  if (typeof v === "number") return `${v}${unit || ""}`;
+  return String(v).slice(0, 80);
+}
+function auditChanges(it) {
+  const ch = it.changes;
+  if (!ch || typeof ch !== "object" || Array.isArray(ch)) return null;
+  const unknown = it.before_unknown === true;
+  const parts = Object.entries(ch).slice(0, 40).map(([k, v]) => {
+    const name = (AUDIT_FIELD[k] || [k])[0];
+    return Array.isArray(v) && v.length === 2 ? `${name} ${auditValue(k, v[0], unknown)} → ${auditValue(k, v[1], false)}` : `${name} 바뀜`;
+  });
+  return parts.length ? parts.join(", ") + (unknown ? " (이전 값을 읽지 못함)" : "") : null;
+}
+// 어느 공기계: 설정에 붙인 이름(공기계 이름과 다르면 괄호에 cam1 등)
+function auditCam(it) {
+  if (typeof it.cam_name === "string" && it.cam_name) return it.cam && it.cam !== it.cam_name ? `${it.cam_name}(${it.cam})` : it.cam_name;
+  return typeof it.cam === "string" ? it.cam : "";
+}
 // 공기계 접근 결과(IFC SSE access.result, 공기계가 RPi 를 거절한 오류 코드)
 const CAM_RESULT = {
   ip_not_allowed: "허용 IP 밖", token_bad: "토큰 틀림", too_many_failures: "실패가 많아 막음", token_not_set: "공기계 토큰 미설정",
@@ -210,6 +260,7 @@ const AUDIT_DENY = new Set(["login_fail", "login_blocked", "no_session", "sessio
   "session_revoked", "origin_denied", "hub_denied", "hub_token_bad", "cam_auth_rejected", "conn_limit", "ota_failed",
   "cam_access", "rtsp_denied"]);
 const AUDIT_GROUP = {
+  admin: (e, it) => AUDIT_ADMIN_OPS.has(e) && (!it || !it.role || it.role === "admin"),
   login: (e) => /^(login_|logout|session_|no_session)/.test(e),
   view: (e) => /^(live_|rtsp_start|rtsp_end|rec_view|thumb_view|timeline_view|call_start|call_hangup|ca_download|audit_download)/.test(e),
   change: (e) => /^(config_change|view_change|ota_|hub_call_enable|call_allow_off|logout_others)/.test(e),
@@ -228,14 +279,16 @@ function auditDetail(it) {
   const out = [];
   if (it.q) out.push(it.q === "hq" ? "고화질" : "저화질");
   if (typeof it.secs === "number") out.push(it.secs >= 60 ? `${Math.floor(it.secs / 60)}분 ${it.secs % 60}초` : `${it.secs}초`);
-  if (it.changes && typeof it.changes === "object" && Object.keys(it.changes).length) {
-    out.push(Object.entries(it.changes).map(([k, v]) => Array.isArray(v) ? `${k} ${v[0] ?? "-"}→${v[1] ?? "-"}` : `${k} 바뀜`).join(", "));
-  } else if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.join(", ") || "-"}`);
+  const changed = auditChanges(it);
+  if (changed) out.push(changed);
+  else if (Array.isArray(it.keys)) out.push(`항목: ${it.keys.map((k) => (AUDIT_FIELD[k] || [k])[0]).join(", ") || "-"}`);
+  if (typeof it.max_s === "number") out.push(`최대 ${Math.round(it.max_s / 60)}분`);
   if (typeof it.frm === "number" && typeof it.to === "number")
     out.push(`${fmtDay(it.frm)} ${fmtTime(it.frm, false)} ~ ${fmtTime(it.to, false)}`);
   if (it.why === "global") out.push("여러 곳에서 실패가 많아 모두 막음");
   if (it.src === "timeout") out.push("허용 시간 끝");
-  if (typeof it.result === "string") out.push(CAM_RESULT[it.result] || it.result);
+  if (typeof it.result === "string") out.push(AUDIT_RESULT[it.result] || CAM_RESULT[it.result] || it.result);
+  if (typeof it.why === "string" && AUDIT_RESULT[it.why]) out.push(AUDIT_RESULT[it.why]);
   if (it.code) out.push(CAM_RESULT[it.code] || it.code);
   if (it.method && it.path) out.push(`${it.method} ${it.path}`);
   if (typeof it.status === "number") out.push(`응답 ${it.status}`);
@@ -244,13 +297,15 @@ function auditDetail(it) {
   if (it.cfg_changed === true) out.push("설정 파일 바뀜");
   if (it.hub_allow_self === true) out.push("⚠ [hub] allow에 RPi 자신의 주소가 있음");
   if (it.hub_allow_empty === true) out.push("⚠ [hub] allow가 비어 있음");
-  if (it.rotation !== undefined) out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
-  if (it.flip_h === true) out.push("좌우 반전");
-  if (it.flip_v === true) out.push("상하 반전");
+  if (it.rotation !== undefined && !changed) {   // 옛 기록(changes 없음)은 바꾼 뒤 값만
+    out.push(it.rotation === "auto" ? "자동" : `${it.rotation}°`);
+    if (it.flip_h === true) out.push("좌우 반전");
+    if (it.flip_v === true) out.push("상하 반전");
+  }
   if (it.enabled !== undefined) out.push(it.enabled ? "켬" : "끔");
   if (it.id) out.push(it.id);
   if (it.version) out.push(it.version);
-  if (typeof it.result === "number" && it.result !== 200) out.push(`결과 ${it.result}`);
+  if (typeof it.result === "number" && it.result !== 200) out.push(`거절·실패(결과 ${it.result})`);
   if (it.reason) out.push(it.reason);
   if (typeof it.down_s === "number") out.push(`끊긴 지 ${it.down_s}초 · ${it.tries ?? "-"}번 실패${it.last_fail ? ` (${it.last_fail})` : ""}`);
   if (it.start_reason) out.push(`앱 시작 이유: ${START_REASON[it.start_reason] || it.start_reason}`);
@@ -267,7 +322,7 @@ function auditDetail(it) {
 let auditItems = [];
 function renderAudit() {
   const f = $("audit-filter").value, pick = AUDIT_GROUP[f];
-  const items = auditItems.filter((it) => !pick || pick(it.ev)).slice(0, 100);
+  const items = auditItems.filter((it) => !pick || pick(it.ev, it)).slice(0, 100);
   const ul = $("audit-list");
   ul.replaceChildren(...items.map((it) => {
     const li = document.createElement("li");
@@ -276,7 +331,11 @@ function renderAudit() {
     const what = document.createElement("div"); what.className = "what";
     what.textContent = `${Number.isNaN(t) ? it.t : `${fmtDay(t)} ${fmtTime(t)}`} · ${AUDIT_TEXT[it.ev] || it.ev}`;
     const sub = document.createElement("div"); sub.className = "sub";
-    sub.textContent = [it.ip, uaShort(it.ua), it.sid ? `세션 ${it.sid.slice(0, 6)}` : "", auditDetail(it)].filter(Boolean).join(" · ");
+    // 관리자 조작은 바꾼 내용 · 공기계 · 접속 주소 · 브라우저 차례(모두 textContent)
+    const cam = AUDIT_ADMIN_OPS.has(it.ev) ? auditCam(it) : "";
+    sub.textContent = (cam || AUDIT_ADMIN_OPS.has(it.ev)
+      ? [auditDetail(it), cam, it.ip, uaShort(it.ua), it.sid ? `세션 ${it.sid.slice(0, 6)}` : ""]
+      : [it.ip, uaShort(it.ua), it.sid ? `세션 ${it.sid.slice(0, 6)}` : "", auditDetail(it)]).filter(Boolean).join(" · ");
     li.append(what, sub);
     return li;
   }));

@@ -33,6 +33,10 @@ from homecam.server import App, make_server
 from tests.test_server import ADMIN_HASH, ADMIN_PW, CAM_TOKEN, FFMPEG, HUB_TOKEN, PW_HASH, camsim, start, wait_for
 
 BASELINE = Path(__file__).with_name("routes_baseline.json")
+# 관리자 명령인데 감사에 남기지 않기로 정한 경로와 까닭(test_admin_commands_audited)
+AUDIT_EXEMPT = {
+    ("POST", "/api/breath/rec/mark"): "BRP-04: 1분 세기 표시·센 횟수는 측정에 딸린 값이라 남기지 않음",
+}
 METHODS = ("GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
 API = ("/api/login", "/api/logout", "/api/logout-others", "/api/elevate", "/api/demote", "/api/cams",
        "/api/audit", "/api/audit/days", "/api/audit/download", "/api/state", "/api/diag", "/api/view",
@@ -321,6 +325,23 @@ class RouteTableTest(unittest.TestCase):
             ("POST", "/api/elevate"), ("POST", "/api/demote"), ("POST", "/api/call/hangup")})
         self.assertEqual([(r.method, r.path) for r in routes.ROUTES if r.role == routes.ANYONE], [("POST", "/api/login")])
         self.assertEqual({r.path for r in routes.ROUTES if not r.cam}, {"/api/login", "/api/elevate", "/api/demote"})
+
+    def test_admin_commands_audited(self):
+        """관리자가 바꾸거나 명령하는 경로(POST·PUT·DELETE)는 감사 기록을 남긴다. 기준 표(routes_baseline.json)의
+        관리자 줄은 빈 본문으로 부른 결과라, 거절된 요청도 기록해야 지나간다. 새 경로를 표에 더하고 기준을 다시 적었는데
+        감사가 없으면 여기서 실패한다. 남기지 않기로 정한 경로만 AUDIT_EXEMPT 에 까닭과 함께"""
+        base = json.loads(BASELINE.read_text(encoding="utf-8"))
+        missing = []
+        for r in routes.ROUTES:
+            if r.role != routes.ADMIN or r.method not in ("POST", "PUT", "DELETE") or (r.method, r.path) in AUDIT_EXEMPT:
+                continue
+            row = base.get(f"- admin {r.method} {r.path}")
+            evs = [a[1] for a in (row or {}).get("a", []) if a and a[0] == "audit" and a[1] != "role_denied"]
+            if not evs:
+                missing.append(f"{r.method} {r.path}" + ("" if row else " (기준에 줄 없음: 경로 목록 API 에 더하고 다시 적기)"))
+        self.assertEqual(missing, [])
+        for k in AUDIT_EXEMPT:
+            self.assertTrue(any((r.method, r.path) == k for r in routes.ROUTES), k)   # 없어진 경로가 남아 있지 않게
 
     def test_default_deny(self):
         self.assertIsNone(routes.find("GET", "/api/nope"))

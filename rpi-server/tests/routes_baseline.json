@@ -114,10 +114,12 @@
 "breath_rec_delete",
 [
 "cam",
+"cam_name",
 "port",
 "result",
 "role",
-"sid"
+"sid",
+"ua"
 ],
 {
 "port": "web",
@@ -850,12 +852,14 @@
 [
 "bytes",
 "cam",
+"cam_name",
 "complete",
 "port",
 "result",
 "role",
 "secs",
-"sid"
+"sid",
+"ua"
 ],
 {
 "port": "web",
@@ -3250,7 +3254,8 @@
 "port",
 "result",
 "role",
-"sid"
+"sid",
+"ua"
 ],
 {
 "port": "web",
@@ -3364,6 +3369,25 @@
 "s": 404
 },
 "- admin POST /api/breath/rec/start": {
+"a": [
+[
+"audit",
+"breath_rec_start",
+[
+"cam",
+"cam_name",
+"port",
+"result",
+"role",
+"sid",
+"ua"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
 "b": {
 "ok": false
 },
@@ -3388,6 +3412,25 @@
 "s": 404
 },
 "- admin POST /api/breath/rec/stop": {
+"a": [
+[
+"audit",
+"breath_rec_stop",
+[
+"cam",
+"cam_name",
+"port",
+"result",
+"role",
+"sid",
+"ua"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
 "h": [
 "cache-control",
 "content-type",
@@ -3434,6 +3477,25 @@
 "s": 200
 },
 "- admin POST /api/call/offer": {
+"a": [
+[
+"audit",
+"call_start",
+[
+"cam",
+"cam_name",
+"port",
+"result",
+"role",
+"sid",
+"ua"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
 "b": {
 "ok": false
 },
@@ -3562,10 +3624,12 @@
 "face_count_reset",
 [
 "cam",
+"cam_name",
 "port",
 "result",
 "role",
-"sid"
+"sid",
+"ua"
 ],
 {
 "port": "web",
@@ -4203,6 +4267,26 @@
 "s": 404
 },
 "- admin PUT /api/config": {
+"a": [
+[
+"audit",
+"config_change",
+[
+"cam",
+"cam_name",
+"keys",
+"port",
+"result",
+"role",
+"sid",
+"ua"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
 "b": {
 "ok": false
 },
@@ -4491,6 +4575,26 @@
 "s": 404
 },
 "- admin PUT /api/view": {
+"a": [
+[
+"audit",
+"view_change",
+[
+"cam",
+"cam_name",
+"keys",
+"port",
+"result",
+"role",
+"sid",
+"ua"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
 "b": {
 "ok": false
 },
