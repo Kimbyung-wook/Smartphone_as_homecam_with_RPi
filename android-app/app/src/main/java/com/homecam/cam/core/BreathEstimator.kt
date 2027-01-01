@@ -71,6 +71,15 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val calmS: Double = 2.0,
         /** 판정이 이만큼 이어져야 숫자를 낸다 */
         val confirm: Int = 3,
+        /**
+         * 이어 재기(IFC-07 `breath_tune.join`, 기본 끔). 모으는 중이든 숫자를 내는 중이든 짧게 움직였다가 제자리로 돌아오면 앞 표본을 버리지 않고
+         * 같은 기준 영상·같은 점으로 이어 모은다. 움직인 동안은 빈 구간으로 두고, 구간이 찼는지는 빈 구간을 뺀 실제 표본 길이로 본다
+         */
+        val join: Boolean = false,
+        /** 측정 구간에 둘 수 있는 빈 구간 수(시험 비교용, 시험 값으로 바꿀 수 없음) */
+        val joinMaxGaps: Int = 1,
+        /** 빈 구간을 고르게 다시 뽑을 때 채우는 방법(시험 비교용): false면 앞뒤를 직선으로, true면 그 점의 평균(0)으로 */
+        val joinFillMean: Boolean = true,
     )
 
     enum class State { WARMUP, MEASURING, MOVING, NO_SIGNAL }
@@ -193,6 +202,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
      */
     var lastRestart: String? = null
         private set
+    /** 이번 0.1초 분석에서 이어 재기를 판단했으면 그 결과(`joined` 또는 잇지 않은 까닭, IFC-05 `breath_diag.join_by`), 아니면 null */
+    var lastJoin: String? = null
+        private set
     /** 마지막 0.1초 묶음의 평균 휘도(0~255)와 묶은 프레임 수(진단용) */
     var lastLuma = 0f
         private set
@@ -226,6 +238,35 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private var nMeas = 0
     private var refT = 0.0
     private val samples = ArrayDeque<Sample>()
+
+    /** 이어 재기 중인 움직임. [startT] 처음 움직인 때, [tracked] 움직이기 직전 따라가던 측정 점 수 */
+    private class Gap(val startT: Double, val tracked: Int, val preX: FloatArray, val preY: FloatArray) {
+        /** 점마다 움직이기 전 자리에서 가장 멀리 벗어난 거리(px). 이것이 [Config.movePx]를 넘은 점이 움직인 점이다 */
+        val maxDev = FloatArray(preX.size)
+        /** 움직임 판정에 쓰는 앞 두 단계(표본 구간에는 넣지 않음) */
+        var last: Sample? = null
+        var last2: Sample? = null
+        /** 움직임이 그친 뒤 [JOIN_SETTLE_S]가 지난 표본(이으면 구간에 넣음) */
+        val post = ArrayList<Sample>()
+        fun push(s: Sample) {
+            last2 = last; last = s
+            for (i in preX.indices) {
+                if (s.x[i].isNaN() || preX[i].isNaN()) continue
+                val d = hypot(s.x[i] - preX[i], s.y[i] - preY[i])
+                if (d > maxDev[i]) maxDev[i] = d
+            }
+        }
+    }
+    private var gap: Gap? = null
+    /** 이은 뒤 점마다 빼는 자리 차이(px, 점 번호 순 x·y). 점을 다시 고르면 버린다 */
+    private var joinOffX: FloatArray? = null
+    private var joinOffY: FloatArray? = null
+    /** 측정 구간 안의 빈 구간 [앞 마지막 표본 시각, 뒤 첫 표본 시각]. 오래된 것부터 */
+    private val gaps = ArrayDeque<DoubleArray>()
+    /** 마지막으로 이은 움직임의 시작과, 이은 뒤 첫 표본 시각 */
+    private var joinGapStartT = Double.NEGATIVE_INFINITY
+    private var joinPostT = Double.NEGATIVE_INFINITY
+    private var joinRefined = true
     private var moving = false
     private var lastMoveT = 0.0
     private var nextEvalT = 0.0
@@ -243,6 +284,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         tracker = null
         moverFlags = null
         samples.clear()
+        clearJoin()
         moving = false
         streak = 0
         staleRefreshes = 0
@@ -308,6 +350,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         lastMotion = null
         lastEval = null
         lastRestart = null
+        lastJoin = null
         return step(Pyramid.build(img), ts, bucketMotion).let { r ->
             if (r.state == State.MEASURING || r.watch.isNotEmpty()) r else r.withWatch(watchPoints())
         }.also { last = it }
@@ -326,10 +369,12 @@ class BreathEstimator(private val cfg: Config = Config()) {
             return waiting(ts)
         }
         val wasOk = tr.ok.copyOf()
-        val prev = samples.lastOrNull()
-        val firstStep = samples.isEmpty()
+        val g = gap
+        val prev = if (g != null) g.last else samples.lastOrNull()
+        val prev2 = if (g != null) g.last2 else samples.getOrNull(samples.size - 2)
+        val firstStep = g == null && samples.isEmpty()
         tr.track(pyr)
-        val s = removeCommonMotion(tr, t)
+        val s = removeCommonMotion(tr, t)?.let(::shifted)
         if (s == null && cfg.separateLost && firstStep) {
             // 고른 점을 처음부터 따라가지 못함(어둡거나 무늬가 약함). 움직임이 아니라 잴 수 없음
             lastMotion = MotionStat(nMeas, okMeas(tr), 0, (0 until nMeas).count { wasOk[it] } - okMeas(tr), 0f, 0, null)
@@ -341,20 +386,50 @@ class BreathEstimator(private val cfg: Config = Config()) {
             lastMotion = MotionStat(nMeas, okMeas(tr), 0, 0, 0f, 0, "few_points")
             "few_points"
         } else {
-            moved(s, prev, wasOk, tr, firstStep) ?: if (external && !explainedByShake(s)) "detector" else null
+            moved(s, prev, prev2, wasOk, tr, firstStep) ?: if (external && !explainedByShake(s)) "detector" else null
         }
         if (cause != null && lastMotion?.cause == null) lastMotion = lastMotion?.let { MotionStat(it.points, it.tracked, it.moved, it.lost, it.commonPx, it.limit, cause, it.scattered) }
         if (cause != null) {
             stepMoveCause = cause
+            val first = !moving
             moving = true
             lastMoveT = t
             streak = 0
+            if (g != null) {
+                // 이어 재기 중 다시 움직임: 짧고 같은 종류면 계속 기다리고, 아니면 버리고 새로 모은다
+                val why = joinBreak(cause, t, g)
+                if (why == null) { g.push(s!!); g.post.clear(); return Result(ts, State.MOVING, reason = "moving") }
+                lastJoin = why
+                gap = null
+            } else if (cfg.join && first) {
+                // 움직임이 막 시작될 때만 판단한다(잠잠해지기를 기다리는 중의 움직임은 전처럼 다시 고름)
+                val why = joinStart(cause, t)
+                if (why == null) {
+                    val pre = samples.filter { t - it.t <= levelS() }
+                    gap = Gap(t, (0 until nMeas).count { wasOk[it] }, FloatArray(nMeas) { i -> level(pre) { it.x[i] } }, FloatArray(nMeas) { i -> level(pre) { it.y[i] } })
+                        .also { it.push(s!!) }
+                    return Result(ts, State.MOVING, reason = "moving")
+                }
+                lastJoin = why
+            }
             refresh(pyr, t, "motion")
             return Result(ts, State.MOVING, reason = "moving")
         }
+        if (g != null) {
+            g.push(s!!)
+            if (t - lastMoveT >= JOIN_SETTLE_S) g.post += s
+            if (t - lastMoveT < cfg.calmS) return Result(ts, State.MOVING, reason = "moving")
+            gap = null
+            moving = false
+            val why = join(tr, g)
+            lastJoin = why
+            if (why != "joined") { refresh(pyr, t, "motion"); return waiting(ts) }
+            trim(t)
+            return joinWaiting(ts, t)
+        }
         samples.addLast(s!!) // cause가 null이면 s도 null이 아니다
         if (firstStep) survivors = okMeas(tr)
-        while (samples.size > 1 && t - samples.first().t > cfg.windowS) samples.removeFirst()
+        trim(t)
 
         if (moving) {
             if (t - lastMoveT < cfg.calmS) {
@@ -367,7 +442,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         if (okMeas(tr) < (if (cfg.separateLost) survivors else nMeas) * 0.6) {
             // 조명이 바뀌는 등으로 기준 영상이 낡았다
-            val filled = t - samples.first().t >= cfg.minWindowS
+            val filled = span(t) >= cfg.minWindowS
             refresh(pyr, t, "stale")
             if (cfg.separateLost) {
                 staleRefreshes = if (filled) 0 else staleRefreshes + 1
@@ -381,7 +456,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val recentLow = lowShare(t, BAD_REF_S)
         if (recentLow != null) {
             val allLow = lowShare(t, cfg.windowS)!!
-            val bad = recentLow > BAD_REF_SHARE || (t - samples.first().t >= cfg.minWindowS && allLow > REF_LOW_LIMIT)
+            val bad = recentLow > BAD_REF_SHARE || (span(t) >= cfg.minWindowS && allLow > REF_LOW_LIMIT)
             if (bad && t - badRefT >= BAD_REF_GAP_S) {
                 val again = afterBadRef
                 badRefT = t
@@ -395,9 +470,11 @@ class BreathEstimator(private val cfg: Config = Config()) {
         } else if (afterBadRef && badRefRepeat) {
             return fail(ts, "no_reference")
         }
-        if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < cfg.minWindowS) return unstable(ts)
-        if (t - samples.first().t >= cfg.minWindowS) staleRefreshes = 0
-        if (t - samples.first().t < cfg.minWindowS) return waiting(ts, t)
+        if (cfg.separateLost && staleRefreshes >= 2 && span(t) < cfg.minWindowS) return unstable(ts)
+        if (span(t) >= cfg.minWindowS) staleRefreshes = 0
+        if (span(t) < cfg.minWindowS) return waiting(ts, t)
+        if (t - joinPostT < JOIN_POST_S) return joinWaiting(ts, t)
+        if (!joinRefined) refineJoin()
         if (t < nextEvalT) return last.at(ts)
         nextEvalT = t + 1.0 - 0.01
         return evaluate(tr, ts)
@@ -471,8 +548,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun waiting(ts: Long, t: Double? = null): Result {
         val few = tracker == null || nMeas < MIN_POINTS
         if (few) return Result(ts, State.NO_SIGNAL, reason = "few_features")
-        val first = samples.firstOrNull()?.t
-        val left = if (first == null || t == null) cfg.minWindowS else (cfg.minWindowS - (t - first)).coerceIn(0.0, cfg.minWindowS)
+        val left = if (samples.isEmpty() || t == null) cfg.minWindowS else (cfg.minWindowS - span(t)).coerceIn(0.0, cfg.minWindowS)
         return Result(ts, State.WARMUP, reason = "collecting", warmupLeftS = left)
     }
 
@@ -493,7 +569,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
     private fun refresh(pyr: Pyramid, t: Double, why: String? = null) {
         // bad_reference는 구간이 찼어도 센다(진단)
-        if (why != null && (why == "bad_reference" || samples.isEmpty() || t - samples.first().t < cfg.minWindowS)) lastRestart = why
+        if (why != null && (why == "bad_reference" || samples.isEmpty() || span(t) < cfg.minWindowS)) lastRestart = why
         afterBadRef = why == "bad_reference"
         badRefRepeat = false
         val r = cfg.roi
@@ -510,6 +586,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
                 .filter { it.x < area.left || it.x >= area.right || it.y < area.top || it.y >= area.bottom }
         }
         tracker = FlowTracker(pyr, meas + ring)
+        clearJoin()
         moverFlags = null
         nMeas = meas.size
         refT = t
@@ -517,6 +594,130 @@ class BreathEstimator(private val cfg: Config = Config()) {
         streak = 0
         nextEvalT = 0.0
     }
+
+    // ---- 이어 재기(Config.join) ----
+
+    private fun clearJoin() {
+        gap = null
+        joinOffX = null
+        joinOffY = null
+        gaps.clear()
+        joinGapStartT = Double.NEGATIVE_INFINITY
+        joinPostT = Double.NEGATIVE_INFINITY
+        joinRefined = true
+    }
+
+    /** 모은 표본의 실제 길이(초): 첫 표본부터 [t]까지에서 빈 구간을 뺀 것. 빈 구간이 없으면 t − 첫 표본 */
+    private fun span(t: Double): Double {
+        if (samples.isEmpty()) return 0.0
+        var s = t - samples.first().t
+        for (g in gaps) if (g[0] >= samples.first().t) s -= g[1] - g[0] - STEP_S
+        return s
+    }
+
+    /** 오래된 표본을 버린다(실제 길이 [Config.windowS]까지). 구간 밖으로 나간 빈 구간도 버린다 */
+    private fun trim(t: Double) {
+        while (samples.size > 1 && span(t) > cfg.windowS) samples.removeFirst()
+        while (gaps.isNotEmpty() && gaps.first()[0] < samples.first().t) gaps.removeFirst()
+    }
+
+    /** 이은 뒤 점마다 자리 차이를 뺀 표본 */
+    private fun shifted(s: Sample): Sample {
+        val ox = joinOffX ?: return s
+        val oy = joinOffY!!
+        return Sample(s.t, FloatArray(s.x.size) { s.x[it] - ox[it] }, FloatArray(s.y.size) { s.y[it] - oy[it] }, s.gx, s.gy, s.ref)
+    }
+
+    /** 움직임이 시작될 때 이어 재기를 해 볼지. 해 보면 null, 아니면 그 까닭 */
+    private fun joinStart(cause: String, t: Double): String? = when {
+        cause != "moved" && cause != "detector" -> cause
+        // 앞부분이 짧으면 잇기보다 새로 모으는 편이 낫다
+        span(t) < JOIN_MIN_PRE_S -> "short_pre"
+        // 빈 구간은 측정 구간에 [Config.joinMaxGaps]개까지(토닥임처럼 되풀이되는 움직임을 이어 붙이지 않음)
+        gaps.size >= cfg.joinMaxGaps -> "repeat"
+        else -> null
+    }
+
+    /** 이어 재기를 기다리는 중 또 움직였을 때 그만둘지. 계속 기다리면 null */
+    private fun joinBreak(cause: String, t: Double, g: Gap): String? = when {
+        cause != "moved" && cause != "detector" -> cause
+        t - g.startT > JOIN_MAX_S -> "long"
+        else -> null
+    }
+
+    /**
+     * 움직임이 그치고 [Config.calmS]가 지났을 때 앞 표본에 이을지 본다. 이으면 "joined", 아니면 그 까닭.
+     * 같은 기준 영상에서 같은 점을 다시 찾았고(따라가는 점), 공통 흔들림과 맞으며(기준), 점이 움직이기 전 자리로 돌아왔어야 한다(자리)
+     */
+    private fun join(tr: FlowTracker, g: Gap): String {
+        if (okMeas(tr) < g.tracked * JOIN_TRACKED) return "tracked"
+        if (g.post.size < JOIN_MIN_POST) return "tracked"
+        if (g.post.count { it.ref < cfg.refMinShare } > g.post.size * REF_LOW_LIMIT) return "reference"
+        val n = tr.points.size
+        val pre = samples.filter { g.startT - it.t <= levelS() }
+        val ox = FloatArray(n); val oy = FloatArray(n)
+        val far = ArrayList<Float>()
+        for (i in 0 until n) {
+            val a = level(pre) { it.x[i] }; val b = level(g.post) { it.x[i] }
+            val c = level(pre) { it.y[i] }; val d = level(g.post) { it.y[i] }
+            if (a.isNaN() || b.isNaN() || c.isNaN() || d.isNaN()) { ox[i] = Float.NaN; oy[i] = Float.NaN; continue }
+            ox[i] = b - a; oy[i] = d - c
+            if (i < nMeas) far += hypot(ox[i], oy[i])
+        }
+        if (far.size < MIN_POINTS) return "tracked"
+        far.sort()
+        if (far[far.size / 2] > JOIN_OFFSET_PX || far.count { it > JOIN_FAR_PX } > far.size * JOIN_FAR_SHARE) return "offset"
+        // 움직인 점(움직이는 동안 movePx 넘게 벗어난 점)만 따로 본다. 가만히 있던 침구 점이 많으면 위의 가운데값으로는 몸이 옮겨 간 것을 놓친다
+        val mv = (0 until nMeas).filter { g.maxDev[it] > cfg.movePx && !ox[it].isNaN() }.map { hypot(ox[it], oy[it]) }.sorted()
+        if (mv.isNotEmpty() && (mv[mv.size / 2] > JOIN_OFFSET_PX || mv.count { it > JOIN_FAR_PX } > mv.size * JOIN_FAR_SHARE)) return "offset"
+        joinOffX = FloatArray(n) { (joinOffX?.get(it) ?: 0f) + ox[it] }
+        joinOffY = FloatArray(n) { (joinOffY?.get(it) ?: 0f) + oy[it] }
+        gaps.addLast(doubleArrayOf(samples.last().t, g.post.first().t))
+        for (p in g.post) samples.addLast(Sample(p.t, FloatArray(n) { p.x[it] - ox[it] }, FloatArray(n) { p.y[it] - oy[it] }, p.gx, p.gy, p.ref))
+        joinGapStartT = g.startT
+        joinPostT = g.post.first().t
+        joinRefined = false
+        streak = 0
+        nextEvalT = 0.0
+        return "joined"
+    }
+
+    /**
+     * 이은 뒤 [JOIN_POST_S]가 지나면 자리 차이를 다시 구한다. 이을 때는 움직인 뒤 표본이 1.5초뿐이라 숨의 한 순간에 치우칠 수 있다.
+     * 움직이기 전 [levelS]초와 이은 뒤 모은 표본의 가운데값을 맞춰, 이은 뒤 표본과 앞으로의 표본에서 그 차이를 더 뺀다
+     */
+    private fun refineJoin() {
+        joinRefined = true
+        val ox = joinOffX ?: return
+        val oy = joinOffY!!
+        val pre = samples.filter { it.t <= joinGapStartT && joinGapStartT - it.t <= levelS() }
+        val post = samples.filter { it.t >= joinPostT }
+        if (pre.isEmpty() || post.isEmpty()) return
+        for (i in ox.indices) {
+            val dx = level(post) { it.x[i] } - level(pre) { it.x[i] }
+            val dy = level(post) { it.y[i] } - level(pre) { it.y[i] }
+            if (dx.isNaN() || dy.isNaN()) continue
+            ox[i] += dx; oy[i] += dy
+            for (p in post) { p.x[i] -= dx; p.y[i] -= dy }
+        }
+    }
+
+    /** 자리를 견줄 길이(초): 가장 느린 숨 한 번(최소 2초) */
+    private fun levelS() = max(2.0, 1.0 / cfg.minHz)
+
+    /** 표본들에서 한 점의 가운데값. 놓친 때는 뺀다. 절반 넘게 놓쳤으면 NaN */
+    private inline fun level(ss: List<Sample>, get: (Sample) -> Float): Float {
+        val v = ArrayList<Float>(ss.size)
+        for (s in ss) { val a = get(s); if (!a.isNaN()) v += a }
+        if (v.isEmpty() || v.size * 2 < ss.size) return Float.NaN
+        v.sort()
+        return v[v.size / 2]
+    }
+
+    /** 이은 뒤 최근 [JOIN_POST_S]초가 모두 움직인 뒤 표본이 될 때까지 WARMUP(남은 초를 알림) */
+    private fun joinWaiting(ts: Long, t: Double): Result =
+        Result(ts, State.WARMUP, reason = "collecting",
+            warmupLeftS = max(JOIN_POST_S - (t - joinPostT), cfg.minWindowS - span(t)).coerceIn(0.0, cfg.minWindowS))
 
     /**
      * 점 대부분이 함께 한 이동·회전·확대를 구해 뺀다. 따로 움직이는 점은 가중치를 낮춘다(IRLS).
@@ -590,7 +791,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private fun explainedByShake(s: Sample) = s.ref >= cfg.refMinShare && s.t - lastShakeT < SHAKE_HOLD_S
 
     /** 뒤척임·큰 흔들림이면 그 까닭(common, lost, moved), 아니면 null. 판정 재료는 [lastMotion]에 남긴다 */
-    private fun moved(s: Sample, prev: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
+    private fun moved(s: Sample, prev: Sample?, prev2: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
         var mv = 0
         var lost = 0
         val mover = ArrayList<Int>()
@@ -606,7 +807,6 @@ class BreathEstimator(private val cfg: Config = Config()) {
             // 따로 튄 점은 세지 않는다. 세는 점: 이웃에 움직인 점이 둘 이상이거나, 앞 0.1초에도 움직였고 두 단계 앞 자리로 돌아가지 않은 점(이어서 움직임)
             val r = reach()
             val r2 = r * r
-            val prev2 = if (samples.size >= 2) samples[samples.size - 2] else null
             val was = moverFlags
             val now = BooleanArray(tr.points.size)
             var kept = 0
@@ -921,7 +1121,24 @@ class BreathEstimator(private val cfg: Config = Config()) {
             val f = ((t - a) / (b - a)).coerceIn(0.0, 1.0).toFloat()
             out[i] = v[j] + (v[j + 1] - v[j]) * f
         }
-        return detrended(out)
+        if (gaps.isEmpty()) return detrended(out)
+        // 이은 빈 구간: 직선으로 잇거나(joinFillMean 거짓), 빈 구간을 빼고 추세를 구한 뒤 그 점의 평균(0)으로 채운다
+        val inGap = BooleanArray(n) { i -> val t = t0 + i / RATE; gaps.any { t > it[0] && t < it[1] } }
+        if (!cfg.joinFillMean) return detrended(out)
+        return detrendedMasked(out, inGap)
+    }
+
+    /** [detrended]와 같되 [skip]인 칸은 추세를 구할 때 빼고 0으로 둔다 */
+    private fun detrendedMasked(s: FloatArray, skip: BooleanArray): FloatArray {
+        val m = (s.size - 1) / 2.0
+        var c = 0; var a = 0.0; var xm = 0.0
+        for (i in s.indices) if (!skip[i]) { c++; a += s[i]; xm += i - m }
+        if (c < 2) return detrended(s)
+        a /= c; xm /= c
+        var b = 0.0; var d = 0.0
+        for (i in s.indices) if (!skip[i]) { b += (i - m - xm) * (s[i] - a); d += (i - m - xm) * (i - m - xm) }
+        b = if (d > 0) b / d else 0.0
+        return FloatArray(s.size) { if (skip[it]) 0f else (s[it] - a - b * (it - m - xm)).toFloat() }
     }
 
     /**
@@ -1048,6 +1265,23 @@ class BreathEstimator(private val cfg: Config = Config()) {
         /** 분석용으로 맞추는 표본 속도(Hz) */
         private const val RATE = 10.0
         private const val RECENT_S = 4.0
+        /** 이어 재기: 처음 움직인 때부터 이만큼(초) 안에 그친 움직임만 잇는다 */
+        private const val JOIN_MAX_S = 3.0
+        /** 움직임이 그치고 이만큼(초) 지난 표본부터 이은 뒤 표본으로 쓴다(그 앞은 자리 잡는 중) */
+        private const val JOIN_SETTLE_S = 0.5
+        /** 이은 뒤 숫자를 내기 전에 모을 길이(초). 판정의 최근 구간([RECENT_S])이 모두 움직인 뒤 표본이 되게 한다 */
+        private const val JOIN_POST_S = RECENT_S
+        private const val JOIN_MIN_POST = 10
+        /** 움직이기 전 모은 실제 표본이 이보다 짧으면(초) 잇지 않고 새로 모은다 */
+        private const val JOIN_MIN_PRE_S = 5.0
+        /** 0.1초 분석 간격(초). 빈 구간 길이를 셀 때 한 간격은 표본 사이로 본다 */
+        private const val STEP_S = 0.1
+        /** 움직이기 전 따라가던 측정 점 가운데 이 비율 넘게 다시 찾아야 한다 */
+        private const val JOIN_TRACKED = 0.8
+        /** 움직이기 전과 뒤의 점 자리 차이: 가운데값이 이 이하(px), [JOIN_FAR_PX]를 넘는 점이 [JOIN_FAR_SHARE] 이하 */
+        private const val JOIN_OFFSET_PX = 0.6f
+        private const val JOIN_FAR_PX = 1.5f
+        private const val JOIN_FAR_SHARE = 0.2
         private const val MIN_POINTS = 12
         private const val MIN_GROUP = 4
         /** 숨 후보를 둘러쌌다고 볼, 상하좌우 띠마다의 정지한 점 수. 둘러싸이지 않아 뺀 무리가 이보다 많으면 no_reference */

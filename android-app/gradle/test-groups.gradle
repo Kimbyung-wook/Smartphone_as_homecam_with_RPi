@@ -12,7 +12,7 @@
 // - homecam.forks=<수>: 시험 JVM 수(기본은 app/build.gradle.kts의 4). fork마다 힙 최대 1GB, 실제 약 0.5GB
 def breathAll = ['com.homecam.cam.Breath*', 'com.homecam.cam.OpticalFlowTest']
 def breathSafety = ['com.homecam.cam.BreathSafetyTest', 'com.homecam.cam.BreathBedMountTest', 'com.homecam.cam.BreathFieldNoiseTest', 'com.homecam.cam.BreathRoomSweep*',
-                    'com.homecam.cam.BreathRoomShape*', 'com.homecam.cam.BreathRefSafety*']
+                    'com.homecam.cam.BreathRoomShape*', 'com.homecam.cam.BreathRefSafety*', 'com.homecam.cam.BreathJoinSafety*']
 allprojects {
     afterEvaluate {
         tasks.withType(Test).configureEach { t ->

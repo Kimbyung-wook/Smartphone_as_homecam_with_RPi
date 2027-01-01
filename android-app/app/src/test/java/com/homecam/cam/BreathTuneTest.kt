@@ -40,6 +40,8 @@ class BreathTuneTest {
         assertEquals(b.confirm, a.confirm)
         assertEquals(b.separateLost, a.separateLost)
         assertEquals(b.clusterMoved, a.clusterMoved)
+        assertEquals(b.join, a.join)
+        assertFalse(a.join)
         // 기본값과 같은 값을 넣어도 같고, tuned는 거짓
         val same = BreathTune.parse(JSONObject("""{"points":300,"move_px":1.5,"bpm_min":12,"confirm":3}"""))
         assertFalse(BreathTune.tuned(same))
@@ -49,7 +51,7 @@ class BreathTuneTest {
 
     @Test fun eachKeyReachesEstimator() {
         val m = BreathTune.parse(JSONObject("""{"points":450,"move_px":2.5,"move_share":0.05,"window_min_s":12,"window_max_s":30,
-            "min_amp_px":0.02,"min_ratio":0.5,"min_autocorr":0.4,"ref_min_share":0.4,"calm_s":1,"confirm":2,"bpm_min":20,"bpm_max":120}"""))
+            "min_amp_px":0.02,"min_ratio":0.5,"min_autocorr":0.4,"ref_min_share":0.4,"calm_s":1,"confirm":2,"bpm_min":20,"bpm_max":120,"join":true}"""))
         assertTrue(BreathTune.tuned(m))
         val c = BreathTune.config(m, floatArrayOf(0.1f, 0.1f, 0.5f, 0.5f))
         assertEquals(450, c.maxPoints)
@@ -65,6 +67,7 @@ class BreathTuneTest {
         assertEquals(2, c.confirm)
         assertEquals(20.0 / 60, c.minHz, 1e-12)
         assertEquals(2.0, c.maxHz, 1e-12)
+        assertTrue(c.join)
         assertEquals(0.1f, c.roi!![0], 0f)
         // 진단에는 바꾸지 않은 키도 기본값으로 모두 들어간다
         val e = BreathTune.effective(BreathTune.parse(JSONObject("""{"confirm":1}""")))
@@ -86,6 +89,10 @@ class BreathTuneTest {
         assertEquals("bad_tune:bpm_min", err("""{"breath_tune":{"bpm_min":6}}"""))
         assertEquals("bad_tune:bpm_max", err("""{"breath_tune":{"bpm_max":151}}"""))
         assertEquals("bad_tune:min_amp_px", err("""{"breath_tune":{"min_amp_px":0.005}}"""))
+        // join은 참·거짓만
+        assertEquals("bad_tune:join", err("""{"breath_tune":{"join":1}}"""))
+        assertEquals("bad_tune:join", err("""{"breath_tune":{"join":"true"}}"""))
+        assertEquals("통과", err("""{"breath_tune":{"join":true}}"""))
         assertEquals("bad_tune:breath_tune", err("""{"breath_tune":[1]}"""))
         assertEquals("bad_tune:breath_tune", err("""{"breath_tune":5}"""))
         assertEquals("tune_order:window", err("""{"breath_tune":{"window_min_s":18,"window_max_s":16}}"""))
@@ -110,6 +117,14 @@ class BreathTuneTest {
         assertEquals(2, j.length())
         assertEquals(400, j.get("points"))
         assertEquals(c, CamConfig.fromJson(c.toJson()))
+        // 참·거짓 키는 참·거짓으로 저장하고 읽는다
+        val jc = CamConfig.merge(CamConfig(), JSONObject("""{"breath_tune":{"join":true}}"""))
+        assertEquals(mapOf("join" to 1.0), jc.breathTune)
+        assertEquals(true, jc.toJson().getJSONObject("breath_tune").get("join"))
+        assertEquals(jc, CamConfig.fromJson(jc.toJson()))
+        assertEquals(true, BreathTune.effective(jc.breathTune).get("join"))
+        assertTrue(BreathTune.tuned(jc.breathTune))
+        assertFalse(BreathTune.tuned(BreathTune.parse(JSONObject("""{"join":false}"""))))
         // 객체 전체를 바꾼다
         val d = CamConfig.merge(c, JSONObject("""{"breath_tune":{"confirm":2}}"""))
         assertEquals(mapOf("confirm" to 2.0), d.breathTune)
@@ -170,9 +185,13 @@ class BreathTuneTest {
         assertEquals(1.0, mp.getDouble("min"), 0.0)
         assertEquals(4.0, mp.getDouble("max"), 0.0)
         assertEquals(3, s.getJSONArray("rules").length())
+        val jn = keys.getJSONObject("join")
+        assertEquals("bool", jn.getString("type"))
+        assertEquals(false, jn.get("default"))
+        assertFalse(jn.has("min"))
         assertEquals(setOf("big_breath", "small_breath"), s.getJSONObject("presets").keys().asSequence().toSet())
         // 기본값은 범위 안이고 규칙을 지킨다
-        val all = JSONObject().apply { for (k in BreathTune.KEYS) put(k.name, k.default) }
+        val all = JSONObject().apply { for (k in BreathTune.KEYS) put(k.name, if (k.bool) k.default != 0.0 else k.default) }
         assertFalse(BreathTune.tuned(BreathTune.parse(all)))
     }
 }

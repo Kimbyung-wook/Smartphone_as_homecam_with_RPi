@@ -11,8 +11,8 @@ import kotlin.math.roundToInt
  * - 기본값이 아닌 조합은 안전 시험을 통과했다고 볼 수 없다
  */
 object BreathTune {
-    /** @property int 정수만 받는다 */
-    class Key(val name: String, val default: Double, val min: Double, val max: Double, val int: Boolean = false)
+    /** @property int 정수만 받는다, [bool] 참·거짓만 받는다(안에서는 1·0) */
+    class Key(val name: String, val default: Double, val min: Double, val max: Double, val int: Boolean = false, val bool: Boolean = false)
 
     val KEYS = listOf(
         Key("points", 300.0, 100.0, 600.0, int = true),
@@ -28,6 +28,7 @@ object BreathTune {
         Key("confirm", 3.0, 1.0, 5.0, int = true),
         Key("bpm_min", 12.0, 10.0, 30.0),
         Key("bpm_max", 90.0, 40.0, 150.0),
+        Key("join", 0.0, 0.0, 1.0, bool = true),
     )
     private val BY_NAME = KEYS.associateBy { it.name }
 
@@ -38,7 +39,7 @@ object BreathTune {
     val PRESETS: Map<String, Map<String, Double>> = linkedMapOf("big_breath" to emptyMap(), "small_breath" to emptyMap())
 
     /** 키·값을 바꾸면 올린다(웹이 들고 있는 값이 낡았는지 알 수 있게) */
-    const val SPEC_VERSION = 1
+    const val SPEC_VERSION = 2
 
     /**
      * PUT /config의 `breath_tune`을 검사한다. null·빈 객체는 null(기본값). 키 순서는 [KEYS]대로 맞춘다.
@@ -52,6 +53,11 @@ object BreathTune {
         for (k in o.keys()) {
             val key = BY_NAME[k] ?: throw ConfigException("bad_tune:$k")
             val n = o.opt(k)
+            if (key.bool) {
+                if (n !is Boolean) throw ConfigException("bad_tune:$k")
+                got[k] = if (n) 1.0 else 0.0
+                continue
+            }
             if (n !is Number) throw ConfigException("bad_tune:$k")
             val d = n.toDouble()
             if (d.isNaN() || d.isInfinite() || d < key.min || d > key.max) throw ConfigException("bad_tune:$k")
@@ -72,7 +78,7 @@ object BreathTune {
 
     /** 저장·응답용. 정수 키는 정수로 쓴다 */
     fun toJson(m: Map<String, Double>?): Any = m?.let {
-        JSONObject().apply { for ((k, d) in it) put(k, if (BY_NAME.getValue(k).int) d.roundToInt() else d) }
+        JSONObject().apply { for ((k, d) in it) { val key = BY_NAME.getValue(k); put(k, if (key.bool) d != 0.0 else if (key.int) d.roundToInt() else d) } }
     } ?: JSONObject.NULL
 
     /** 기본값과 다른 값이 하나라도 있는지(값으로 견줌. 기본값과 같은 값만 넣었으면 거짓) */
@@ -99,6 +105,7 @@ object BreathTune {
             refMinShare = v("ref_min_share").toFloat(),
             calmS = v("calm_s"),
             confirm = v("confirm").roundToInt(),
+            join = v("join") >= 0.5,
         )
     }
 
@@ -152,8 +159,9 @@ object BreathTune {
         put("version", SPEC_VERSION)
         put("keys", JSONObject().apply {
             for (k in KEYS) put(k.name, JSONObject().apply {
-                put("type", if (k.int) "int" else "float")
-                if (k.int) { put("default", k.default.roundToInt()); put("min", k.min.roundToInt()); put("max", k.max.roundToInt()) }
+                put("type", if (k.bool) "bool" else if (k.int) "int" else "float")
+                if (k.bool) put("default", k.default != 0.0)
+                else if (k.int) { put("default", k.default.roundToInt()); put("min", k.min.roundToInt()); put("max", k.max.roundToInt()) }
                 else { put("default", k.default); put("min", k.min); put("max", k.max) }
             })
         })

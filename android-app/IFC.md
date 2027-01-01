@@ -353,6 +353,11 @@ flowchart LR
       - `tune`: 시험 값(IFC-07 `breath_tune`)을 바꿔 처음부터 다시 잼
       - `too_slow`: 점을 기본보다 많이 쓰다 처리가 밀려 점을 줄이고 처음부터 다시 잼
     - `tune`: 지금 쓰는 시험 값 전체(바꾸지 않은 키는 기본값). 키는 IFC-07 `breath_tune`과 같다
+    - `join_by`: 이어 재기(IFC-07 `breath_tune.join`)를 판단한 결과별 횟수
+      - `joined`: 이음
+      - `short_pre`: 움직이기 전 모은 실제 표본이 5초 미만. `repeat`: 측정 구간에 이미 이은 빈 구간이 있음. `long`: 3초 넘게 움직임
+      - `common`·`few_points`: 그 까닭의 움직임(통째 흔들림, 점을 따라가지 못함)
+      - `tracked`: 점을 다시 찾지 못함. `reference`: 공통 흔들림과 맞지 않음. `offset`: 제자리로 돌아오지 않음
     - `points_used`: 지금 고르는 점 수. `points_cut`: 시험 값보다 줄였으면 그 까닭(`too_slow`), 아니면 null
     - `last_eval`: 이 구간 마지막 판정의 재료. 이 구간에 판정이 없으면 null. 계산하기 전에 멈춘 단계의 값은 null. 주파수는 호흡수와 같은 뜻이라 넣지 않는다
       ```json
@@ -548,6 +553,19 @@ flowchart LR
   | `confirm` | 3 | 1~5(정수) | 판정이 이만큼 이어져야 숫자를 낸다 |
   | `bpm_min` | 12 | 10~30 | 찾는 호흡수 하한(분당). 12 미만이면 느린 흔들림(0.15~0.2Hz)이 찾는 범위에 들어온다 |
   | `bpm_max` | 90 | 40~150 | 찾는 호흡수 상한(분당) |
+  | `join` | false | 참·거짓 | 참이면 이어 재기. 모으는 중이든 숫자를 내는 중이든 짧게 움직였다가 제자리로 돌아오면 앞 표본을 버리지 않고 잇는다(아래) |
+
+  - 이어 재기(`join` 참)
+    - 잇는 때: 움직이기 전 모은 실제 표본이 5초 이상, 측정 구간에 이은 빈 구간이 아직 없음, 움직임의 까닭이 `moved`·`detector`, 처음 움직인 때부터 3초 안에 그친 움직임
+    - 움직인 동안은 `MOVING`이고 점을 다시 고르지 않는다(같은 기준 영상, 같은 점). 그친 뒤 `calm_s`를 기다리는 것은 같다
+    - 그친 뒤 잇는 조건: 움직이기 전 따라가던 측정 점의 80% 넘게 다시 찾음, 그친 뒤 0.5초부터의 표본에서 공통 흔들림과 맞는 점이 모자란 때가 20% 이하, 움직이기 전과 뒤의 점 자리 차이 가운데값 0.6px 이하이고 1.5px 넘는 점이 20% 이하
+    - 이으면 점마다 자리 차이를 빼서 앞 표본과 맞춘다. 숨은 그 사이에도 이어지므로 시각은 그대로 두고, 움직인 동안(최대 약 3.5초)은 빈 구간이다. 빈 구간은 측정 구간에 하나만 둔다
+    - 구간이 찼는지(`window_min_s`)와 구간 길이(`window_max_s`)는 빈 구간을 뺀 실제 표본 길이로 센다. `WARMUP`의 남은 초도 같다
+    - 판정에서 빈 구간은 그 점의 평균으로 채운다(직선으로 잇지 않음. 가짜 느린 물결을 만들지 않게). 추세도 빈 구간을 빼고 구한다
+    - 이은 뒤 4초(판정의 최근 구간)를 모을 때까지 `WARMUP`(`collecting`, 남은 초)이고, 숫자는 확인(`confirm`)을 처음부터 다시 거쳐 낸다. 그때 자리 차이를 다시 맞춘다
+    - 이은 구간도 판정의 다른 검사를 모두 그대로 거친다
+    - 잇지 않으면 전처럼 점을 다시 고르고 15초를 새로 모은다. 까닭은 IFC-05 `breath_diag.join_by`
+    - 다시 숫자가 나오기까지: 잇지 않으면 움직임이 그친 뒤 약 17초(잠잠 2 + 모으기 15), 이으면 약 7~9초
 
   - 규칙
     - `window_min_s` ≤ `window_max_s`(아니면 `tune_order:window`)
@@ -557,13 +575,13 @@ flowchart LR
   - 저장해 둔 값이 앱을 바꾼 뒤 범위를 벗어나면 읽을 때 `breath_tune`만 버린다
 - `breath_tune_spec`: 읽기 전용(응답에만 있고 저장하지 않는다). `PUT`에 넣으면 400 `bad_tune:breath_tune_spec`. 웹은 기본값·범위를 따로 들고 있지 않고 이것을 쓴다
   ```json
-  {"version": 1,
+  {"version": 2,
    "keys": {"points": {"type": "int", "default": 300, "min": 100, "max": 600}, "move_px": {"type": "float", "default": 1.5, "min": 1.0, "max": 4.0}},
    "rules": ["window_min_s<=window_max_s", "bpm_min<bpm_max", "window_min_s*bpm_min/60>=2"],
    "presets": {"big_breath": {}, "small_breath": {}}}
   ```
   - `version`: 키·범위·기본값을 바꾸면 오른다
-  - `keys`: 위 표의 키 모두. `type`은 `int` 또는 `float`
+  - `keys`: 위 표의 키 모두. `type`은 `int`·`float`·`bool`. `bool`은 `default`만 있고 `min`·`max`가 없다
   - `rules`: 위 규칙(설명용 문자열)
   - `presets`: 빠른 선택(바꾸는 키만). 실기에서 견줘 정할 때까지 빈 객체
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
@@ -767,6 +785,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2027-01-01 | IFC-07 `breath_tune.join`(이어 재기, 참·거짓, 기본 거짓, 모으는 중에도 이음)·`breath_tune_spec` `version` 2, IFC-05 `breath_diag.join_by` 추가(사용자 요청, PM 요청) |
 | 2027-01-01 | IFC-07 `breath_tune`(호흡 측정 시험 값, 관리자)·`breath_tune_spec`(기본값·범위·빠른 선택, 읽기 전용), SSE `breath`에 `tuned`·`move_cause`·`moved_ago_ms`, IFC-05 `breath_tuned`·`breath_diag.tune`·`points_used`·`points_cut`·`restart_by` `tune`·`too_slow` 추가(사용자 요청, PM 확정) |
 | 2027-01-01 | 호흡: 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나 이어서 움직인 것만 셈(줌에서 따로 튀는 점으로 MOVING이 되풀이되던 것, PM 요청). IFC-05 `breath_diag`에 `scattered_avg`·`scattered_max` 추가 |
 | 2027-01-01 | 호흡: 움직임 없이 기준과 맞는 점이 모자란 때가 이어지면 기준 영상을 다시 잡음(`restart_by` `bad_reference`, 30초 간격). 판정 문턱은 그대로(실기에서 `no_reference`가 풀리지 않던 것, PM 요청) |
