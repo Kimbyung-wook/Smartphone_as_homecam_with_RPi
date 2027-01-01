@@ -573,7 +573,10 @@ flowchart LR
     - 10초가 지나면 버리지 않는다(느린 흔들림이 이어지는 장면에서 계속 버리지 않게)
     - 최대 기다림(3초)·살피는 길이(10초)는 바꿀 수 없다
     - 잇지 않으면 전처럼 점을 다시 고르고 15초를 새로 모은다. 까닭은 IFC-05 `breath_diag.join_by`
-    - 다시 숫자가 나오기까지: 잇지 않으면 움직임이 그친 뒤 약 17초(잠잠 2 + 모으기 15), 이으면 약 7~9초
+    - 다시 숫자가 나오기까지(움직임이 그친 뒤, 기본값)
+      - 잇지 않으면 약 19초: 잠잠 `calm_s` 2 + 모으기 `window_min_s` 15 + 확인(`confirm` 3번, 1초마다) 2
+      - 이으면 약 6.5초: 움직인 뒤 표본은 그친 뒤 0.5초부터 모으고, 그 4초(판정의 최근 구간)가 차면 판정 + 확인 2. 움직이기 전 표본과 합쳐 `window_min_s`가 안 되면 그만큼 늦다
+      - 자리 잡힘 보기(`settle` 참)로 늦게 이으면 최대 약 7초
 
   - 규칙
     - `window_min_s` ≤ `window_max_s`(아니면 `tune_order:window`)
@@ -795,7 +798,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
-| 2027-01-01 | IFC-07 `breath_tune.settle`(자리 잡힘 보기, 기본 거짓)·`breath_tune_spec` `version` 3, IFC-02 `reason` `settling`, IFC-05 `breath_diag.settle_by`·`trimmed_s_max` 추가(PM 확정). 앱의 `join_by` 목록을 이 문서에 맞춤(`short_pre`가 빠져 있었음), `presets.big_breath` 값 `{"move_px": 3.0}`(PM 확정) |
+| 2027-01-01 | IFC-07 `breath_tune.settle`(자리 잡힘 보기, 기본 거짓)·`breath_tune_spec` `version` 3, IFC-02 `reason` `settling`, IFC-05 `breath_diag.settle_by`·`trimmed_s_max` 추가(PM 확정). 앱의 `join_by` 목록을 이 문서에 맞춤(`short_pre`가 빠져 있었음), `presets.big_breath` 값 `{"move_px": 3.0}`(PM 확정), 다시 숫자가 나오기까지의 시간을 코드에 맞춤(잇지 않으면 약 19초, 이으면 약 6.5초) |
 | 2027-01-01 | IFC-07 `breath_tune.join`(이어 재기, 참·거짓, 기본 거짓, 모으는 중에도 이음)·`breath_tune_spec` `version` 2, IFC-05 `breath_diag.join_by` 추가(사용자 요청, PM 요청) |
 | 2027-01-01 | IFC-07 `breath_tune`(호흡 측정 시험 값, 관리자)·`breath_tune_spec`(기본값·범위·빠른 선택, 읽기 전용), SSE `breath`에 `tuned`·`move_cause`·`moved_ago_ms`, IFC-05 `breath_tuned`·`breath_diag.tune`·`points_used`·`points_cut`·`restart_by` `tune`·`too_slow` 추가(사용자 요청, PM 확정) |
 | 2027-01-01 | 호흡: 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나 이어서 움직인 것만 셈(줌에서 따로 튀는 점으로 MOVING이 되풀이되던 것, PM 요청). IFC-05 `breath_diag`에 `scattered_avg`·`scattered_max` 추가 |
