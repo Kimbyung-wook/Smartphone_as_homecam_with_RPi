@@ -34,6 +34,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import com.homecam.cam.call.CallManager
+import com.homecam.cam.core.BreathTune
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.DetectThrottle
 import com.homecam.cam.core.DeviceModel
@@ -346,7 +347,7 @@ class CamService : Service(), CamBackend {
                 Log.e(TAG, "lens probe failed", e)
                 null
             }
-            breath.configure(cfg.breathEnabled, cfg.breathRoi)
+            breath.configure(cfg.breathEnabled, cfg.breathRoi, cfg.breathTune)
             startPipeline()
             workHandler.postDelayed(::tick, TICK_MS)
         }
@@ -989,15 +990,15 @@ class CamService : Service(), CamBackend {
             // RPi가 10초 주기를 기다리지 않고 바로 알게 한다(IFC-05 `record_audio`)
             workHandler.post { pushStatus() }
         }
-        if (old.breathEnabled != c.breathEnabled || old.breathRoi != c.breathRoi) {
+        if (old.breathEnabled != c.breathEnabled || old.breathRoi != c.breathRoi || old.breathTune != c.breathTune) {
             // 촬영을 다시 시작하지 않는다. 손떨림 보정은 호흡을 켤 때만 끄고, 끌 때 템플릿 기본값으로 돌린다
             workHandler.post {
-                breath.configure(c.breathEnabled, c.breathRoi)
+                breath.configure(c.breathEnabled, c.breathRoi, c.breathTune)
                 if (old.breathEnabled != c.breathEnabled) {
                     pipeline?.setStabilizationOff(c.breathEnabled)
                     breath.requestReset("stabilization")
                 }
-                Log.i(TAG, "breath ${c.breathEnabled} roi ${c.breathRoi}")
+                Log.i(TAG, "breath ${c.breathEnabled} roi ${c.breathRoi} tuned ${BreathTune.tuned(c.breathTune)}")
                 pushStatus()
             }
         }

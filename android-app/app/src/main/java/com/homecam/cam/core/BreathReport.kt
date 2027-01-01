@@ -30,6 +30,7 @@ object BreathReport {
     fun json(
         r: BreathEstimator.Result, tsMs: Long, wallMs: (Long) -> Long, frameW: Int, frameH: Int,
         lqOriginUs: Long? = null, hqOriginUs: Long? = null, roi: List<Double>? = null,
+        tuned: Boolean = false, moveCause: String? = null, movedAgoMs: Long? = null,
     ): JSONObject {
         val (state, reason) = state(r)
         val measuring = state == BreathEstimator.State.MEASURING
@@ -72,6 +73,10 @@ object BreathReport {
                 }
             } ?: JSONObject.NULL)
             put("frame", JSONArray().put(frameW).put(frameH))
+            put("tuned", tuned)
+            // 까닭은 MOVING일 때만. 지난 시간은 모든 상태에서(움직인 적이 없으면 null)
+            put("move_cause", if (state == BreathEstimator.State.MOVING) moveCause ?: JSONObject.NULL else JSONObject.NULL)
+            put("moved_ago_ms", movedAgoMs ?: JSONObject.NULL)
         }
     }
 
@@ -294,7 +299,7 @@ class BreathDiag(private val windowMs: Long = 10_000) {
         val STEP_REASONS = listOf("collecting", "few_features", "too_dark", "unstable_features", "moving")
         val EVAL_REASONS = listOf("measuring", "confirming", "no_periodic_motion", "incoherent", "irregular", "signal_faded",
             "background_same_rhythm", "no_reference")
-        val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points", "bad_reference")
+        val RESTARTS = listOf("motion", "stale", "lost_at_start", "few_points", "bad_reference", "tune", "too_slow")
 
         private fun r2(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 100) / 100.0 } ?: JSONObject.NULL
         private fun r3(v: Double?): Any = v?.takeIf { it.isFinite() }?.let { Math.round(it * 1000) / 1000.0 } ?: JSONObject.NULL

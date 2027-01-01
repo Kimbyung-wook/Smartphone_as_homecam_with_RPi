@@ -1,5 +1,6 @@
 package com.homecam.cam.http
 
+import com.homecam.cam.core.BreathTune
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.ConfigException
 import com.homecam.cam.core.Focus
@@ -115,7 +116,7 @@ class CamApi(
         return when {
             p == "/status" -> only(req, "GET") { Response.json(200, backend.status().toString()) }
             p == "/config" -> when (req.method) {
-                "GET" -> Response.json(200, backend.config().toJson().toString())
+                "GET" -> Response.json(200, configJson(backend.config()))
                 "PUT" -> putConfig(JSONObject(req.bodyText()))
                 else -> Response.error(405, "method_not_allowed")
             }
@@ -192,8 +193,11 @@ class CamApi(
             }
         }
         backend.applyConfig(next)
-        Response.json(200, next.toJson().toString())
+        Response.json(200, configJson(next))
     }
+
+    /** IFC-07 응답: 설정과, 읽기 전용 `breath_tune_spec`(저장하지 않음) */
+    private fun configJson(c: CamConfig): String = c.toJson().put("breath_tune_spec", BreathTune.spec()).toString()
 
     private fun listRecordings(req: Request): Response {
         val q = Quality.of(req.query["q"]) ?: return Response.error(400, "q_must_be_lq_or_hq")

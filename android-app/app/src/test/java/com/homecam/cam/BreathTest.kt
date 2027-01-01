@@ -4,6 +4,7 @@ import com.homecam.cam.core.BreathEstimator
 import com.homecam.cam.core.BreathDiag
 import com.homecam.cam.core.BreathLoad
 import com.homecam.cam.core.BreathReport
+import com.homecam.cam.core.BreathTune
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.MotionDetector
 import com.homecam.cam.core.StreamCrop
@@ -13,6 +14,7 @@ import com.homecam.cam.core.FlowTracker
 import com.homecam.cam.core.GrayImage
 import com.homecam.cam.core.PxRect
 import com.homecam.cam.core.Pyramid
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -1843,5 +1845,142 @@ class BreathMovingClusterTest {
             }
         }
         assertTrue(bad.joinToString("\n"), bad.isEmpty())
+    }
+}
+
+/** 시험 값(IFC-07 `breath_tune`)이 실제로 판정에 들어가는지, 움직임 까닭·지난 시간(SSE `move_cause`·`moved_ago_ms`) */
+class BreathTuneEffectTest {
+    private val roi = floatArrayOf(0.34f, 0.285f, 0.32f, 0.43f)
+    private fun est(json: String?) = BreathEstimator(BreathTune.config(json?.let { BreathTune.parse(JSONObject(it)) }, roi))
+    private fun firstMeasuring(rs: List<BreathEstimator.Result>) = rs.first { it.state == State.MEASURING }.let { rs.sec(it) }
+
+    /** 기본값을 모두 적어 넣어도 기본 설정과 판정이 하나하나 같다 */
+    @Test fun explicitDefaultsGiveSameResults() {
+        val all = JSONObject().apply { for (k in BreathTune.KEYS) put(k.name, k.default) }.toString()
+        for (sc in listOf<() -> Scene>({ Scene(wave(0.75, 0.8), noise = 4.0, noiseCorr = true) }, { Scene(null, noise = 6.0, noiseCorr = true, seed = 41) },
+            { Scene(wave(0.75, 0.8), bodyShift = { t -> ((t - 20) / 1.0).coerceIn(0.0, 1.0) * 25 }) })) {
+            val a = sc().run(45.0, BreathEstimator(BreathEstimator.Config(roi = roi)), 10.0).map { "${it.tsNs} ${it.state} ${it.reason} ${it.bpm}" }
+            val b = sc().run(45.0, est(all), 10.0).map { "${it.tsNs} ${it.state} ${it.reason} ${it.bpm}" }
+            assertEquals(a, b)
+        }
+    }
+
+    @Test fun windowAndConfirmChangeWhenNumbersStart() {
+        val sc = { Scene(wave(0.75, 0.8), noise = 3.0) }
+        val base = firstMeasuring(sc().run(40.0, est(null)))
+        val short = firstMeasuring(sc().run(40.0, est("""{"window_min_s":10}""")))
+        val once = firstMeasuring(sc().run(40.0, est("""{"confirm":1}""")))
+        assertTrue("기본 $base 짧은 구간 $short", short <= base - 4.5)
+        assertTrue("기본 $base 확인 한 번 $once", once <= base - 1.5)
+        // 숫자는 그대로 맞다
+        for (j in listOf("""{"window_min_s":10}""", """{"confirm":1}""", """{"window_max_s":30}"""))
+            assertTrue(j, sc().run(50.0, est(j)).filter { it.state == State.MEASURING }.all { abs(it.bpm!! - 45) <= 2 })
+    }
+
+    @Test fun pointsAndMoveShareReachMotionCheck() {
+        val sc = Scene(wave(0.75, 0.8), noise = 3.0)
+        val e = est("""{"points":100,"move_share":0.15}""")
+        sc.run(5.0, e)
+        val m = e.lastMotion!!
+        assertTrue("점 ${m.points}", m.points in 12..100)
+        assertEquals(maxOf(3, Math.round(m.points * 0.15).toInt()), m.limit)
+        val d = est(null); Scene(wave(0.75, 0.8), noise = 3.0).run(5.0, d)
+        assertTrue(d.lastMotion!!.points > 100)
+    }
+
+    @Test fun bandLimitsWhatCountsAsBreath() {
+        // 분당 45회 숨은 찾는 범위를 12~40으로 좁히면 숫자를 내지 않는다
+        val rs = Scene(wave(0.75, 0.8), noise = 3.0).run(40.0, est("""{"bpm_max":40}"""))
+        assertTrue(describe(rs), rs.none { it.state == State.MEASURING })
+        // 분당 100회 숨은 기본(90까지)에서는 재지 않고, 120까지 넓히면 잰다
+        val fast = { Scene(wave(100 / 60.0, 0.6), noise = 2.0) }
+        assertTrue(fast().run(40.0, est(null)).none { it.state == State.MEASURING && abs(it.bpm!! - 100) <= 3 })
+        val wide = fast().run(40.0, est("""{"bpm_max":120}"""))
+        assertTrue(describe(wide), wide.any { it.state == State.MEASURING && abs(it.bpm!! - 100) <= 3 })
+    }
+
+    @Test fun calmWaitIsNotMovement() {
+        // 뒤척임 0.5초. 실제로 움직인 단계에서만 까닭이 있고, 그친 뒤 calm_s 동안의 MOVING은 까닭이 없다
+        for (calm in listOf(2.0, 4.0)) {
+            val e = est("""{"calm_s":$calm}""")
+            val sc = Scene(wave(0.75, 0.8), noise = 3.0, bodyShift = { t -> ((t - 25) / 0.5).coerceIn(0.0, 1.0) * 20 })
+            var lastCause = Double.NaN; var lastMoving = Double.NaN
+            for (i in 0 until 40 * 30) {
+                val t = i / 30.0
+                val r = e.addFrame(sc.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong()) ?: continue
+                if (e.stepMoveCause != null) { assertEquals(State.MOVING, r.state); assertEquals("moved", e.stepMoveCause); lastCause = t }
+                if (r.state == State.MOVING) lastMoving = t
+            }
+            assertTrue("까닭 $lastCause", lastCause in 25.0..25.8)
+            assertEquals("calm $calm: 마지막 MOVING $lastMoving 마지막 움직임 $lastCause", calm, lastMoving - lastCause, 0.25)
+        }
+    }
+
+    @Test fun wholeCameraShakeIsCommonNotMoved() {
+        val e = BreathEstimator(BreathEstimator.Config(roi = roi))
+        val sc = Scene(wave(0.75, 0.8), noise = 3.0, cameraX = { t -> if (t in 20.0..20.2) (t - 20) / 0.2 * 15 else if (t > 20.2) 15.0 else 0.0 })
+        val causes = HashSet<String>()
+        for (i in 0 until 25 * 30) {
+            val t = i / 30.0
+            e.addFrame(sc.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong())
+            e.stepMoveCause?.let { causes += it }
+        }
+        assertTrue("$causes", "common" in causes)
+        assertFalse("$causes", "moved" in causes)
+    }
+
+    /** 영역·줌·렌즈·시험 값을 바꿔 다시 재면 MEASURING을 잇지 않고 다른 상태가 먼저 나가고, Gate가 그 상태를 보낸다(RPi가 앞 숫자를 "지난 값"으로 둠) */
+    @Test fun restartSendsNonMeasuringFirst() {
+        val sc = Scene(wave(0.75, 0.8), noise = 3.0)
+        val e = est(null)
+        val gate = BreathReport.Gate()
+        val sent = ArrayList<String>()
+        var restarted = false
+        for (i in 0 until 60 * 30) {
+            val t = i / 30.0
+            // 30초에 다시 재기(BreathWorker는 줌·렌즈 등에서 reset, 영역·시험 값에서 새 추정기)
+            if (!restarted && t >= 30.0) { e.reset(); restarted = true; sent += "|" }
+            val r = e.addFrame(sc.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong()) ?: continue
+            val st = BreathReport.state(r).first.name
+            if (gate.shouldSend((t * 1000).toLong(), st)) sent += st
+        }
+        val k = sent.indexOf("|")
+        assertEquals("MEASURING", sent[k - 1])
+        assertTrue(sent.toString(), sent[k + 1] != "MEASURING")
+        assertTrue(sent.toString(), "MEASURING" in sent.drop(k + 1))
+    }
+
+    /** move_px를 4로 올려도 공통 흔들림 문턱(4.5px)은 그대로라 0.1초에 5~12px 통째 흔들림은 common */
+    @Test fun commonShakeIgnoresMovePx() {
+        for (step in listOf(5.0, 8.0, 12.0)) {
+            val e = est("""{"move_px":4}""")
+            assertEquals(4f, BreathTune.config(BreathTune.parse(JSONObject("""{"move_px":4}""")), roi).movePx, 0f)
+            // 20초부터 0.1초에 step px씩 0.3초 동안 화면 전체가 옮겨 감
+            val sc = Scene(wave(0.75, 0.8), noise = 3.0, cameraX = { t -> ((t - 20) / 0.1).coerceIn(0.0, 3.0) * step })
+            val causes = HashSet<String>()
+            for (i in 0 until 25 * 30) {
+                val t = i / 30.0
+                e.addFrame(sc.frame(t), Scene.W, Scene.H, Scene.W, 1, 1_000_000_000L + (t * 1e9).toLong())
+                e.stepMoveCause?.let { causes += it }
+            }
+            assertTrue("$step px: $causes", "common" in causes)
+        }
+    }
+
+    @Test fun reportCarriesTunedAndMove() {
+        val r = BreathEstimator.Result(5_000_000_000L, State.MOVING, reason = "moving")
+        val j = BreathReport.json(r, 5000, { it / 1_000_000 }, 320, 240, tuned = true, moveCause = "common", movedAgoMs = 1200)
+        assertEquals(true, j.getBoolean("tuned"))
+        assertEquals("common", j.getString("move_cause"))
+        assertEquals(1200L, j.getLong("moved_ago_ms"))
+        val n = BreathReport.json(r, 5000, { it / 1_000_000 }, 320, 240)
+        assertEquals(false, n.getBoolean("tuned"))
+        assertEquals(JSONObject.NULL, n.get("move_cause"))
+        assertEquals(JSONObject.NULL, n.get("moved_ago_ms"))
+        // MOVING이 아니면 까닭은 보내지 않고, 지난 시간은 보낸다
+        val w = BreathReport.json(BreathEstimator.Result(5_000_000_000L, State.WARMUP, reason = "collecting"), 5000, { it / 1_000_000 }, 320, 240,
+            moveCause = "moved", movedAgoMs = 3000)
+        assertEquals(JSONObject.NULL, w.get("move_cause"))
+        assertEquals(3000L, w.getLong("moved_ago_ms"))
     }
 }

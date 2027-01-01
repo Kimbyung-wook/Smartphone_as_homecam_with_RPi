@@ -34,6 +34,11 @@ class BreathEstimator(private val cfg: Config = Config()) {
         /** 0.1초 사이 이보다 많이 움직인 점을 뒤척임으로 본다(px) */
         val movePx: Float = 1.5f,
         /**
+         * 0.1초 사이 공통 이동(카메라·침대가 통째로)이 이보다 크면 `common`으로 MOVING(px). [movePx]와 따로 둔다:
+         * 시험 값(IFC-07 `breath_tune`)으로 바꿀 수 없고, 분석 영상 크기가 다를 때 그 크기에 맞춰 늘리는 것만 허용한다
+         */
+        val commonPx: Float = 4.5f,
+        /**
          * 놓친 점과 움직인 점을 나눠 판정한다(기본 켬, 사용자 승인 2026-12-30). false는 옛 규칙(움직인 점 + 놓친 점을 함께 셈)으로 시험에서만 쓴다.
          * S21U 실기에서 어두운 방을 가만히 두어도 MOVING이 끝나지 않아 바꿨다
          * - 움직인 점만 [movePx] 문턱 수와 견준다. 놓친 점으로는 MOVING을 만들지 않는다
@@ -49,6 +54,23 @@ class BreathEstimator(private val cfg: Config = Config()) {
          * 줌하면 잡음 덩어리가 커져 따로 튀는 점이 늘어, 가만히 있어도 움직인 점이 문턱 수에 닿곤 했다. 뒤척임·토닥임은 이웃한 점이 함께 움직인다
          */
         val clusterMoved: Boolean = true,
+        // 아래는 IFC-07 `breath_tune`으로 바꿀 수 있는 값. 기본값은 바꾸기 전 상수와 같다(같은 장면이면 판정이 하나하나 같음)
+        /** 움직인 점이 측정 점의 이 비율 이상이면 움직임(최소 3개) */
+        val moveShare: Double = 0.03,
+        /** 측정 구간: 이만큼 모이면 판정하고([minWindowS]), 이보다 오래된 표본은 버린다([windowS]) */
+        val minWindowS: Double = 15.0,
+        val windowS: Double = 20.0,
+        /** 점의 봉우리 진폭이 이보다 작으면 그 점은 숨으로 보지 않는다(px) */
+        val minAmpPx: Double = 0.03,
+        /** 묶음 봉우리의 뚜렷함과 자기상관이 이보다 작으면 irregular */
+        val minRatio: Double = 0.6,
+        val minAutocorr: Double = 0.5,
+        /** 공통 흔들림과 맞는(기준과 맞는) 점이 이 비율 미만인 표본을 기준이 어긋난 표본으로 본다 */
+        val refMinShare: Float = 0.5f,
+        /** 움직임이 그친 뒤 이만큼 잠잠해야 다시 모은다(초) */
+        val calmS: Double = 2.0,
+        /** 판정이 이만큼 이어져야 숫자를 낸다 */
+        val confirm: Int = 3,
     )
 
     enum class State { WARMUP, MEASURING, MOVING, NO_SIGNAL }
@@ -77,7 +99,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val vectors: List<FloatArray> = emptyList(),
         val wave: Wave? = null,
         /**
-         * [State.WARMUP]·`collecting`일 때만: 이대로 가만히 있으면 측정 구간([MIN_WINDOW_S])이 찰 때까지 남은 초(0~15).
+         * [State.WARMUP]·`collecting`일 때만: 이대로 가만히 있으면 측정 구간([Config.minWindowS])이 찰 때까지 남은 초(0~15).
          * 모아 둔 첫 표본의 시각으로 센다. 점을 막 다시 골라 표본이 없으면 15. 그 밖에는 null
          */
         val warmupLeftS: Double? = null,
@@ -128,6 +150,12 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
     var lastMotion: MotionStat? = null
         private set
+    /**
+     * 이번 단계에서 실제로 움직임을 잡았으면 그 까닭(common, moved, few_points, detector. 옛 규칙은 lost도), 아니면 null.
+     * 움직임이 그친 뒤 잠잠해지기를 기다리는 MOVING에서는 null이다(IFC-02 `move_cause`·`moved_ago_ms`)
+     */
+    var stepMoveCause: String? = null
+        private set
     /** 이번 0.1초에 움직였지만 이웃에 움직인 점이 없어 세지 않은 점 수(진단용) */
     var lastScattered = 0
         private set
@@ -137,7 +165,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     /**
      * 판정(1초에 한 번) 한 번의 재료(진단용, IFC-05 `breath_diag.last_eval`). 주파수는 호흡수와 같은 뜻이라 넣지 않는다.
      * @property reason 판정 결과(`measuring`, `confirming` 또는 NO_SIGNAL의 까닭)
-     * @property valid 구간 내내 따라간 측정 점, [ampPts] 그중 제 봉우리 진폭이 [MIN_AMP_PX] 이상, [ratioPts] 그중 봉우리 비율도 [MIN_POINT_RATIO] 이상(무리 후보)
+     * @property valid 구간 내내 따라간 측정 점, [ampPts] 그중 제 봉우리 진폭이 [Config.minAmpPx] 이상, [ratioPts] 그중 봉우리 비율도 [MIN_POINT_RATIO] 이상(무리 후보)
      * @property ampMaxPx, [ampMedPx] 측정 점마다 호흡 대역 봉우리 진폭(px)의 최대·가운데값
      * @property group 마지막으로 고른 무리의 점 수(없으면 0), [groupAmpPx] 그 무리의 숨 주기 진폭 평균(px)
      * @property peakRatio 무리 신호의 봉우리 비율, [autocorr] 자기상관, [peakAtEdge] 봉우리가 호흡 대역 끝에 붙었는지
@@ -286,6 +314,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     }
 
     private fun step(pyr: Pyramid, ts: Long, external: Boolean = false): Result {
+        stepMoveCause = null
         val t = ts / 1e9
         val tr = tracker
         if (tr == null) {
@@ -316,6 +345,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         if (cause != null && lastMotion?.cause == null) lastMotion = lastMotion?.let { MotionStat(it.points, it.tracked, it.moved, it.lost, it.commonPx, it.limit, cause, it.scattered) }
         if (cause != null) {
+            stepMoveCause = cause
             moving = true
             lastMoveT = t
             streak = 0
@@ -324,10 +354,10 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         samples.addLast(s!!) // cause가 null이면 s도 null이 아니다
         if (firstStep) survivors = okMeas(tr)
-        while (samples.size > 1 && t - samples.first().t > WINDOW_S) samples.removeFirst()
+        while (samples.size > 1 && t - samples.first().t > cfg.windowS) samples.removeFirst()
 
         if (moving) {
-            if (t - lastMoveT < CALM_S) {
+            if (t - lastMoveT < cfg.calmS) {
                 if (t - refT >= 0.5) refresh(pyr, t)
                 return Result(ts, State.MOVING, reason = "moving")
             }
@@ -337,7 +367,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         }
         if (okMeas(tr) < (if (cfg.separateLost) survivors else nMeas) * 0.6) {
             // 조명이 바뀌는 등으로 기준 영상이 낡았다
-            val filled = t - samples.first().t >= MIN_WINDOW_S
+            val filled = t - samples.first().t >= cfg.minWindowS
             refresh(pyr, t, "stale")
             if (cfg.separateLost) {
                 staleRefreshes = if (filled) 0 else staleRefreshes + 1
@@ -350,8 +380,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         // - 최근 5초의 80% 넘게 모자람(빨리 풀기), 또는 구간이 찼고 판정의 no_reference 조건(20% 넘게 모자람)과 같음
         val recentLow = lowShare(t, BAD_REF_S)
         if (recentLow != null) {
-            val allLow = lowShare(t, WINDOW_S)!!
-            val bad = recentLow > BAD_REF_SHARE || (t - samples.first().t >= MIN_WINDOW_S && allLow > REF_LOW_LIMIT)
+            val allLow = lowShare(t, cfg.windowS)!!
+            val bad = recentLow > BAD_REF_SHARE || (t - samples.first().t >= cfg.minWindowS && allLow > REF_LOW_LIMIT)
             if (bad && t - badRefT >= BAD_REF_GAP_S) {
                 val again = afterBadRef
                 badRefT = t
@@ -365,9 +395,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
         } else if (afterBadRef && badRefRepeat) {
             return fail(ts, "no_reference")
         }
-        if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < MIN_WINDOW_S) return unstable(ts)
-        if (t - samples.first().t >= MIN_WINDOW_S) staleRefreshes = 0
-        if (t - samples.first().t < MIN_WINDOW_S) return waiting(ts, t)
+        if (cfg.separateLost && staleRefreshes >= 2 && t - samples.first().t < cfg.minWindowS) return unstable(ts)
+        if (t - samples.first().t >= cfg.minWindowS) staleRefreshes = 0
+        if (t - samples.first().t < cfg.minWindowS) return waiting(ts, t)
         if (t < nextEvalT) return last.at(ts)
         nextEvalT = t + 1.0 - 0.01
         return evaluate(tr, ts)
@@ -442,12 +472,12 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val few = tracker == null || nMeas < MIN_POINTS
         if (few) return Result(ts, State.NO_SIGNAL, reason = "few_features")
         val first = samples.firstOrNull()?.t
-        val left = if (first == null || t == null) MIN_WINDOW_S else (MIN_WINDOW_S - (t - first)).coerceIn(0.0, MIN_WINDOW_S)
+        val left = if (first == null || t == null) cfg.minWindowS else (cfg.minWindowS - (t - first)).coerceIn(0.0, cfg.minWindowS)
         return Result(ts, State.WARMUP, reason = "collecting", warmupLeftS = left)
     }
 
     /** 지금 영상을 새 기준으로 삼고 특징점을 다시 고른다. 모아 둔 신호는 버린다. */
-    /** 최근 [span]초 표본 가운데 기준과 맞는 점이 [REF_MIN_SHARE] 미만인 표본의 비율. 표본이 [BAD_REF_S]초만큼 모이지 않았으면 null */
+    /** 최근 [span]초 표본 가운데 기준과 맞는 점이 [Config.refMinShare] 미만인 표본의 비율. 표본이 [BAD_REF_S]초만큼 모이지 않았으면 null */
     private fun lowShare(t: Double, span: Double): Double? {
         if (samples.isEmpty() || t - samples.first().t < BAD_REF_S) return null
         var n = 0
@@ -456,14 +486,14 @@ class BreathEstimator(private val cfg: Config = Config()) {
             val s = samples[i]
             if (t - s.t > span) break
             n++
-            if (s.ref < REF_MIN_SHARE) low++
+            if (s.ref < cfg.refMinShare) low++
         }
         return if (n > 0) low.toDouble() / n else null
     }
 
     private fun refresh(pyr: Pyramid, t: Double, why: String? = null) {
         // bad_reference는 구간이 찼어도 센다(진단)
-        if (why != null && (why == "bad_reference" || samples.isEmpty() || t - samples.first().t < MIN_WINDOW_S)) lastRestart = why
+        if (why != null && (why == "bad_reference" || samples.isEmpty() || t - samples.first().t < cfg.minWindowS)) lastRestart = why
         afterBadRef = why == "bad_reference"
         badRefRepeat = false
         val r = cfg.roi
@@ -557,7 +587,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
      * 기존 움직임 감지(화면 차이)가 움직임이라고 봤지만 흔들림으로 설명되는지. 기준을 믿을 수 있고, 최근 1초에 흔들림이 있었고,
      * 흔들림을 뺀 뒤 움직인 점이 문턱 아래(이 함수를 부를 때 이미 그렇다)면 MOVING으로 만들지 않는다
      */
-    private fun explainedByShake(s: Sample) = s.ref >= REF_MIN_SHARE && s.t - lastShakeT < SHAKE_HOLD_S
+    private fun explainedByShake(s: Sample) = s.ref >= cfg.refMinShare && s.t - lastShakeT < SHAKE_HOLD_S
 
     /** 뒤척임·큰 흔들림이면 그 까닭(common, lost, moved), 아니면 null. 판정 재료는 [lastMotion]에 남긴다 */
     private fun moved(s: Sample, prev: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
@@ -598,9 +628,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
             mv = kept
         }
         val common = hypot(s.gx - (prev?.gx ?: 0f), s.gy - (prev?.gy ?: 0f))
-        val limit = max(3, (nMeas * 0.03).roundToInt())
+        val limit = max(3, (nMeas * cfg.moveShare).roundToInt())
         val cause = when {
-            common > 3 * cfg.movePx -> "common"
+            common > cfg.commonPx -> "common"
             cfg.separateLost -> when {
                 mv >= limit -> "moved"
                 else -> null
@@ -630,7 +660,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             dExpl, excluded, dRecent, dBack, dOut, refAvg, dStill)
         fun no(reason: String): Result { lastEval = stat(reason); return fail(ts, reason) }
         // 공통 흔들림을 믿을 수 있어야 한다. 기준이 된 점 대부분이 그 흔들림과 맞지 않는 때가 잦으면(침대와 방이 따로 움직이는 등) 잴 수 없다
-        if (samples.count { it.ref < REF_MIN_SHARE } > samples.size * REF_LOW_LIMIT) return no("no_reference")
+        if (samples.count { it.ref < cfg.refMinShare } > samples.size * REF_LOW_LIMIT) return no("no_reference")
         val np = nMeas
         val sx = arrayOfNulls<FloatArray>(np)
         val sy = arrayOfNulls<FloatArray>(np)
@@ -657,7 +687,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
             hz[i] = pk.hz
             val amp = sqrt(p[pk.index])
             amps += amp
-            if (amp >= MIN_AMP_PX) { score[i] = pk.ratio; dAmp++; if (pk.ratio >= MIN_POINT_RATIO) dRatio++ }
+            if (amp >= cfg.minAmpPx) { score[i] = pk.ratio; dAmp++; if (pk.ratio >= MIN_POINT_RATIO) dRatio++ }
         }
         dValid = amps.size
         if (amps.isNotEmpty()) { amps.sort(); dAmpMax = amps.last(); dAmpMed = amps[amps.size / 2] }
@@ -706,7 +736,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val signal = pc.first
         val ac = autocorrelation(signal, pk.hz)
         dAc = ac
-        if (pk.ratio < MIN_RATIO || ac < MIN_AUTOCORR) return no("irregular")
+        if (pk.ratio < cfg.minRatio || ac < cfg.minAutocorr) return no("irregular")
 
         // 분석 구간 20초에는 이미 끝난 움직임도 들어 있다. 최근 신호가 약해지면 옛 숫자를 계속 보여 주지 않는다
         val recent = (RECENT_S * RATE).toInt()
@@ -756,8 +786,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         prevT0 = t0
         prevPts = pts
         prevVec = vec
-        lastEval = stat(if (streak < CONFIRM) "confirming" else "measuring")
-        if (streak < CONFIRM) return Result(ts, State.WARMUP, reason = "confirming", region = region, points = pts)
+        lastEval = stat(if (streak < cfg.confirm) "confirming" else "measuring")
+        if (streak < cfg.confirm) return Result(ts, State.WARMUP, reason = "confirming", region = region, points = pts)
         val peakAbs = sig.maxOf { abs(it) }
         val k = (WAVE_S * RATE).toInt().coerceAtMost(n)
         val endTs = ((t0 + (n - 1) / RATE) * 1e9).toLong()
@@ -1017,10 +1047,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         private const val GAP_NS = 500_000_000L
         /** 분석용으로 맞추는 표본 속도(Hz) */
         private const val RATE = 10.0
-        private const val WINDOW_S = 20.0
-        private const val MIN_WINDOW_S = 15.0
         private const val RECENT_S = 4.0
-        private const val CALM_S = 2.0
         private const val MIN_POINTS = 12
         private const val MIN_GROUP = 4
         /** 숨 후보를 둘러쌌다고 볼, 상하좌우 띠마다의 정지한 점 수. 둘러싸이지 않아 뺀 무리가 이보다 많으면 no_reference */
@@ -1032,7 +1059,6 @@ class BreathEstimator(private val cfg: Config = Config()) {
         private const val RING_POINTS = 150
         /** 공통 흔들림과 맞는 점으로 볼 차이(px)와, 그런 점이 이 비율 미만인 시각이 잦으면 no_reference */
         private const val REF_TOL_PX = 0.5f
-        private const val REF_MIN_SHARE = 0.5f
         /** 기준과 맞는 점이 모자란 표본이 측정 구간에서 이 비율을 넘으면 no_reference */
         private const val REF_LOW_LIMIT = 0.2
         /** 기준 영상 다시 잡기(`bad_reference`): 최근 이 시간(초) 표본의 이 비율 넘게 기준과 맞는 점이 모자라면, 이 간격(초) 이상으로 */
@@ -1046,13 +1072,9 @@ class BreathEstimator(private val cfg: Config = Config()) {
         private const val SHAKE_PX = 0.2f
         private const val SHAKE_FIT = 0.75f
         private const val SHAKE_HOLD_S = 1.0
-        private const val MIN_AMP_PX = 0.03
         private const val MIN_POINT_RATIO = 0.4
-        private const val MIN_RATIO = 0.6
-        private const val MIN_AUTOCORR = 0.5
         private const val MIN_EXPLAINED = 0.5
         private const val PEAK_HALF_HZ = 0.11
-        private const val CONFIRM = 3
         /** 결과에 싣는 점 수 */
         const val MAX_SHOWN = 40
         /** "어두움"(too_dark)으로 볼 평균 휘도(0~255) */

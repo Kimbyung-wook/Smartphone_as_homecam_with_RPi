@@ -77,6 +77,8 @@ data class CamConfig(
     val breathEnabled: Boolean = false,
     /** 호흡을 찾을 범위 [x, y, w, h](분석 영상 기준 0~1, 회전 전). null이면 화면 전체 */
     val breathRoi: List<Double>? = null,
+    /** 호흡 측정 시험 값([BreathTune]). 바꾼 키만. null이면 모두 기본값 */
+    val breathTune: Map<String, Double>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", version)
@@ -101,6 +103,7 @@ data class CamConfig(
         put("thermal_guard", thermalGuard)
         put("breath_enabled", breathEnabled)
         put("breath_roi", breathRoi?.let { JSONArray(it) } ?: JSONObject.NULL)
+        put("breath_tune", BreathTune.toJson(breathTune))
     }
 
     /** 초점 설정이 바뀌었는지(파이프라인은 그대로, 반복 요청만 다시 건다) */
@@ -188,6 +191,10 @@ data class CamConfig(
                     "thermal_guard" -> c.copy(thermalGuard = patch.bool(key))
                     "breath_enabled" -> c.copy(breathEnabled = patch.bool(key))
                     "breath_roi" -> c.copy(breathRoi = patch.roi(key))
+                    // 객체 전체를 바꾼다(키별로 합치지 않음)
+                    "breath_tune" -> c.copy(breathTune = BreathTune.parse(patch.opt(key)))
+                    // GET 응답에만 있는 읽기 전용 값
+                    "breath_tune_spec" -> throw ConfigException("bad_tune:breath_tune_spec")
                     "version" -> c // 저장된 파일에서 읽을 때만 쓴다(fromJson)
                     else -> throw ConfigException("unknown_field:$key")
                 }
@@ -206,6 +213,8 @@ data class CamConfig(
             val known = CamConfig().toJson().keys().asSequence().toSet()
             val clean = JSONObject()
             for (k in json.keys()) if (k in known) clean.put(k, json.get(k))
+            // 앱이 바뀌어 저장된 시험 값이 지금 범위를 벗어나면 시험 값만 버린다(설정 전체를 잃지 않게)
+            if (clean.has("breath_tune")) try { BreathTune.parse(clean.opt("breath_tune")) } catch (e: ConfigException) { clean.remove("breath_tune") }
             return merge(CamConfig(), clean).copy(version = json.optInt("version", 0))
         }
 

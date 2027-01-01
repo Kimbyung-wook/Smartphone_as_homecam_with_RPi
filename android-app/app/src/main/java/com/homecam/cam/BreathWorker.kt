@@ -10,6 +10,7 @@ import com.homecam.cam.core.BreathEstimator
 import com.homecam.cam.core.BreathDiag
 import com.homecam.cam.core.BreathLoad
 import com.homecam.cam.core.BreathReport
+import com.homecam.cam.core.BreathTune
 import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import kotlin.math.abs
@@ -31,6 +32,11 @@ class BreathWorker(
     @Volatile var enabled = false
         private set
     @Volatile private var roi: List<Double>? = null
+    /** 호흡 측정 시험 값(IFC-07 `breath_tune`). null이면 기본값 */
+    @Volatile private var tune: Map<String, Double>? = null
+    /** 지금 쓰는 점 수와, 줄였으면 그 까닭(IFC-05 `breath_diag.points_used`·`points_cut`) */
+    @Volatile private var pointsUsed = 0
+    @Volatile private var pointsCut: String? = null
     @Volatile private var resetWhy: String? = null
     /** 마지막 결과의 상태 이름(IFC-05 `breath_state`). 꺼져 있으면 OFF */
     @Volatile var state = BreathReport.OFF
@@ -44,6 +50,14 @@ class BreathWorker(
     private class Session(val thread: HandlerThread, val handler: Handler) {
         var est: BreathEstimator? = null
         var estRoi: List<Double>? = null
+        var estTune: Map<String, Double>? = null
+        /** 측정 구간을 채우기 전에 다시 시작한 까닭 가운데 추정기 밖의 것(시험 값을 바꿈) */
+        var restartNote: String? = null
+        /** 마지막으로 실제 움직임을 잡은 까닭, 마지막으로 `moved`를 잡은 때(단조 시계 ms). 추정기를 새로 만들어도 남긴다 */
+        var moveCause: String? = null
+        var movedAtMs: Long? = null
+        val guard = BreathTune.PointsGuard()
+        var estPoints = 0
         val gate = BreathReport.Gate()
         @Volatile var live = true
     }
@@ -53,8 +67,9 @@ class BreathWorker(
 
     /** 설정을 반영한다(아무 스레드). 끄면 {"state":"OFF"}를 한 번 보낸다 */
     @Synchronized
-    fun configure(on: Boolean, roi: List<Double>?) {
+    fun configure(on: Boolean, roi: List<Double>?, tune: Map<String, Double>? = null) {
         this.roi = roi
+        this.tune = tune
         if (on == enabled) return
         enabled = on
         if (on) {
@@ -125,11 +140,20 @@ class BreathWorker(
             if (!s.live) return
             val why = resetWhy
             val r = roi
+            val tn = tune
             var est = s.est
-            if (est == null || r != s.estRoi) {
-                est = BreathEstimator(BreathEstimator.Config(roi = r?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat(), it[3].toFloat()) }))
+            if (tn != s.estTune) s.guard.reset()
+            val pts = BreathTune.points(tn, s.guard.cap)
+            if (est == null || r != s.estRoi || tn != s.estTune || pts != s.estPoints) {
+                // 시험 값을 바꾸거나 점을 줄이면 처음부터 다시 잰다(옛 숫자를 남기지 않음)
+                if (est != null) s.restartNote = if (tn != s.estTune) "tune" else if (pts != s.estPoints) "too_slow" else null
+                est = BreathEstimator(BreathTune.config(tn, r?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat(), it[3].toFloat()) }, s.guard.cap))
                 s.est = est
                 s.estRoi = r
+                s.estTune = tn
+                s.estPoints = pts
+                pointsUsed = pts
+                pointsCut = if (s.guard.cap != null) "too_slow" else null
             } else if (why != null) {
                 est.reset()
             }
@@ -143,7 +167,9 @@ class BreathWorker(
             val res = est.addFrame(f.data, f.w, f.h, f.rowStride, f.pixelStride, f.tsNs, ext)
             if (res != null) {
                 load.onStep((System.nanoTime() - t0) / 1e6)
-                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart)
+                diag.add(res, est.lastMotion, est.lastLuma, est.lastBucketFrames, est.lastEval, est.lastRestart ?: s.restartNote)
+                s.restartNote = null
+                est.stepMoveCause?.let { s.moveCause = it; if (it == "moved") s.movedAtMs = SystemClock.elapsedRealtime() }
                 val st = BreathReport.state(res).first.name
                 if (s.live) state = st
                 val now = System.currentTimeMillis()
@@ -152,7 +178,8 @@ class BreathWorker(
                     try {
                         val off = f.wallOffsetMs
                         val (lqO, hqO) = mediaOrigin()
-                        publish(BreathReport.json(res, now, { ns -> ns / 1_000_000 + off }, f.w, f.h, lqO, hqO, s.estRoi))
+                        publish(BreathReport.json(res, now, { ns -> ns / 1_000_000 + off }, f.w, f.h, lqO, hqO, s.estRoi,
+                            BreathTune.tuned(s.estTune), s.moveCause, s.movedAtMs?.let { SystemClock.elapsedRealtime() - it }))
                     } catch (e: Exception) {
                         Log.w(TAG, "breath event skipped", e)
                     }
@@ -166,6 +193,8 @@ class BreathWorker(
             if (s.live) diag.onFrame()
             load.roll(SystemClock.elapsedRealtime())
             diag.roll(SystemClock.elapsedRealtime())
+            // 점을 기본보다 많이 쓸 때 너무 느리면 줄인다(다음 프레임에 새로 잼)
+            if (s.live) s.guard.update(load.last, s.estPoints)
             free.offer(f)
         }
     }
@@ -182,7 +211,12 @@ class BreathWorker(
         o.put("breath_skipped", s?.skipped ?: JSONObject.NULL)
         o.put("breath_skipped_total", load.skippedTotal)
         o.put("breath_stabilization_off", org.json.JSONArray(stabilizationOff))
-        o.put("breath_diag", diag.last ?: JSONObject.NULL)
+        val tn = tune
+        o.put("breath_tuned", BreathTune.tuned(tn))
+        // 쓰고 있는 시험 값 전체(기본값 포함)는 진단에만 둔다
+        o.put("breath_diag", diag.last?.let {
+            JSONObject(it.toString()).put("tune", BreathTune.effective(tn)).put("points_used", pointsUsed).put("points_cut", pointsCut ?: JSONObject.NULL)
+        } ?: JSONObject.NULL)
     }
 
     fun shutdown() {

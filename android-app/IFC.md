@@ -160,6 +160,9 @@ flowchart LR
   | `tracks.idx` | `points`의 번호 |
   | `tracks.xy` | `idx`와 같은 순서. 점마다 [dx0, dy0, dx1, dy1, ...](오래된 것부터, 소수 5자리). 점마다 실제로 잰 변위(0~1 좌표)에서 공통 흔들림(이동·회전·확대)을 빼고 3초 구간의 직선 추세를 없앤 값. 주성분으로 되만든 값이 아니다. 확대하지 않은 값 그대로이며 확대는 웹이 하고 배율을 표시한다. 그 시각에 놓친 표본은 null(이어 채우지 않음) |
   | `frame` | 좌표의 기준인 분석 영상 크기 [640, 480] |
+  | `tuned` | 시험 값(IFC-07 `breath_tune`) 가운데 기본값과 다른 값이 하나라도 있으면 참. 값은 보내지 않는다(관리자는 IFC-05 `breath_diag.tune`). 손님에게도 이 참·거짓만 간다 |
+  | `move_cause` | `MOVING`일 때만: 마지막으로 실제 움직임을 잡은 까닭. `common`(카메라·침대가 통째로 흔들림), `moved`(점이 움직임), `few_points`(점을 따라가지 못함), `detector`(기존 움직임 감지). 겹치면 `common`, `moved`, `detector` 순으로 앞선 것. 움직임이 그친 뒤 잠잠해지기를 기다리는 동안(IFC-07 `breath_tune.calm_s`)은 앞 값을 둔다. 그 밖의 상태는 null |
+  | `moved_ago_ms` | 마지막으로 `moved`(점이 움직임)를 잡은 때부터 이 메시지를 만든 때까지 지난 ms(공기계 단조 시계). 화면의 "마지막 움직임 N초 전"에 쓴다. 뒤에 `common`·`detector`가 와도 앞의 `moved` 시점을 지우지 않는다. 잠잠해지기를 기다리는 동안에도 0으로 돌아가지 않고 늘어난다. 측정 영역·시험 값을 바꿔 다시 재도 남는다. 켠 뒤 한 번도 없으면 null. `OFF`가 아니면 모든 상태에서 온다 |
   - 좌표(`region`, `points`, `vectors`)는 모두 분석 영상(회전·반전 전) 기준 0~1이고 왼쪽 위가 (0, 0)이다
     - 실시간 영상 위에 그릴 때는 IFC-05 `stream_fov`로 영상마다 잘린 부분을 반영하고, 그 뒤 `upright_rotation`으로 돌린다
     - `vectors`는 방향이므로 같은 변환의 축척·회전만 적용한다(옮기지 않음)
@@ -341,12 +344,16 @@ flowchart LR
       - `detector`: 기존 움직임 감지(IFC-07 `breath_*` 참고)
     - `step_by`: 판정 전에 멈춘 0.1초 분석의 결과별 횟수. `collecting`(측정 구간 15초를 모으는 중), `few_features`(고른 점이 12개 미만), `too_dark`, `unstable_features`, `moving`
     - `evals`: 판정(측정 구간이 찬 뒤 1초에 한 번) 횟수. `eval_by`: 판정 결과별 횟수. `measuring`, `confirming`(숫자를 내기 전 확인 중), 그 밖은 IFC-07 `breath` 메시지의 `reason`과 같다
-    - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수. `bad_reference`는 구간이 찼어도 센다
+    - `restart_by`: 측정 구간을 채우기 전에 점을 다시 고른 까닭별 횟수. `bad_reference`·`tune`은 구간이 찼어도 센다
       - `motion`: 뒤척임·흔들림(`MOVING`을 일으킨 0.1초마다 센다)
       - `stale`: 점을 많이 놓쳐 기준 영상이 낡음
       - `lost_at_start`: 고른 점을 처음부터 따라가지 못함
       - `few_points`: 고른 점이 12개 미만이라 다시 찾음
       - `bad_reference`: 움직임이 없는데 기준과 맞는 점이 모자란 때가 이어져 기준 영상을 다시 잡음(아래 IFC-07 `breath_*`)
+      - `tune`: 시험 값(IFC-07 `breath_tune`)을 바꿔 처음부터 다시 잼
+      - `too_slow`: 점을 기본보다 많이 쓰다 처리가 밀려 점을 줄이고 처음부터 다시 잼
+    - `tune`: 지금 쓰는 시험 값 전체(바꾸지 않은 키는 기본값). 키는 IFC-07 `breath_tune`과 같다
+    - `points_used`: 지금 고르는 점 수. `points_cut`: 시험 값보다 줄였으면 그 까닭(`too_slow`), 아니면 null
     - `last_eval`: 이 구간 마지막 판정의 재료. 이 구간에 판정이 없으면 null. 계산하기 전에 멈춘 단계의 값은 null. 주파수는 호흡수와 같은 뜻이라 넣지 않는다
       ```json
       {"reason": "irregular", "valid_points": 280, "amp_points": 120, "ratio_points": 30, "amp_max_px": 0.41, "amp_median_px": 0.05,
@@ -372,6 +379,7 @@ flowchart LR
       | `outside_share` | 숨 후보 밖을 보는 점 중 숨 주기로 크게 움직인 점의 비율 | 0.15 이하(또는 그런 점이 4개 미만) |
       | `ref_avg` | 공통 흔들림과 맞는 점(0.5px 안) 비율의 구간 평균 | 0.5 미만인 시각이 20% 이하(아니면 `no_reference`) |
       | `still_amp_px` | 무리 밖 점의 숨 주기 진폭 가운데값(px). 그 자리의 잡음 크기. `group_amp_px`와 견줌 | (조건 아님) |
+  - `breath_tuned`: SSE `breath`의 `tuned`와 같다
   - `breath_stabilization_off`: 호흡 측정 때문에 끈 손떨림 보정(`video`, `optical`). 끄지 않았거나 렌즈가 지원하지 않으면 빈 배열
 - `breath_view`: 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq": [x, y, w, h], "hq": […]}(그 영상 기준 0~1). `stream_fov`에서 계산한 값이다. 영상 밖으로 잘린 쪽은 0~1을 벗어난다. 카메라가 꺼져 있으면 null
   - S21U 주 카메라(추정): lq [0, −0.0625, 1, 1.125], hq [0, −0.1667, 1, 1.3333]
@@ -519,6 +527,45 @@ flowchart LR
       - 한계(전과 같음): 침대 전체를 흔들면 공통 흔들림으로 빠져 재기를 이어 간다. 손바닥 절반 크기의 토닥임은 30fps에서 잡지 못할 수 있다
       - 천천히 시작하는 움직임은 처음 1.5px를 넘은 점이 흩어져 있으면 한 단계(0.1초) 늦게 `MOVING`이 될 수 있다. `MOVING`이 되면 표본을 버리고 15초를 새로 모으는 것은 같다
   - `breath_roi`를 바꾸면 처음부터 다시 잰다
+- `breath_tune`: 호흡 측정 시험 값(관리자). 실기에서 설치하지 않고 값을 바꿔 견주려고 둔다. 기본 null
+  - null 또는 객체. 바꾼 키만 담고, 없는 키는 기본값. `PUT`은 객체 전체를 바꾼다(키별로 합치지 않음). `{}`는 null로 저장하고 `GET`도 null
+  - 바꾸면 처음부터 다시 잰다(옛 숫자를 남기지 않음, IFC-05 `restart_by` `tune`)
+  - 기본값이 아닌 조합은 안전 시험(빈 침대·흔들림·잡음만에서 숫자 0)을 통과했다고 볼 수 없다. 화면에 시험 중임을 보인다(SSE `tuned`)
+  - "주변도 같은 박자"(`background_same_rhythm`) 검사, 공통 흔들림 검사(0.1초에 공통 이동 4.5px 초과면 `MOVING`. `move_px`와 따로), 숨 후보 밖 비교(`outside_share`)는 바꿀 수 없다
+
+  | 키 | 기본 | 범위 | 뜻 |
+  |---|---|---|---|
+  | `points` | 300 | 100~600(정수) | 측정 영역에서 고르는 점 수. 300보다 많을 때 처리가 0.1초 묶음을 따라가지 못하면(10초 창의 평균 처리 60ms 초과, 또는 밀려 건너뛴 프레임 5% 이상이 세 창 이어짐) 150개씩 300까지 줄인다(IFC-05 `breath_diag.points_cut`) |
+  | `move_px` | 1.5 | 1.0~4.0 | 0.1초에 이보다 많이 움직인 점을 움직인 점으로 본다(분석 영상 px) |
+  | `move_share` | 0.03 | 0.01~0.15 | 움직인 점이 측정 점의 이 비율 이상(최소 3개)이면 `MOVING` |
+  | `window_min_s` | 15 | 10~20 | 이만큼 모이면 판정한다(초). 준비 시간 |
+  | `window_max_s` | 20 | 12~40 | 판정에 쓰는 구간 길이(초). 이보다 오래된 표본은 버린다 |
+  | `min_amp_px` | 0.03 | 0.01~0.10 | 점의 숨 주기 진폭이 이보다 작으면 숨 후보로 보지 않는다(px) |
+  | `min_ratio` | 0.6 | 0.4~0.8 | 숨 주기의 뚜렷함이 이보다 작으면 `irregular` |
+  | `min_autocorr` | 0.5 | 0.3~0.7 | 자기상관이 이보다 작으면 `irregular` |
+  | `ref_min_share` | 0.5 | 0.3~0.7 | 공통 흔들림과 맞는 점이 이 비율 미만인 시각을 기준이 어긋난 때로 본다(`no_reference`, `bad_reference`) |
+  | `calm_s` | 2 | 0.5~5 | 움직임이 그친 뒤 이만큼 잠잠해야 다시 모은다(초) |
+  | `confirm` | 3 | 1~5(정수) | 판정이 이만큼 이어져야 숫자를 낸다 |
+  | `bpm_min` | 12 | 10~30 | 찾는 호흡수 하한(분당). 12 미만이면 느린 흔들림(0.15~0.2Hz)이 찾는 범위에 들어온다 |
+  | `bpm_max` | 90 | 40~150 | 찾는 호흡수 상한(분당) |
+
+  - 규칙
+    - `window_min_s` ≤ `window_max_s`(아니면 `tune_order:window`)
+    - `bpm_min` < `bpm_max`(아니면 `tune_order:bpm`. 지금 범위로는 일어나지 않지만 범위를 바꿀 때를 위해 둔다)
+    - `window_min_s` × `bpm_min` / 60 ≥ 2: 가장 느린 숨이 구간에 두 번은 들어와야 한다(아니면 `tune_order:cycles`)
+  - 오류(400, 아무것도 바꾸지 않음): 모르는 키·숫자가 아님·범위 밖·정수가 아님 `bad_tune:<키>`, 객체가 아님 `bad_tune:breath_tune`, 규칙 `tune_order:window`·`tune_order:bpm`·`tune_order:cycles`
+  - 저장해 둔 값이 앱을 바꾼 뒤 범위를 벗어나면 읽을 때 `breath_tune`만 버린다
+- `breath_tune_spec`: 읽기 전용(응답에만 있고 저장하지 않는다). `PUT`에 넣으면 400 `bad_tune:breath_tune_spec`. 웹은 기본값·범위를 따로 들고 있지 않고 이것을 쓴다
+  ```json
+  {"version": 1,
+   "keys": {"points": {"type": "int", "default": 300, "min": 100, "max": 600}, "move_px": {"type": "float", "default": 1.5, "min": 1.0, "max": 4.0}},
+   "rules": ["window_min_s<=window_max_s", "bpm_min<bpm_max", "window_min_s*bpm_min/60>=2"],
+   "presets": {"big_breath": {}, "small_breath": {}}}
+  ```
+  - `version`: 키·범위·기본값을 바꾸면 오른다
+  - `keys`: 위 표의 키 모두. `type`은 `int` 또는 `float`
+  - `rules`: 위 규칙(설명용 문자열)
+  - `presets`: 빠른 선택(바꾸는 키만). 실기에서 견줘 정할 때까지 빈 객체
   - 오류: `breath_enabled`가 참·거짓이 아니면 400 `not_boolean:breath_enabled`, 범위가 잘못되면 400 `bad_roi:breath_roi`
   - 이 키를 모르는 옛 앱에 보내면 400 `unknown_field:breath_enabled`
 - `record_audio`
@@ -720,6 +767,7 @@ sequenceDiagram
 | 2026-12-06 | IFC-07 `record_audio`(녹음 켜기/끄기, 기본 켬), IFC-05 `record_audio` 추가. 끄면 트랙은 두고 무음을 넣는다(사용자 결정, PM 요청) |
 | 2026-12-06 | IFC-07 `call_accept`(통화 받기, 카메라별, 기본 켬), IFC-05 `call_accept` 추가. 끄면 offer를 403 `call_not_enabled`로 거절하고 진행 중 통화는 유지(사용자 결정, PM 승인, RPi 합의) |
 | 2026-12-06 | IFC-05 `thermal_status`: Android 9(API 28) 공기계에서는 -1(모름). 그때 과열 판정은 `battery_temp_c` 기준(Note8 지원, PM 결정) |
+| 2027-01-01 | IFC-07 `breath_tune`(호흡 측정 시험 값, 관리자)·`breath_tune_spec`(기본값·범위·빠른 선택, 읽기 전용), SSE `breath`에 `tuned`·`move_cause`·`moved_ago_ms`, IFC-05 `breath_tuned`·`breath_diag.tune`·`points_used`·`points_cut`·`restart_by` `tune`·`too_slow` 추가(사용자 요청, PM 확정) |
 | 2027-01-01 | 호흡: 움직인 점은 이웃에 함께 움직인 점이 둘 이상 있거나 이어서 움직인 것만 셈(줌에서 따로 튀는 점으로 MOVING이 되풀이되던 것, PM 요청). IFC-05 `breath_diag`에 `scattered_avg`·`scattered_max` 추가 |
 | 2027-01-01 | 호흡: 움직임 없이 기준과 맞는 점이 모자란 때가 이어지면 기준 영상을 다시 잡음(`restart_by` `bad_reference`, 30초 간격). 판정 문턱은 그대로(실기에서 `no_reference`가 풀리지 않던 것, PM 요청) |
 | 2026-12-31 | IFC-05 `camera_caps`(하드웨어 수준, 최대 처리 스트림 수, 4:3 YUV 크기와 30fps 여부, 큰 YUV를 더한 넷 구성 지원 여부) 추가. 읽기만 함(분석용 영상 확대 조사, PM 요청) |
