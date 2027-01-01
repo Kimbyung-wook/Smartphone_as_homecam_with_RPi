@@ -82,6 +82,9 @@ ROUTES = (
     R("GET",    "/api/breath/rec/status", ADMIN, "breath_rec_status"),
     R("GET",    "/api/breath/rec/file",   ADMIN, "breath_rec_file"),
     R("DELETE", "/api/breath/rec",        ADMIN, "breath_rec_delete"),
+    # 얼굴 잡힘 세기(BRE-08 1단계, 시험용). 관리자만. 값은 RPi 상태에 두지 않고 그때그때 읽는다(handlers/facecount.py)
+    R("GET",    "/api/face-count",        ADMIN, "face_count_get"),
+    R("POST",   "/api/face-count/reset",  ADMIN, "face_count_reset"),
 )
 del R
 

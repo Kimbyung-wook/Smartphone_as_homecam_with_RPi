@@ -23,7 +23,7 @@ function liveTarget(gaps) {
 // ---------------- 공기계 고르기(여러 대) ----------------
 // 공기계마다 다른 API(영상·녹화·설정·상태·회전·통화)에는 고른 공기계를 cam 인자로 붙인다.
 // 공기계가 한 대면 붙이지 않는다(1대 구성의 요청은 그대로). 고른 공기계는 보는 기기마다 기억한다
-const CAM_API = /^\/api\/(live|media\/|thumb\/|timeline|state|config|lenses|view|call\/|breath\/rec)/;
+const CAM_API = /^\/api\/(live|media\/|thumb\/|timeline|state|config|lenses|view|call\/|breath\/rec|face-count)/;
 const camSel = {
   id: null,      // 고른 공기계 id. null = 첫 공기계(cam 인자 없음)
   list: [],      // [{id, name, ok, call_accept}] (/api/state cams)

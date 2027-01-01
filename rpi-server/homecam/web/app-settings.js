@@ -715,6 +715,7 @@ async function loadSettings() {
         p.textContent = "호흡 측정 시험 설정은 공기계 앱을 업데이트해야 쓸 수 있습니다"; fs.append(p);
       }
       recPanel.build(fs);   // 점 움직임 기록(시험용, app-breathrec.js). 읽기 전에는 부르지 않는다(이 함수는 시작 뒤에만 불림)
+      facePanel.build(fs);  // 얼굴 잡힘 세기(시험용, app-breathrec.js)
     }
     const wrap = document.createElement("div"); wrap.style.marginTop = "12px"; wrap.append(card); form.append(wrap);
   }

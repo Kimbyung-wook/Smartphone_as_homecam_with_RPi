@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 10/12: 점 움직임 기록(시험용, 관리자만).
+// 홈캠 웹 화면 10/12: 점 움직임 기록, 얼굴 잡힘 세기(둘 다 시험용, 관리자만).
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // 나눈 뒤 새로 더한 파일이다(나누기 전 app.js 에서 옮겨 온 코드 없음)
@@ -353,5 +353,141 @@ const recCount = {
     this.el.hidden = true; this.phase = "";
   },
   release() { try { this.lock?.release(); } catch (_) {} this.lock = null; },
+};
+// ---------------- 얼굴 잡힘 세기(BRE-08 1단계, 시험용, 관리자만) ----------------
+// 자는 아이의 얼굴이 카메라 내장 얼굴 찾기에 얼마나 자주 잡히는지 합계 숫자만 본다. 측정 영역은 바꾸지 않는다.
+// 값은 RPi 가 공기계에서 그때그때 읽어 준다(GET /api/face-count). 패널을 펼쳤을 때만 읽는다.
+// 켜기는 설정 저장 길(face_count_enabled). "정상"·"안전" 같은 말과 초록 표시는 쓰지 않는다
+const FACE_POLL_MS = 5000;
+const FACE_MIN_FRAMES = 300;   // 이보다 적게 센 구간은 비율 대신 "세는 중"(약 10초)
+const FACE_NOTE = "영상, 사진, 얼굴 위치는 남기지 않고 숫자만 셉니다. 아이가 있는지나 괜찮은지를 알려 주는 기능이 아닙니다";
+const FACE_OLD = "얼굴 잡힘 세기는 공기계 앱을 업데이트해야 쓸 수 있습니다";
+const FACE_STATE = {
+  off: "꺼짐(센 적 없음)", on: "세는 중", stopped: "꺼짐(마지막 합계)",
+  unsupported: "지원 안 함(이 렌즈는 얼굴 찾기가 없음)", failed: "켜지 못함(카메라가 거절함)",
+  not_applied: "켜지 못함(기기가 요청을 따르지 않음)",
+};
+const FACE_RESET = { start: "앱을 시작한 때부터", enable: "켠 때부터", user: "다시 세기부터", lens: "렌즈를 바꾼 뒤부터", zoom: "줌을 바꾼 뒤부터", roi: "측정 영역을 바꾼 뒤부터" };
+const facePct = (a, b) => (b > 0 && typeof a === "number" ? `${Math.round((a / b) * 1000) / 10}%` : "-");
+const faceTime = (ms) => (typeof ms === "number" ? recMin(Math.round(ms / 1000)) : "-");
+function faceRatio(half) {
+  if (!half || typeof half.frames !== "number" || half.frames === 0) return "센 프레임 없음";
+  if (half.frames < FACE_MIN_FRAMES) return "세는 중";
+  return `${facePct(half.face_frames, half.frames)} (${half.face_frames}/${half.frames} 프레임)`;
+}
+function faceSizes(f) {
+  const e = f.size_edges || [], n = f.size_frames || [];
+  if (!e.length || n.length !== e.length + 1 || !f.face_frames) return "-";
+  const pc = (v) => `${Math.round(v * 100)}%`;
+  const names = n.map((_, i) => (i === 0 ? `<${pc(e[0])}` : i === e.length ? `≥${pc(e[i - 1])}` : `${pc(e[i - 1])}~${pc(e[i])}`));
+  return n.map((v, i) => `${names[i]} ${facePct(v, f.face_frames)}`).join(" · ");
+}
+function faceRoi(f) {
+  const r = f.roi || {}, n = (r.in || 0) + (r.out || 0) + (r.none || 0);
+  if (!n) return "-";
+  if (!r.in && !r.out) return "측정 영역 없음(화면 전체)";
+  return `안 ${facePct(r.in, n)} · 밖 ${facePct(r.out, n)}${r.none ? ` · 영역 없던 때 ${facePct(r.none, n)}` : ""}`;
+}
+// 표로 보일 줄. 센 프레임이 적으면 비율 대신 "세는 중"
+function faceRows(f, caps) {
+  const few = !f.frames || f.frames < FACE_MIN_FRAMES;
+  const ratio = (a, b) => (few ? "세는 중" : facePct(a, b));
+  const chk = f.check || {};
+  return [
+    ["얼굴 잡힘(밝을 때)", faceRatio(f.day)],
+    ["얼굴 잡힘(야간)", faceRatio(f.night)],
+    ["센 시간", faceTime(f.counted_ms)],
+    ["가장 길게 이어진 시간", faceTime(f.longest_run_ms)],
+    ["크기 구간(화면 짧은 변 대비)", few ? "세는 중" : faceSizes(f)],
+    ["측정 영역 안/밖", few ? "세는 중" : faceRoi(f)],
+    ["둘 이상 잡힘(잡힌 프레임 중)", ratio(f.multi_frames, f.face_frames)],
+    ["점수 50 미만만 잡힘", ratio(f.weak_frames, f.frames)],
+    ["점수 범위", f.score_min == null ? "-" : `${f.score_min}~${f.score_max}`],
+    ["센 범위", FACE_RESET[f.reset_reason] || "-"],
+    ["찾기 방식", f.mode || "-"],
+    ["카메라 확인", chk.scene_mode || chk.control_mode ? `장면 ${chk.scene_mode || "-"} · 제어 ${chk.control_mode || "-"}` : "-"],
+    ["지원 방식", Array.isArray(caps.face_modes) ? caps.face_modes.join(", ") : "-"],
+  ];
+}
+
+const facePanel = {
+  el: null, timer: 0, busy: false,
+  q(id) { return this.el ? this.el.querySelector(`#${id}`) : null; },
+  build(fs) {
+    this.stop();
+    const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+    const box = mk("details", "tune face"); box.id = "face-count";
+    const sum = mk("summary", "field");
+    const badge = mk("span", "tune-count"); badge.id = "fc-badge";
+    sum.append(mk("span", "", "얼굴 잡힘 세기(시험용)"), badge);
+    box.append(sum, mk("p", "note", FACE_NOTE));
+    this.el = box;
+    if (settingsData.face_count_enabled === undefined) {   // 옛 앱: 설정 칸이 없다
+      const old = mk("p", "note", FACE_OLD); old.id = "fc-old"; box.append(old);
+      fs.append(box);
+      return;
+    }
+    // 켜기: 기존 설정 저장 길(저장을 눌러야 적용)
+    const row = mk("label", "field");
+    const span = mk("span", "", "켜기");
+    span.append(mk("small", "", " · 저장을 눌러야 적용됩니다"));
+    const input = Object.assign(document.createElement("input"), { type: "checkbox", id: "fc-on" });
+    input.checked = settingsData.face_count_enabled === true;
+    input.dataset.path = "face_count_enabled"; input.dataset.kind = "bool";
+    row.append(span, input);
+    const status = mk("p", "rec-status"); status.id = "fc-status"; status.setAttribute("aria-live", "polite");
+    const table = mk("dl", "kv"); table.id = "fc-kv";
+    const btns = mk("div", "tune-btns");
+    const reset = Object.assign(mk("button", "", "다시 세기"), { type: "button", id: "fc-reset" });
+    reset.addEventListener("click", () => this.reset());
+    btns.append(reset);
+    const msg = mk("p", "note warn"); msg.id = "fc-msg"; msg.hidden = true;
+    box.append(row, status, table, btns, msg);
+    box.addEventListener("toggle", () => (box.open ? this.poll() : this.stop()));
+    fs.append(box);
+  },
+  stop() { clearTimeout(this.timer); this.timer = 0; },
+  live() { return !!this.el && this.el.isConnected && this.el.open && !!this.q("fc-kv"); },
+  err(t) { const m = this.q("fc-msg"); if (m) { m.hidden = !t; m.textContent = t || ""; } },
+  async poll() {
+    this.stop();
+    if (!this.live()) return;
+    try {
+      this.paint(await apiJson("/api/face-count"));
+      this.err("");
+    } catch (e) {
+      if (e.message === "login") return;
+      this.err(e.message);
+    }
+    if (this.live()) this.timer = setTimeout(() => this.poll(), FACE_POLL_MS);
+  },
+  paint(j) {
+    const f = j && j.face_count;
+    const table = this.q("fc-kv");
+    if (!f) {   // 옛 앱: 상태에 face_count 가 없다
+      setText(this.q("fc-status"), FACE_OLD); setText(this.q("fc-badge"), "");
+      table.replaceChildren(); this.q("fc-reset").disabled = true;
+      return;
+    }
+    const st = FACE_STATE[f.state] || "알 수 없음";
+    setText(this.q("fc-status"), `상태: ${st}`);
+    setText(this.q("fc-badge"), f.state === "on" ? "세는 중" : "");
+    this.q("fc-reset").disabled = this.busy;
+    if (f.state === "off" || f.state === "unsupported") { table.replaceChildren(); return; }
+    kv(table, faceRows(f, j));
+  },
+  async reset() {
+    if (this.busy) return;
+    this.busy = true; this.q("fc-reset").disabled = true;
+    try {
+      await apiJson("/api/face-count/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      this.err("");
+    } catch (e) {
+      if (e.message !== "login") this.err(e.code === "not_found" ? FACE_OLD : e.message);
+    } finally {
+      this.busy = false;
+    }
+    await this.poll();
+  },
 };
 (window.homecamParts = window.homecamParts || []).push("breathrec");   // 읽힘 표시(app-start.js 가 본다)

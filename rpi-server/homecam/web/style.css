@@ -431,7 +431,7 @@ body.grid-on .guest-bar { display: none; }
 
 /* 점 움직임 기록(시험용, 관리자만, app-breathrec.js) */
 /* 줄을 hidden 으로 숨긴다. display 를 정한 규칙(.tune-btns 등)보다 앞서게 */
-details.rec [hidden], #rec-count-screen [hidden] { display: none !important; }
+details.rec [hidden], details.face [hidden], #rec-count-screen [hidden] { display: none !important; }
 details.rec .rec-status { margin: 8px 0 2px; font-weight: 600; font-variant-numeric: tabular-nums; }
 details.rec .rec-combo { margin: 2px 0 8px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 details.rec .rec-ask { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; margin: 6px 0; }

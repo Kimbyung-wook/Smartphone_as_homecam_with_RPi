@@ -38,6 +38,7 @@ from .config import CameraConfig, Config
 from .state import CamState, State, call_accepts
 from . import routes
 from .handlers.breathrec import BreathRecMixin
+from .handlers.facecount import FaceCountMixin
 from .handlers.auth import ADMIN_S, ADMIN_SESSION_FAILS, COOKIE, AuthMixin  # noqa: F401 (밖에서 server.X 로 쓰던 이름)
 from .handlers.hub import (HUB_NONCE, HUB_NONCE_KEEP, HUB_NONCE_TTL_S, HUB_SIG_VERSION, HUB_TAG,  # noqa: F401
                            HUB_WAIT_MAX_S, HUB_WAITERS_MAX, HubMixin, HubNonces, HubRejects, HubSeen)
@@ -371,7 +372,8 @@ def ntp_synced() -> bool | None:
     return (d / "synchronized").exists()
 
 
-class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BreathRecMixin, BaseHTTPRequestHandler):
+class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BreathRecMixin, FaceCountMixin,
+              BaseHTTPRequestHandler):
     """요청 처리. 연결·본문·응답 도우미와 문(허브·웹 API)은 여기, 경로별 처리 함수는 handlers/ 믹스인,
     누가 어느 경로를 쓰는지는 routes.ROUTES 표"""
     protocol_version = "HTTP/1.1"

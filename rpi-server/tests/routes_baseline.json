@@ -282,6 +282,54 @@
 ],
 "s": 404
 },
+"- admin DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin DELETE /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin DELETE /api/lenses": {
 "b": {
 "ok": false
@@ -911,6 +959,51 @@
 "s": 404
 },
 "- admin GET /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/face-count": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
+},
+"- admin GET /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin GET /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -1663,6 +1756,42 @@
 ],
 "s": 404
 },
+"- admin HEAD /api/face-count": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/face-count/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/face-count/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin HEAD /api/face-count/reset": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "- admin HEAD /api/lenses": {
 "h": [
 "cache-control",
@@ -2124,6 +2253,42 @@
 ],
 "s": 501
 },
+"- admin OPTIONS /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin OPTIONS /api/face-count/reset": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- admin OPTIONS /api/lenses": {
 "b": "(json 아님)",
 "h": [
@@ -2566,6 +2731,42 @@
 "s": 501
 },
 "- admin PATCH /api/elevate": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- admin PATCH /api/face-count/reset": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -3113,6 +3314,68 @@
 "x-content-type-options"
 ],
 "s": 400
+},
+"- admin POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin POST /api/face-count/reset": {
+"a": [
+[
+"audit",
+"face_count_reset",
+[
+"cam",
+"port",
+"result",
+"role",
+"sid"
+],
+{
+"port": "web",
+"role": "admin"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 200
 },
 "- admin POST /api/lenses": {
 "b": {
@@ -3736,6 +3999,54 @@
 "s": 404
 },
 "- admin PUT /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"- admin PUT /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -4768,6 +5079,142 @@
 {
 "method": "DELETE",
 "path": "/api/elevate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/face-count": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/face-count/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/face-count/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest DELETE /api/face-count/reset": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "DELETE",
+"path": "/api/face-count/reset",
 "port": "web",
 "role": "guest"
 }
@@ -6111,6 +6558,142 @@
 ],
 "s": 403
 },
+"- guest GET /api/face-count": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/face-count/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/face-count/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest GET /api/face-count/reset": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest GET /api/lenses": {
 "a": [
 [
@@ -7358,6 +7941,118 @@
 ],
 "s": 403
 },
+"- guest HEAD /api/face-count": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/face-count/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/face-count/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest HEAD /api/face-count/reset": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "HEAD",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest HEAD /api/lenses": {
 "a": [
 [
@@ -8065,6 +8760,42 @@
 ],
 "s": 501
 },
+"- guest OPTIONS /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest OPTIONS /api/face-count/reset": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- guest OPTIONS /api/lenses": {
 "b": "(json 아님)",
 "h": [
@@ -8507,6 +9238,42 @@
 "s": 501
 },
 "- guest PATCH /api/elevate": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- guest PATCH /api/face-count/reset": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -9381,6 +10148,142 @@
 "x-content-type-options"
 ],
 "s": 400
+},
+"- guest POST /api/face-count": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/face-count/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/face-count/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest POST /api/face-count/reset": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
 },
 "- guest POST /api/lenses": {
 "a": [
@@ -10708,6 +11611,142 @@
 ],
 "s": 403
 },
+"- guest PUT /api/face-count": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/face-count/": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/face-count/nope": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"- guest PUT /api/face-count/reset": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "- guest PUT /api/lenses": {
 "a": [
 [
@@ -11645,6 +12684,58 @@
 ],
 "s": 401
 },
+"- hub DELETE /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub DELETE /api/face-count/reset": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub DELETE /api/lenses": {
 "b": {
 "login": true,
@@ -12281,6 +13372,58 @@
 ],
 "s": 401
 },
+"- hub GET /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub GET /api/face-count/reset": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub GET /api/lenses": {
 "b": {
 "login": true,
@@ -12847,6 +13990,42 @@
 ],
 "s": 401
 },
+"- hub HEAD /api/face-count": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/face-count/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/face-count/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub HEAD /api/face-count/reset": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- hub HEAD /api/lenses": {
 "h": [
 "cache-control",
@@ -13307,6 +14486,42 @@
 ],
 "s": 501
 },
+"- hub OPTIONS /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub OPTIONS /api/face-count/reset": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- hub OPTIONS /api/lenses": {
 "b": "(json 아님)",
 "h": [
@@ -13749,6 +14964,42 @@
 "s": 501
 },
 "- hub PATCH /api/elevate": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- hub PATCH /api/face-count/reset": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -14281,6 +15532,58 @@
 "s": 401
 },
 "- hub POST /api/elevate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub POST /api/face-count/reset": {
 "b": {
 "login": true,
 "ok": false
@@ -14917,6 +16220,58 @@
 "s": 401
 },
 "- hub PUT /api/elevate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- hub PUT /api/face-count/reset": {
 "b": {
 "login": true,
 "ok": false
@@ -15566,6 +16921,58 @@
 ],
 "s": 401
 },
+"- none DELETE /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none DELETE /api/face-count/reset": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none DELETE /api/lenses": {
 "b": {
 "login": true,
@@ -16202,6 +17609,58 @@
 ],
 "s": 401
 },
+"- none GET /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none GET /api/face-count/reset": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none GET /api/lenses": {
 "b": {
 "login": true,
@@ -16783,6 +18242,42 @@
 ],
 "s": 401
 },
+"- none HEAD /api/face-count": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/face-count/": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/face-count/nope": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none HEAD /api/face-count/reset": {
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none HEAD /api/lenses": {
 "h": [
 "cache-control",
@@ -17243,6 +18738,42 @@
 ],
 "s": 501
 },
+"- none OPTIONS /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none OPTIONS /api/face-count/reset": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
 "- none OPTIONS /api/lenses": {
 "b": "(json 아님)",
 "h": [
@@ -17685,6 +19216,42 @@
 "s": 501
 },
 "- none PATCH /api/elevate": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/face-count": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/face-count/": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/face-count/nope": {
+"b": "(json 아님)",
+"h": [
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 501
+},
+"- none PATCH /api/face-count/reset": {
 "b": "(json 아님)",
 "h": [
 "content-type",
@@ -18217,6 +19784,58 @@
 "s": 401
 },
 "- none POST /api/elevate": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none POST /api/face-count/reset": {
 "b": {
 "login": true,
 "ok": false
@@ -18879,6 +20498,58 @@
 ],
 "s": 401
 },
+"- none PUT /api/face-count": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/face-count/": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/face-count/nope": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
+"- none PUT /api/face-count/reset": {
+"b": {
+"login": true,
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 401
+},
 "- none PUT /api/lenses": {
 "b": {
 "login": true,
@@ -19492,6 +21163,58 @@
 ],
 "s": 404
 },
+"cam admin GET /api/face-count/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/face-count/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/face-count/reset?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin GET /api/face-count?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "cam admin GET /api/lenses?cam=zz": {
 "b": {
 "error": "unknown_cam",
@@ -19997,6 +21720,58 @@
 ],
 "s": 400
 },
+"cam admin POST /api/face-count/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/face-count/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/face-count/reset?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin POST /api/face-count?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
 "cam admin POST /api/lenses?cam=zz": {
 "b": {
 "error": "unknown_cam",
@@ -20477,6 +22252,58 @@
 "s": 404
 },
 "cam admin PUT /api/elevate?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/face-count/?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/face-count/nope?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/face-count/reset?cam=zz": {
+"b": {
+"error": "unknown_cam",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 404
+},
+"cam admin PUT /api/face-count?cam=zz": {
 "b": {
 "error": "unknown_cam",
 "ok": false
@@ -21341,6 +23168,142 @@
 {
 "method": "GET",
 "path": "/api/elevate",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/face-count/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/face-count/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/face-count/reset?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest GET /api/face-count?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "GET",
+"path": "/api/face-count",
 "port": "web",
 "role": "guest"
 }
@@ -22420,6 +24383,142 @@
 "x-content-type-options"
 ],
 "s": 400
+},
+"cam guest POST /api/face-count/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/face-count/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/face-count/reset?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest POST /api/face-count?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "POST",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
 },
 "cam guest POST /api/lenses?cam=zz": {
 "a": [
@@ -23591,6 +25690,142 @@
 ],
 "s": 403
 },
+"cam guest PUT /api/face-count/?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/face-count/nope?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/nope",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/face-count/reset?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count/reset",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cam guest PUT /api/face-count?cam=zz": {
+"a": [
+[
+"audit",
+"role_denied",
+[
+"method",
+"path",
+"port",
+"role",
+"sid"
+],
+{
+"method": "PUT",
+"path": "/api/face-count",
+"port": "web",
+"role": "guest"
+}
+]
+],
+"b": {
+"admin_set": true,
+"elevate": true,
+"error": "관리자 암호가 필요합니다",
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cam guest PUT /api/lenses?cam=zz": {
 "a": [
 [
@@ -24376,6 +26611,54 @@
 ],
 "s": 403
 },
+"cross admin DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin DELETE /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin DELETE /api/lenses": {
 "b": {
 "ok": false
@@ -24821,6 +27104,54 @@
 "s": 403
 },
 "cross admin POST /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin POST /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -25288,6 +27619,54 @@
 ],
 "s": 403
 },
+"cross admin PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross admin PUT /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross admin PUT /api/lenses": {
 "b": {
 "ok": false
@@ -25733,6 +28112,54 @@
 "s": 403
 },
 "cross guest DELETE /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest DELETE /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -26200,6 +28627,54 @@
 ],
 "s": 403
 },
+"cross guest POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest POST /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross guest POST /api/lenses": {
 "b": {
 "ok": false
@@ -26645,6 +29120,54 @@
 "s": 403
 },
 "cross guest PUT /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross guest PUT /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -27112,6 +29635,54 @@
 ],
 "s": 403
 },
+"cross none DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none DELETE /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none DELETE /api/lenses": {
 "b": {
 "ok": false
@@ -27568,6 +30139,54 @@
 ],
 "s": 403
 },
+"cross none POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none POST /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "cross none POST /api/lenses": {
 "b": {
 "ok": false
@@ -28013,6 +30632,54 @@
 "s": 403
 },
 "cross none PUT /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"cross none PUT /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -28759,6 +31426,54 @@
 ],
 "s": 403
 },
+"noorigin admin DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin DELETE /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin DELETE /api/lenses": {
 "b": {
 "ok": false
@@ -29204,6 +31919,54 @@
 "s": 403
 },
 "noorigin admin POST /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin POST /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -29671,6 +32434,54 @@
 ],
 "s": 403
 },
+"noorigin admin PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin admin PUT /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin admin PUT /api/lenses": {
 "b": {
 "ok": false
@@ -30116,6 +32927,54 @@
 "s": 403
 },
 "noorigin guest DELETE /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest DELETE /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -30583,6 +33442,54 @@
 ],
 "s": 403
 },
+"noorigin guest POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest POST /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin guest POST /api/lenses": {
 "b": {
 "ok": false
@@ -31028,6 +33935,54 @@
 "s": 403
 },
 "noorigin guest PUT /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin guest PUT /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -31495,6 +34450,54 @@
 ],
 "s": 403
 },
+"noorigin none DELETE /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none DELETE /api/face-count/reset": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
 "noorigin none DELETE /api/lenses": {
 "b": {
 "ok": false
@@ -31940,6 +34943,54 @@
 "s": 403
 },
 "noorigin none POST /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none POST /api/face-count/reset": {
 "b": {
 "ok": false
 },
@@ -32411,6 +35462,54 @@
 "s": 403
 },
 "noorigin none PUT /api/elevate": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/face-count": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/face-count/": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/face-count/nope": {
+"b": {
+"ok": false
+},
+"h": [
+"cache-control",
+"content-type",
+"server",
+"x-content-type-options"
+],
+"s": 403
+},
+"noorigin none PUT /api/face-count/reset": {
 "b": {
 "ok": false
 },

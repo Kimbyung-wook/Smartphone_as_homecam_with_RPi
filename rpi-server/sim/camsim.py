@@ -49,6 +49,10 @@
   (기록 없으면 404 none, id 가 다르면 409 other_id). stop_reason 은 stop·max·full·error(IFC-13), 상태에 grid_* 도 있음. 세기 규칙: count_start 는 기록 중에만, 끝·횟수·취소는 멈춘 직후에도. 어기면 409 no_count, 틀린 본문 400 bad_mark. 내용은 합성 바이트(HCBR 머리 + 정해진 무늬)
 - POST /sim/breath-rec {"bytes"?, "chunk_delay_s"?, "no_length"?, "claim_bytes"?, "short_by"?, "expire_s"?, "reset"?, "fail"?}
   시뮬레이터 전용: 기록 크기(기록 중 이 크기까지 늘어남)·보내는 속도·틀린 응답 흉내. 기록 상태는 GET /sim/breath-rec
+- 얼굴 잡힘 세기(BRE-08 1단계, 관리자 시험): 설정 face_count_enabled, GET /status 에만 face_count(SSE 에는 없음),
+  camera_caps 의 face_modes·face_max, POST /face-count/reset(0 으로, 꺼져 있어도 받음)
+- POST /sim/face-count {"state"?, "old"?, "grow"?}  시뮬레이터 전용: 상태(unsupported/failed/not_applied 등),
+  옛 앱(face_count 키 없음, reset 404), grow 만큼 센 값을 한 번에 늘림
 - 모든 요청에 X-Cam-Token
 
 표준 입력 명령: m = 움직임 감지, s = 소리 감지, q = 끝
@@ -115,6 +119,8 @@ CONFIG_FIELDS = {
     "breath_hires": (False, None, None),
     # 호흡 측정 시험 설정(관리자): null 또는 바꾼 값만 담은 객체(BREATH_TUNE). 호흡 메시지에 tuned 참·거짓
     "breath_tune": (None, None, None),
+    # 얼굴 잡힘 세기(BRE-08 1단계, 관리자 시험 도구, 기본 끔). 켜면 GET /status 의 face_count 가 늘어난다
+    "face_count_enabled": (False, None, None),
 }
 # breath_tune 의 키·종류·기본값·범위(앱 담당 계약 2027-01-01). 앱은 GET /config 의 breath_tune_spec(읽기 전용)으로 알려 준다
 BREATH_TUNE = {
@@ -130,6 +136,7 @@ BREATH_TUNE = {
 SIM_TUNE_PRESETS_DEFAULT = {"big_breath": {"move_px": 3.0}, "small_breath": {}}
 SIM_TUNE_PRESETS: dict = {k: dict(v) for k, v in SIM_TUNE_PRESETS_DEFAULT.items()}
 SIM_TUNE_OLD = False   # True: breath_tune 을 모르는 앱(설정에 키 없음, 보내면 unknown_field)
+SIM_FACE_OLD = False   # True: 얼굴 세기를 모르는 앱(face_count·face_modes 없음, /face-count/reset 404)
 SIM_TUNE_NO_SPEC = False   # True: breath_tune 은 알지만 spec 을 주지 않는 앱(웹은 앱 업데이트 안내)
 
 
@@ -241,7 +248,7 @@ OLD_APP = object()
 CAMERA_CAPS = {"hardware_level": "level_3", "max_proc_streams": 3, "analysis_size": [640, 480], "three_streams": True,
                "yuv_4_3": [{"size": [1280, 960], "min_frame_ms": 33.3, "fps30": True, "four_streams": True},
                            {"size": [1920, 1440], "min_frame_ms": 33.3, "fps30": True, "four_streams": False}],
-               "query_ms": 40, "error": None}   # 배터리 잔량·전원 연결(/sim/battery 로 바꿈)
+               "query_ms": 40, "error": None, "face_modes": ["off", "simple", "full"], "face_max": 5}   # 배터리 잔량·전원 연결(/sim/battery 로 바꿈)
 UPRIGHT = 0   # 공기계 자세 흉내(IFC-05 upright_rotation). POST /sim/orientation {"rotation": 0|90|180|270|null}
 ORIENT_STATE = "ok"        # ok/flat/waiting/no_sensor. state 를 안 주면 rotation 이 null 일 때 flat
 ORIENT_SOURCE = "sensor"   # sensor/saved/null
@@ -487,6 +494,62 @@ class FakeBreathRec:
         return (head + body)[:n]
 
 
+class FakeFaceCount:
+    """얼굴 잡힘 세기 흉내(IFC-05 face_count). 합계 숫자만. 켜져 있는 동안 읽을 때마다 조금씩 늘어난다."""
+    EDGES = [0.05, 0.1, 0.2, 0.4]
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.forced = None        # unsupported/failed/not_applied 흉내
+        self.ever = False
+        self.zero("start")
+        self.t = None
+
+    def zero(self, why):
+        self.frames = self.face = self.weak = self.multi = 0
+        self.day = [0, 0]; self.night = [0, 0]
+        self.size = [0, 0, 0, 0, 0]; self.roi = {"in": 0, "out": 0, "none": 0}
+        self.longest = self.counted = 0
+        self.score = [None, None]
+        self.reason = why
+
+    def tick(self, on: bool, night: bool, has_roi: bool, frames: int | None = None):
+        now = time.monotonic()
+        if not on or self.forced:
+            self.t = None
+            return
+        n = frames if frames is not None else (int((now - self.t) * 30) if self.t else 0)
+        self.t = now
+        for _ in range(min(n, 100000)):
+            self.frames += 1
+            half = self.night if night else self.day
+            half[0] += 1
+            r = random.random()
+            if r < 0.3:
+                self.face += 1; half[1] += 1
+                self.size[random.choice([1, 2, 2, 3])] += 1
+                self.roi["none" if not has_roi else ("in" if random.random() < 0.9 else "out")] += 1
+                sc = random.randint(50, 100)
+                self.score = [sc if self.score[0] is None else min(self.score[0], sc), sc if self.score[1] is None else max(self.score[1], sc)]
+                if random.random() < 0.02:
+                    self.multi += 1
+            elif r < 0.35:
+                self.weak += 1
+        self.counted += n * 33
+        self.longest = max(self.longest, min(self.counted, 4200 + self.frames))
+
+    def status(self, on: bool) -> dict:
+        state = self.forced or ("on" if on else ("stopped" if self.ever else "off"))
+        return {"state": state, "mode": "simple" if state == "on" else None,
+                "frames": self.frames, "face_frames": self.face, "weak_frames": self.weak, "multi_frames": self.multi,
+                "day": {"frames": self.day[0], "face_frames": self.day[1]},
+                "night": {"frames": self.night[0], "face_frames": self.night[1]},
+                "size_edges": list(self.EDGES), "size_frames": list(self.size), "roi": dict(self.roi),
+                "longest_run_ms": self.longest, "counted_ms": self.counted,
+                "score_min": self.score[0], "score_max": self.score[1], "reset_reason": self.reason,
+                "check": {"scene_mode": "disabled", "control_mode": "auto"}}
+
+
 class FakeCamera:
     frag_ms = 100   # 실시간 조각 길이(실제 공기계 앱과 같게)
     start_delay_ms = 0   # 실시간 연결 뒤 첫 영상까지 기다리는 시간(실제 공기계는 다음 키프레임까지 약 1초)
@@ -494,6 +557,7 @@ class FakeCamera:
     def __init__(self, hours: float, cache: Path, ffmpeg: str | None):
         self.lock = threading.Lock()
         self.rec = FakeBreathRec()
+        self.face = FakeFaceCount()
         self.cache = cache
         self.ffmpeg = ffmpeg
         self.started = time.time()
@@ -1074,7 +1138,16 @@ def make_handler(cam: FakeCamera, token: str):
             if m:
                 return self.media(m.group(1))
             if path == "/status":
-                return self.send_json(200, cam.status())
+                st = cam.status()
+                if SIM_FACE_OLD:
+                    if isinstance(st.get("camera_caps"), dict):
+                        st["camera_caps"] = {k: v for k, v in st["camera_caps"].items() if k not in ("face_modes", "face_max")}
+                else:
+                    with cam.face.lock:   # face_count 는 GET /status 에만(SSE status 에는 싣지 않음, IFC-05)
+                        on = cam.config.get("face_count_enabled") is True
+                        cam.face.tick(on, bool(st.get("night_active")), bool(cam.config.get("breath_roi")))
+                        st["face_count"] = cam.face.status(on)
+                return self.send_json(200, st)
             if path == "/config":
                 drop = ({"night_source"} if SIM_NIGHT_OLD or SIM_NIGHT_V026 else set()) | ({"breath_tune"} if SIM_TUNE_OLD else set())
                 out = {k: v for k, v in cam.config.items() if k not in drop}
@@ -1155,6 +1228,15 @@ def make_handler(cam: FakeCamera, token: str):
                         return self.send_json(400, {"ok": False, "error": "focus_unsupported"})
                 elif "lens_id" in body and lens and cam.config.get("focus_mode") not in lens["focus_modes"]:
                     body = {**body, "focus_mode": "auto"}   # 렌즈만 바꿔 새 렌즈가 지원하지 않으면 auto(좌표는 그대로)
+                with cam.face.lock:   # 얼굴 세기: 다시 켜면 0부터, 렌즈·줌·영역이 바뀌면 0부터(reset_reason)
+                    old = cam.config
+                    if body.get("face_count_enabled") is True and old.get("face_count_enabled") is not True:
+                        cam.face.zero("enable"); cam.face.ever = True; cam.face.t = None
+                    else:
+                        for key, why in (("lens_id", "lens"), ("zoom", "zoom"), ("breath_roi", "roi")):
+                            if key in body and body[key] != old.get(key):
+                                cam.face.zero(why)
+                                break
                 for k, v in body.items():
                     if k != "version":
                         cam.config[k] = v
@@ -1194,6 +1276,7 @@ def make_handler(cam: FakeCamera, token: str):
             self.send_json(400, {"ok": False, "error": "bad_request"})
 
         def do_POST(self):
+            global SIM_FACE_OLD   # 얼굴 세기 흉내(/sim/face-count). 아래에서 읽기 전에 선언
             if not self.authed():
                 return
             path = urllib.parse.urlsplit(self.path).path
@@ -1318,6 +1401,19 @@ def make_handler(cam: FakeCamera, token: str):
                 cam.detect(body["kind"])
                 cam.publish("status", cam.status())
                 return self.send_json(200, {"hq_recording": cam.current is not None})
+            if path == "/face-count/reset" and not SIM_FACE_OLD:
+                with cam.face.lock:
+                    cam.face.zero("user")
+                    return self.send_json(200, cam.face.status(cam.config.get("face_count_enabled") is True))
+            if path == "/sim/face-count" and isinstance(body, dict):
+                if "old" in body:
+                    SIM_FACE_OLD = bool(body["old"])
+                with cam.face.lock:
+                    if "state" in body:
+                        cam.face.forced = body["state"] if body["state"] in ("unsupported", "failed", "not_applied") else None
+                    if body.get("grow"):
+                        cam.face.tick(True, bool(body.get("night")), bool(cam.config.get("breath_roi")), int(body["grow"]))
+                return self.send_json(200, {"ok": True})
             if path == "/breath/rec/start":
                 return self.send_json(*cam.rec.start((body or {}).get("max_s") if isinstance(body, dict) else None,
                                                      cam.config.get("breath_enabled") is True))
