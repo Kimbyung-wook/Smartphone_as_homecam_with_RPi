@@ -416,3 +416,4 @@ setInterval(pollState, 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) pollState(); });   // 돌아오면 바로 맞춘다
 
 // ==== 여기까지 나누기 전 app.js 그대로 ====
+(window.homecamParts = window.homecamParts || []).push("timeline");   // 읽힘 표시(app-start.js 가 본다)

@@ -266,3 +266,4 @@ if (navigator.mediaSession && navigator.mediaSession.setActionHandler) {
 }
 nat.note();
 // ==== 여기까지 나누기 전 app.js 그대로 ====
+(window.homecamParts = window.homecamParts || []).push("grid");   // 읽힘 표시(app-start.js 가 본다)

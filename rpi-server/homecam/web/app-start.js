@@ -2,6 +2,16 @@
 // 홈캠 웹 화면 11/11: 시작.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
+// 시작 전에 앞 파일이 모두 읽혔는지 본다. 하나라도 못 읽었거나 읽다가 오류가 났으면 시작하지 않고 안내한다(theme.js homecamBootFail)
+{
+  const want = ["core", "player", "timeline", "call", "status", "audit", "settings", "view", "breath", "grid"];
+  const got = window.homecamParts || [];
+  const miss = want.filter((p) => !got.includes(p));
+  if (miss.length) {
+    if (window.homecamBootFail) window.homecamBootFail(miss);
+    throw new Error(`홈캠 화면 파일을 다 읽지 못함: ${miss.join(", ")}`);
+  }
+}
 // ==== 여기부터 나누기 전 app.js 그대로 ====
 // ---------------- 시작 ----------------
 // 첫 화면이 가장 급하다. 타임라인·상태 요청보다 먼저 보낸다.
@@ -37,3 +47,5 @@ document.addEventListener("visibilitychange", () => {
 });
 call.refreshButton();
 // ==== 여기까지 나누기 전 app.js 그대로 ====
+(window.homecamParts = window.homecamParts || []).push("start");   // 읽힘 표시(app-start.js 가 본다)
+window.homecamStarted = true;   // 시작함(theme.js 가 페이지를 다 읽은 뒤 본다)

@@ -577,3 +577,4 @@ document.addEventListener("keydown", (e) => {
   else if (k === "escape" && bigView.pseudo) bigView.exitPseudo(false);
 });
 // ==== 여기까지 나누기 전 app.js 그대로 ====
+(window.homecamParts = window.homecamParts || []).push("view");   // 읽힘 표시(app-start.js 가 본다)

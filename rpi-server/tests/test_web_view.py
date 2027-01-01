@@ -288,6 +288,26 @@ class SplitFilesTest(unittest.TestCase):
         self.assertLess(html.index('src="/theme.js"'), html.index('src="/app-core.js"'))
 
 
+class BootGuardTest(unittest.TestCase):
+    """못 읽음 안내: 파일마다 읽힘 표시를 남기고, app-start.js 는 앞 파일이 모두 읽혔는지 보고 시작한다(theme.js 가 안내)"""
+
+    def test_guard(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        names = re.findall(r'<script src="/(app-[a-z]+\.js)"></script>', html)
+        for name in names:
+            t = (WEB / name).read_text(encoding="utf-8")
+            self.assertIn(f'(window.homecamParts = window.homecamParts || []).push("{name[4:-3]}");', t.split(APP_END)[1], name)
+        start = (WEB / "app-start.js").read_text(encoding="utf-8").split(APP_BEGIN)[0]
+        want = re.search(r"const want = \[(.*?)\];", start).group(1)
+        self.assertEqual(re.findall(r'"([a-z]+)"', want), [n[4:-3] for n in names[:-1]])   # index.html 순서와 같음
+        self.assertIn("window.homecamBootFail(miss)", start)
+        self.assertIn("window.homecamStarted = true;", (WEB / "app-start.js").read_text(encoding="utf-8").split(APP_END)[1])
+        theme = (WEB / "theme.js").read_text(encoding="utf-8")
+        self.assertIn("window.homecamBootFail = fail;", theme)
+        self.assertIn('script[src="/app-core.js"], script[src="/app.js"]', theme)   # 옛 html 이 없는 /app.js 를 찾을 때도
+        self.assertNotIn("setTimeout(fail", theme)   # 시간이 아니라 load 이벤트로 판단(느린 망은 실패가 아님)
+        self.assertIn('window.addEventListener("load"', theme)
+
 
 @unittest.skipUnless(NODE, "node 가 없음")
 class FitSizeTest(unittest.TestCase):

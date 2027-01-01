@@ -360,6 +360,10 @@ nav.tabs button.on { color: var(--accent); font-weight: 600; }
 .call-controls button.hangup { background: #d23b3b; }
 
 /* 실제 적용 값 알림 팝업 */
+/* 화면 코드를 다 읽지 못함(theme.js homecamBootFail): 맨 위에 띠로 */
+.boot-fail { position: fixed; top: 0; left: 0; right: 0; z-index: 1000; display: flex; gap: 10px; align-items: center;
+  justify-content: space-between; padding: 10px 14px; background: var(--bad); color: #fff; font-size: 14px; font-weight: 600; }
+.boot-fail button { flex: none; }
 dialog.notice {
   max-width: min(92vw, 420px); border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--panel); color: var(--ink); padding: 14px 16px 6px;
