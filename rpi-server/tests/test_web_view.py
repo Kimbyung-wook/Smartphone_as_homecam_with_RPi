@@ -963,7 +963,7 @@ const run = (cases) => cases.map(([rot, size, vw, vh]) => { const e = make({ nav
 
 @unittest.skipUnless(NODE, "node 가 없음")
 class BreathTwoLineTest(unittest.TestCase):
-    """영상 위 호흡 배지 두 줄. 첫 줄: 측정 중이면 "호흡 추정 32회/분", 아니면 지난 값을 회색·작게 "(40초 전)"과 함께
+    """영상 위 호흡 배지 두 줄. 첫 줄: 측정 중이면 "호흡 추정 32.4회/분", 아니면 지난 값을 회색·작게 "(40초 전)"과 함께
     (사용자 결정 2027-01-01. 예전의 "MEASURING 이 아니면 숫자를 지운다"를 바꿈. 시점 없이 숫자만 보이는 때는 없음), 잰 값이 없으면 "— 회/분".
     둘째 줄: 상태·지난 시간("마지막 측정"은 첫 줄에 지난 값이 있으면 뺌)·"참고용"(·"시험 설정")"""
 
@@ -985,9 +985,9 @@ class BreathTwoLineTest(unittest.TestCase):
         out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([l, x]) => breathLast(l, x));",
                        [[{"bpm": 31.6, "tuned": False, "ago_ms": 40000}, 0], [{"bpm": 32, "tuned": True, "ago_ms": 59000}, 2500],
                         [{"bpm": 32, "ago_ms": 3900000}, 0], [None, 0], [{"bpm": "32", "ago_ms": 1}, 0], [{"bpm": 32}, 0]])
-        self.assertEqual(out, [{"text": "호흡 추정 32회/분 (40초 전)", "tuned": False},
-                               {"text": "호흡 추정 32회/분 (1분 전)", "tuned": True},     # 60초가 지나도 남고 화면에서 늘어남
-                               {"text": "호흡 추정 32회/분 (1시간 5분 전)", "tuned": False}, None, None, None])
+        self.assertEqual(out, [{"text": "호흡 추정 31.6회/분 (40초 전)", "tuned": False},
+                               {"text": "호흡 추정 32.0회/분 (1분 전)", "tuned": True},     # 60초가 지나도 남고 화면에서 늘어남
+                               {"text": "호흡 추정 32.0회/분 (1시간 5분 전)", "tuned": False}, None, None, None])
 
     def test_badge(self):
         s = app_src()
@@ -997,7 +997,7 @@ class BreathTwoLineTest(unittest.TestCase):
                       '<span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span>'
                       '<span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span>', html)
         for line in ('const old = c && !num ? breathLast(c.last, extra) : null;',
-                     'const rate = num ? `호흡 추정 ${Math.round(c.bpm)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
+                     'const rate = num ? `호흡 추정 ${c.bpm.toFixed(1)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
                      'const tuned = num ? c.tuned === true : !!old && old.tuned;',
                      'let main = num ? BREATH_TEXT.MEASURING : why || (c && BREATH_TEXT[c.state]) || "", left = "";',
                      'const ago = c && !num && !(old && c.since?.kind === "measured") ? breathAgo(c.since, extra) : "";',

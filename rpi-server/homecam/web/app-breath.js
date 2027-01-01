@@ -42,7 +42,7 @@ function agoText(ms) {
 // 시점은 늘 마지막 측정부터 센다(움직임으로 0이 되지 않음). 새 상태가 오지 않아도 화면에서 계속 늘어난다. 값이 틀리면 보이지 않는다
 function breathLast(l, extraMs) {
   if (!l || typeof l.bpm !== "number" || !isFinite(l.bpm) || typeof l.ago_ms !== "number" || !(l.ago_ms >= 0)) return null;
-  return { text: `호흡 추정 ${Math.round(l.bpm)}회/분 (${agoText(l.ago_ms + Math.max(0, extraMs || 0))} 전)`, tuned: l.tuned === true };
+  return { text: `호흡 추정 ${l.bpm.toFixed(1)}회/분 (${agoText(l.ago_ms + Math.max(0, extraMs || 0))} 전)`, tuned: l.tuned === true };
 }
 const BREATH_TEXT = { MEASURING: "호흡 측정 중", WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
@@ -114,7 +114,7 @@ const breathView = {
     // 첫 줄: 호흡수. 측정 중이면 지금 값, 아니면 지난 값을 회색·작게 잰 시점과 함께(화면 읽기에는 "지난 값"), 잰 값이 없으면 "— 회/분"
     const extra = performance.now() - this.at;
     const old = c && !num ? breathLast(c.last, extra) : null;
-    const rate = num ? `호흡 추정 ${Math.round(c.bpm)}회/분` : old ? old.text : "호흡 추정 — 회/분";
+    const rate = num ? `호흡 추정 ${c.bpm.toFixed(1)}회/분` : old ? old.text : "호흡 추정 — 회/분";
     // 시험 설정(breath_tune)으로 잰 숫자면 "시험 설정"을 둘째 줄에(지난 값이면 그 값을 잰 때의 것. 손님 화면도 같음). "참고용"은 늘
     const tuned = num ? c.tuned === true : !!old && old.tuned;
     // 둘째 줄: 상태(+ 준비 남은 시간) + 숫자가 없을 때 지난 시간(서버가 받은 시각 기준. 끊김이면 끊김 문구가 먼저).
