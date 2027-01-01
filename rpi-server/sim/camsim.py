@@ -39,7 +39,8 @@
 - POST /sim/auto-start {"case": "ok"|"blocked"|null, "crash": bool} 시뮬레이터 전용: 자동 시작 기록·비정상 종료 흉내
 - POST /sim/reject {"status": 403|429|null, "error"} 시뮬레이터 전용: 공기계가 RPi 를 거절하는 흉내
   (허용 IP 밖 403 ip_not_allowed, 실패 누적 429 too_many_failures). null 이면 풀림
-- POST /sim/breath {"state"?: "MEASURING"|"MOVING"|"NO_SIGNAL"|"WARMUP"|null, "bpm"?: 숫자, "pause"?: bool, "reason"?: 문자열|null}
+- POST /sim/breath {"state"?: "MEASURING"|"MOVING"|"NO_SIGNAL"|"WARMUP"|null, "bpm"?: 숫자, "pause"?: bool, "reason"?: 문자열|null,
+  "dp"?: 1|2(호흡수 자릿수. 2 = 새 앱(bpm_dp 2를 보냄), 1 = 옛 앱(bpm_dp 없이 첫째 자리)), "wobble"?: bool(호흡수를 조금씩 흔듦)}
   (WARMUP·collecting 이면 warmup_left_s 를 보냄. "warmup_s"?: 숫자 로 준비 시간을 바꾸고 처음부터)
   시뮬레이터 전용: 호흡수 추정 흉내. 설정 breath_enabled 가 켜져 있으면 SSE "breath" 를 1초마다 보낸다
   (켠 뒤 BREATH_WARMUP_S 동안 WARMUP, 그 뒤 MEASURING). state 로 상태를 고정(null 이면 풀림), pause 면 보내지 않음(끊김 흉내)
@@ -592,6 +593,8 @@ class FakeCamera:
         self.breath_force: str | None = None
         self.breath_pause = False
         self.breath_bpm = 30.0
+        self.breath_dp = 2          # 2: 새 앱(bpm_dp 2), 1: 옛 앱(bpm_dp 없음, 첫째 자리)
+        self.breath_wobble = False  # True: 호흡수를 몇 분 주기로 ±1.5 흔든다(그래프 눈 확인용, POST /sim/breath wobble)
         self.breath_reason: str | None = None   # NO_SIGNAL·WARMUP 까닭을 고정(예: too_dark, confirming)
         self.breath_move_cause: str | None = "moved"   # MOVING 을 일으킨 까닭(move_cause). None 이면 보내지 않음(옛 앱)
         self.breath_moved_at: float | None = None      # 마지막 영역 안 움직임(moved) 시각. moved_ago_ms 로 보낸다
@@ -643,7 +646,10 @@ class FakeCamera:
             tracks = {"end_ts_ms": tend, "dt_ms": 200, "idx": list(range(12)), "xy": xy}
             if self.media_offset:
                 tracks["end_media_us"] = tracks["end_media_us_hq"] = int((tend / 1000 - self.started) * 1e6)
-            ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave, vectors=vectors, tracks=tracks)
+            bpm = self.breath_bpm + (1.5 * math.sin(now / 90) + 0.3 * math.sin(now / 7) if self.breath_wobble else 0)
+            ev.update(bpm=round(bpm, self.breath_dp), confidence=0.8, wave=wave, vectors=vectors, tracks=tracks)
+            if self.breath_dp == 2:
+                ev["bpm_dp"] = 2
         elif st == "MOVING":
             ev["reason"] = self.breath_reason or "moving"   # settling: 움직인 뒤 이불이 자리 잡기를 기다림(settle 켬)
             if self.breath_move_cause:
@@ -1377,6 +1383,10 @@ def make_handler(cam: FakeCamera, token: str):
                     cam.breath_bpm = float(body["bpm"])
                 if isinstance(body.get("pause"), bool):
                     cam.breath_pause = body["pause"]
+                if body.get("dp") in (1, 2) and type(body.get("dp")) is int:
+                    cam.breath_dp = body["dp"]
+                if isinstance(body.get("wobble"), bool):
+                    cam.breath_wobble = body["wobble"]
                 if isinstance(body.get("warmup_s"), (int, float)) and 1 <= body["warmup_s"] <= 60:
                     global BREATH_WARMUP_S
                     BREATH_WARMUP_S = float(body["warmup_s"])

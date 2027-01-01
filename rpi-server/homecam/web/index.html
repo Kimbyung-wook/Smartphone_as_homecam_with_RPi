@@ -112,6 +112,16 @@
       </div>
     </div>
 
+    <details class="bs" id="bs-box">
+      <summary><h2>호흡 추정 그래프</h2><small>참고용, 의료기기 아님</small></summary>
+      <div class="bs-head"><div class="bs-spans" id="bs-spans" role="group" aria-label="기간"></div><button type="button" id="bs-clear">지우기</button></div>
+      <div class="bs-wrap"><canvas id="bs-canvas" tabindex="0" role="img" aria-label="호흡 추정 그래프"></canvas></div>
+      <p class="bs-tip" id="bs-tip" aria-live="polite"></p>
+      <p class="bs-empty" id="bs-empty" hidden></p>
+      <p class="note">참고용, 의료기기 아님 · 빈 곳은 재지 못한 시간(숨이 멈춘 것이 아님) · 2시간까지는 1초 값, 긴 기간은 묶음의 가운데값이고 옅은 세로선은 그 묶음의 최소~최대<span id="bs-legend-tuned" hidden> · 점선은 시험 설정으로 잰 값</span> · 세로 점선은 측정 조건을 바꾼 때 · 최근 7일. 전원이 갑자기 끊기면 오늘 것은 사라질 수 있음</p>
+      <p class="note warn" id="bs-msg" hidden></p>
+    </details>
+
     <details class="events" id="events-box">
       <summary><h2>이 구간의 이벤트 <span id="event-count"></span></h2><small>누르면 고화질 재생</small></summary>
       <ul id="event-list"></ul>
@@ -255,6 +265,7 @@
 <script src="/app-view.js"></script>
 <script src="/app-breath.js"></script>
 <script src="/app-breathrec.js"></script>
+<script src="/app-breathgraph.js"></script>
 <script src="/app-grid.js"></script>
 <script src="/app-start.js"></script>
 </body>

@@ -165,7 +165,7 @@ class FaceCountTest(unittest.TestCase):
         text = "\n".join(self.logs) + json.dumps(self.app.audit.recent(500))
         self.assertNotIn("face_frames", text)
         self.assertNotIn("face_count\"", text.replace("face_count_reset", "").replace("face_count_enabled", ""))
-        self.assertNotIn(str(GROW), text)
+        self.assertNotRegex(text, rf"\b{GROW}\b")   # 숫자 전체가 같을 때만(기록 시각 ms 안에 우연히 들어간 것은 아님)
         for p in self.state_dir.rglob("*"):
             if p.is_file():
                 self.assertNotIn(b"face_frames", p.read_bytes(), p)

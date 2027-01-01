@@ -50,7 +50,9 @@ API = ("/api/login", "/api/logout", "/api/logout-others", "/api/elevate", "/api/
        # 얼굴 잡힘 세기(BRE-08 1단계, 시험용, 관리자만)
        "/api/face-count", "/api/face-count/reset", "/api/face-count/", "/api/face-count/nope",
        # 관리자 시간 연장(관리자만, 본문 없음)
-       "/api/admin/extend", "/api/admin", "/api/admin/")
+       "/api/admin/extend", "/api/admin", "/api/admin/",
+       # 호흡 추정 그래프(관리자만, 메모리의 시계열)
+       "/api/breath/series", "/api/breath/series/clear", "/api/breath/series/", "/api/breath/series/nope")
 # 경로 변형(RFS-04): 표와 처리 함수는 디코딩하지 않은 경로를 본다. 변형은 표에 없는 경로가 되어야 한다
 VARIANTS = ("/api/%73tate", "/API/state", "/api/State", "/api/state;x", "/api/state%00", "/api/state%2F",
             "/api/./state", "/api/../api/state", "/api//state", "//api/state", "/api/state?role=admin",

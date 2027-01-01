@@ -1615,7 +1615,7 @@ class BreathTest(unittest.TestCase):
         # 손님: 사용자 결정(2026-12-30)으로 호흡 표시를 본다. 표시용 필드만, 키를 고정(더 늘면 실패)
         g = self.req("GET", "/api/state", headers=gck)[1]
         self.assertEqual(set(g["breath"]), {"state", "ts_ms", "age_ms", "confidence", "reason", "region", "points",
-                                            "frame", "bpm", "vectors", "wave", "since"})
+                                            "frame", "bpm", "bpm_dp", "vectors", "wave", "since"})
         self.assertEqual(g["breath"]["since"]["kind"], "measured")   # 지난 시간: 종류와 ms 만(진단 없음)
         self.assertEqual((g["breath"]["bpm"], g["breath"]["points"]), (33.0, [[0.45, 0.35]]))
         self.assertEqual(set(g["breath"]["wave"]), {"end_ts_ms", "dt_ms", "v"})
@@ -1711,17 +1711,18 @@ class BreathTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: b().get("state") == "MOVING", 3))
         self.assertFalse({"bpm", "wave", "vectors"} & set(b()))
         # 예전에는 MEASURING 이 아니면 숫자가 하나도 없어야 했다. 사용자 결정(2027-01-01)으로 마지막 숫자를 회색으로 남기므로
-        # 서버가 지난 값을 따로 last(숫자·시험 설정 여부·잰 뒤 지난 ms)로 준다. 손님도 같은 세 값만. 허브에는 없음
+        # 서버가 지난 값을 따로 last(숫자·시험 설정 여부·자릿수·잰 뒤 지난 ms)로 준다. 손님도 같은 네 값만. 허브에는 없음
         last = b()["last"]
-        self.assertEqual((set(last), last["bpm"], last["tuned"]), ({"bpm", "tuned", "ago_ms"}, 30.0, False))
+        self.assertEqual((set(last), last["bpm"], last["tuned"]), ({"bpm", "tuned", "dp", "ago_ms"}, 30.0, False))
         gl = self.req("GET", "/api/state", headers=self.login_guest())[1]["breath"]["last"]
-        self.assertEqual(set(gl), {"bpm", "tuned", "ago_ms"})
+        self.assertEqual(set(gl), {"bpm", "tuned", "dp", "ago_ms"})   # dp: 자릿수(표시용)
         self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "breath" in k or k == "last"])
-        # 측정 조건(시험 설정)을 바꾸면 지난 값을 바로 지운다. 같은 값을 다시 보내는 것은 바꾼 것이 아님
+        # 측정 조건(영역·시험 설정)을 바꿔도 지난 값은 남는다(사용자 결정 2027-01-02). 측정을 끌 때만 지운다(test_breathseries)
         self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, headers=ck)[0], 200)
         self.assertIn("last", b())
         self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": {"confirm": 2}}, headers=ck)[0], 200)
-        self.assertNotIn("last", b())
+        self.assertIn("last", b())
+        self.assertEqual(b()["last"]["bpm"], last["bpm"])
         self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": None}, headers=ck)[0], 200)
         # MOVING 의 settling(이불이 자리 잡기를 기다림)도 버리지 않고 관리자·손님에게 그대로
         self.fake.breath_reason = "settling"

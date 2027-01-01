@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 6/12: 최근 접속 기록.
+// 홈캠 웹 화면 6/13: 최근 접속 기록.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====
@@ -28,11 +28,12 @@ const AUDIT_TEXT = {
   admin_extend: "관리자 시간 30분 연장", face_count_reset: "얼굴 잡힘 세기 다시 세기",
   breath_rec_start: "점 움직임 기록 시작", breath_rec_stop: "점 움직임 기록 멈춤",
   breath_rec_download: "점 움직임 기록 내려받기", breath_rec_delete: "점 움직임 기록 지우기",
+  breath_series_clear: "호흡 그래프 지우기",
   audit_skipped: "기록 생략(하루 한도)", audit_pruned: "오래된 접속 기록 지움", admin_expired: "관리자 시간 끝남",
 };
 // 관리자 조작(보기 "관리자 조작"): 관리자 세션이 바꾸거나 명령한 일
 const AUDIT_ADMIN_OPS = new Set(["config_change", "view_change", "call_start", "call_hangup", "logout_others", "admin_extend",
-  "face_count_reset", "breath_rec_start", "breath_rec_stop", "breath_rec_download", "breath_rec_delete", "audit_download",
+  "face_count_reset", "breath_rec_start", "breath_rec_stop", "breath_rec_download", "breath_rec_delete", "breath_series_clear", "audit_download",
   "elevate_ok", "demote"]);
 // 설정 변경 기록(config_change·view_change changes)의 항목 이름과 값 모양. 모르는 항목은 영문 이름 그대로
 const AUDIT_FIELD = {

@@ -417,7 +417,7 @@ body.guest .guest-bar { display: flex; }
 body.guest .guest-opt { display: flex; }
 body.grid-on .guest-opt { display: none; }
 body.guest nav.tabs .lock-ico { display: inline-block; }
-body.guest .callbar, body.guest .timeline-wrap, body.guest .events, body.guest .pill-det,
+body.guest .callbar, body.guest .timeline-wrap, body.guest .events, body.guest .bs, body.guest .pill-det,
 body.guest #pill-call, body.guest #btn-focus { display: none !important; }
 body.grid-on .guest-bar { display: none; }
 .admin-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -461,3 +461,20 @@ details.rec select { min-height: 40px; }
 #rec-count-screen .rc-btns { display: flex; flex-direction: column; gap: 14px; width: min(88vw, 420px); margin-top: 8px; }
 #rec-count-screen button { min-height: 88px; font-size: 26px; background: #0d0d0d; color: #8a7e72; border: 1px solid #2a2622; border-radius: 14px; }
 #rec-count-screen button:focus-visible, #rec-count-screen input:focus-visible { outline: 2px solid #5a5048; outline-offset: 2px; }
+
+/* 호흡 추정 그래프(관리자만). 초록·경고 색을 쓰지 않는다 */
+.bs { padding: 4px 16px 8px; }
+.bs > summary { cursor: pointer; display: list-item; }
+.bs > summary h2 { display: inline; font-size: 14px; color: var(--muted); font-weight: 600; margin: 10px 0 6px; }
+.bs > summary small { color: var(--muted); font-size: 12px; margin-left: 8px; }
+.bs > summary:focus-visible, #bs-canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bs-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 8px 0 6px; flex-wrap: wrap; }
+.bs-spans { display: flex; gap: 6px; flex-wrap: wrap; }
+.bs-spans button, #bs-clear { min-height: 32px; padding: 4px 8px; font-size: 13px; }
+.bs-spans button[aria-pressed="true"] { border-color: var(--ink); font-weight: 700; }
+.bs-wrap { width: 100%; overflow: hidden; }
+#bs-canvas { display: block; touch-action: pan-y; }
+.bs-tip { min-height: 1.4em; margin: 4px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.bs-empty { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.bs .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+.bs .note.warn { color: var(--bad); font-weight: 600; }

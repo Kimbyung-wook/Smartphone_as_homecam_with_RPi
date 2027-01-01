@@ -1,5 +1,5 @@
 "use strict";
-// 홈캠 웹 화면 9/12: 호흡수 추정.
+// 홈캠 웹 화면 9/13: 호흡수 추정.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // ==== 여기부터 나누기 전 app.js 그대로 ====
@@ -40,9 +40,12 @@ function agoText(ms) {
 }
 // 지난 호흡수(서버 breath.last, 사용자 결정 2027-01-01): 측정 중이 아닐 때 마지막으로 잰 숫자를 회색으로, 잰 시점을 꼭 붙여서.
 // 시점은 늘 마지막 측정부터 센다(움직임으로 0이 되지 않음). 새 상태가 오지 않아도 화면에서 계속 늘어난다. 값이 틀리면 보이지 않는다
+// 호흡수 글자: 서버가 준 자릿수(1·2)까지. 없거나 다른 값(옛 앱)은 첫째 자리(없는 정밀도를 지어내지 않게)
+const bpmDp = (dp) => (dp === 2 ? 2 : 1);
+const bpmText = (bpm, dp) => bpm.toFixed(bpmDp(dp));
 function breathLast(l, extraMs) {
   if (!l || typeof l.bpm !== "number" || !isFinite(l.bpm) || typeof l.ago_ms !== "number" || !(l.ago_ms >= 0)) return null;
-  return { text: `호흡 추정 ${l.bpm.toFixed(1)}회/분 (${agoText(l.ago_ms + Math.max(0, extraMs || 0))} 전)`, tuned: l.tuned === true };
+  return { text: `호흡 추정 ${bpmText(l.bpm, l.dp)}회/분 (${agoText(l.ago_ms + Math.max(0, extraMs || 0))} 전)`, tuned: l.tuned === true };
 }
 const BREATH_TEXT = { MEASURING: "호흡 측정 중", WARMUP: "호흡 측정 준비 중", MOVING: "호흡 측정 멈춤(움직임)", NO_SIGNAL: "호흡 측정 불가, 직접 확인",
                       OFFLINE: "호흡 연결 끊김, 직접 확인" };
@@ -114,7 +117,7 @@ const breathView = {
     // 첫 줄: 호흡수. 측정 중이면 지금 값, 아니면 지난 값을 회색·작게 잰 시점과 함께(화면 읽기에는 "지난 값"), 잰 값이 없으면 "— 회/분"
     const extra = performance.now() - this.at;
     const old = c && !num ? breathLast(c.last, extra) : null;
-    const rate = num ? `호흡 추정 ${c.bpm.toFixed(1)}회/분` : old ? old.text : "호흡 추정 — 회/분";
+    const rate = num ? `호흡 추정 ${bpmText(c.bpm, c.bpm_dp)}회/분` : old ? old.text : "호흡 추정 — 회/분";
     // 시험 설정(breath_tune)으로 잰 숫자면 "시험 설정"을 둘째 줄에(지난 값이면 그 값을 잰 때의 것. 손님 화면도 같음). "참고용"은 늘
     const tuned = num ? c.tuned === true : !!old && old.tuned;
     // 둘째 줄: 상태(+ 준비 남은 시간) + 숫자가 없을 때 지난 시간(서버가 받은 시각 기준. 끊김이면 끊김 문구가 먼저).

@@ -54,14 +54,14 @@ IMPORTANT = frozenset({
     "demote", "admin_extend", "audit_download", "hub_call_enable", "call_allow_off", "call_start", "call_hangup",
     "ota_published", "ota_offered", "ota_approved", "ota_apk_sent", "ota_failed", "ota_installed",
     "cam_connected", "cam_disconnected", "cam_crash", "cam_auto_start", "face_count_reset",
-    "breath_rec_start", "breath_rec_stop", "breath_rec_download", "breath_rec_delete", "audit_pruned",
+    "breath_rec_start", "breath_rec_stop", "breath_rec_download", "breath_rec_delete", "breath_series_clear", "audit_pruned",
 })
 CHANGE_EVENTS = frozenset({"config_change", "view_change"})   # 성공(result 200)일 때만 중요
 # 관리자 변경 몫을 쓰는 사건: 관리자 세션(role admin)이 성공한 것. elevate_ok 는 관리자 암호를 맞힌 것이라 역할과 상관없이
 ADMIN_OPS = frozenset({
     "demote", "elevate_session_revoked", "admin_extend", "logout_others", "audit_download", "config_change",
     "view_change", "call_start", "face_count_reset", "breath_rec_start", "breath_rec_stop", "breath_rec_download",
-    "breath_rec_delete",
+    "breath_rec_delete", "breath_series_clear",
 })
 
 

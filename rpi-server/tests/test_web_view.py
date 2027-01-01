@@ -19,7 +19,7 @@ WEB = Path(__file__).resolve().parent.parent / "homecam" / "web"
 APP_BEGIN = "// ==== 여기부터 나누기 전 app.js 그대로 ===="
 APP_END = "// ==== 여기까지 나누기 전 app.js 그대로 ===="
 # 나눈 뒤 새로 더한 화면 파일. 나누기 전 app.js 에서 옮긴 코드가 없으므로 위 표시를 두지 않는다
-NEW_APP_FILES = {"app-breathrec.js"}
+NEW_APP_FILES = {"app-breathrec.js", "app-breathgraph.js"}
 NODE = shutil.which("node")
 ROTS = (0, 90, 180, 270)
 FLIPS = ((False, False), (True, False), (False, True), (True, True))
@@ -969,7 +969,8 @@ class BreathTwoLineTest(unittest.TestCase):
 
     def fns(self):
         s = app_src()
-        return "".join(re.search(rf"^function {n}\(.*?^\}}\n", s, re.S | re.M).group(0) for n in ("breathAgo", "agoText", "breathLast"))
+        return (re.search(r"^const bpmDp = .*?\n^const bpmText = .*?\n", s, re.S | re.M).group(0)
+                + "".join(re.search(rf"^function {n}\(.*?^\}}\n", s, re.S | re.M).group(0) for n in ("breathAgo", "agoText", "breathLast")))
 
     def test_ago(self):
         out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([s, x]) => breathAgo(s, x));",
@@ -984,10 +985,22 @@ class BreathTwoLineTest(unittest.TestCase):
     def test_last(self):
         out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([l, x]) => breathLast(l, x));",
                        [[{"bpm": 31.6, "tuned": False, "ago_ms": 40000}, 0], [{"bpm": 32, "tuned": True, "ago_ms": 59000}, 2500],
-                        [{"bpm": 32, "ago_ms": 3900000}, 0], [None, 0], [{"bpm": "32", "ago_ms": 1}, 0], [{"bpm": 32}, 0]])
+                        [{"bpm": 32, "ago_ms": 3900000}, 0], [None, 0], [{"bpm": "32", "ago_ms": 1}, 0], [{"bpm": 32}, 0],
+                        [{"bpm": 34.75, "dp": 2, "ago_ms": 10000}, 0], [{"bpm": 34.7, "dp": 1, "ago_ms": 10000}, 0],
+                        [{"bpm": 34.7, "dp": 3, "ago_ms": 10000}, 0], [{"bpm": 34.7, "dp": "2", "ago_ms": 10000}, 0]])
         self.assertEqual(out, [{"text": "호흡 추정 31.6회/분 (40초 전)", "tuned": False},
                                {"text": "호흡 추정 32.0회/분 (1분 전)", "tuned": True},     # 60초가 지나도 남고 화면에서 늘어남
-                               {"text": "호흡 추정 32.0회/분 (1시간 5분 전)", "tuned": False}, None, None, None])
+                               {"text": "호흡 추정 32.0회/분 (1시간 5분 전)", "tuned": False}, None, None, None,
+                               {"text": "호흡 추정 34.75회/분 (10초 전)", "tuned": False},   # 새 앱: 둘째 자리
+                               {"text": "호흡 추정 34.7회/분 (10초 전)", "tuned": False},    # 옛 앱: 34.70 으로 지어내지 않음
+                               {"text": "호흡 추정 34.7회/분 (10초 전)", "tuned": False},
+                               {"text": "호흡 추정 34.7회/분 (10초 전)", "tuned": False}])
+
+    def test_now_text(self):
+        """측정 중 숫자도 서버의 자릿수(bpm_dp)대로. 옛 앱(bpm_dp 없음)은 첫째 자리"""
+        out = run_node(self.fns() + "\nconst run = (cases) => cases.map(([b, d]) => bpmText(b, d));",
+                       [[34.75, 2], [34.7, 1], [34.7, None], [35, 2], [199.99, 2]])
+        self.assertEqual(out, ["34.75", "34.7", "34.7", "35.00", "199.99"])
 
     def test_badge(self):
         s = app_src()
@@ -997,7 +1010,7 @@ class BreathTwoLineTest(unittest.TestCase):
                       '<span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span>'
                       '<span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span>', html)
         for line in ('const old = c && !num ? breathLast(c.last, extra) : null;',
-                     'const rate = num ? `호흡 추정 ${c.bpm.toFixed(1)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
+                     'const rate = num ? `호흡 추정 ${bpmText(c.bpm, c.bpm_dp)}회/분` : old ? old.text : "호흡 추정 — 회/분";',
                      'const tuned = num ? c.tuned === true : !!old && old.tuned;',
                      'let main = num ? BREATH_TEXT.MEASURING : why || (c && BREATH_TEXT[c.state]) || "", left = "";',
                      'const ago = c && !num && !(old && c.since?.kind === "measured") ? breathAgo(c.since, extra) : "";',
@@ -1014,6 +1027,61 @@ class BreathTwoLineTest(unittest.TestCase):
         self.assertIn(': c && c.state === "MOVING" && c.reason === "settling" ? BREATH_SETTLING : null;', s)
         for bad in ("확인됨", "정상", "안전"):
             self.assertNotIn(bad, re.search(r"^function breathAgo.*?^const BREATH_NO_SIGNAL = .*?;\n", s, re.S | re.M).group(0))
+
+
+@unittest.skipUnless(NODE, "node 가 없음")
+class BreathGraphTest(unittest.TestCase):
+    """호흡 추정 그래프(관리자만): 30초 넘게 빈 곳·경계·시험 설정에서 선을 끊는다. 점 글자는 자릿수대로.
+    참고용·빈 곳 안내·다시 켜면 사라짐을 늘 적고, 정상 범위·경고·초록은 없다"""
+
+    def src(self):
+        s = (WEB / "app-breathgraph.js").read_text(encoding="utf-8")
+        cut = s.index("const breathGraph = {")
+        return ("const pad = (n) => String(n).padStart(2, '0');"
+                "function fmtTime(ms, withSec = true) { const d = new Date(ms); return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${withSec ? ':' + pad(d.getUTCSeconds()) : ''}`; }"
+                "function fmtDay() { return '오늘'; }\n" + s[s.index("const BS_SPANS"):cut])
+
+    def test_segments(self):
+        P = lambda t, v=30, tu=0, dp=1: [t * 1000, v, v - 1, v + 1, 10, dp, tu]
+        pts = [P(0), P(10), P(20), P(60), P(70), P(110), P(120, tu=1), P(130, tu=1), P(140), "x", [1, 2]]
+        out = run_node(self.src() + "\nconst run = ([p, m]) => bsSegments(p, m, 10).map((s) => s.map((q) => q[0] / 1000));",
+                       [pts, [65000]])
+        # 빈 묶음 3개(30초) 이상이면 끊음(20→60, 70→110). 경계(65초)가 묶음 60 안에 있어 그 앞에서 끊음. 시험 설정 바뀜에서 끊음
+        self.assertEqual(out, [[0, 10, 20], [60], [70], [110], [120, 130], [140]])
+        same = run_node(self.src() + "\nconst run = ([p, m]) => bsSegments(p, m, 10).map((s) => s.length);",
+                        [[P(50), P(60), P(60)], [65000]])
+        self.assertEqual(same, [1, 1, 1])                                        # 경계로 닫힌 같은 시작 시각 묶음은 잇지 않음
+        out = run_node(self.src() + "\nconst run = ([p, m]) => bsSegments(p, m, 10).map((s) => s.length);",
+                       [[P(0), P(40), P(70)], []])
+        self.assertEqual(out, [1, 2])                                            # 빈 30초(묶음 3개)는 끊고, 빈 20초는 잇는다
+        one = run_node(self.src() + "\nconst run = ([p, s]) => bsSegments(p, [], s).map((x) => x.length);",
+                       [[P(0), P(1), P(2), P(31), P(63)], 1])
+        self.assertEqual(one, [4, 1])                                             # 1초 값: 28초 빈 것(2→31)은 잇고 31초(31→63)는 끊음
+        agg = run_node(self.src() + "\nconst run = ([p, s]) => bsSegments(p, [], s).map((x) => x.length);",
+                       [[P(0), P(900), P(2700)], 900])
+        self.assertEqual(agg, [2, 1])                                            # 묶은 기간: 빈 묶음 하나라도 있으면 끊음
+
+    def test_text_and_range(self):
+        out = run_node(self.src() + "\nconst run = (cs) => [bsPointText(cs[0]), bsPointText(cs[1]), bsYRange(cs.slice(0, 2)), bsYRange([]), bsPointText(cs[2])];",
+                       [[0, 34.75, 34.5, 35.02, 9, 2, 0], [10000, 34.7, 34.1, 35.3, 10, 1, 1], [11000, 34.5, 34.5, 34.5, 1, 2, 0]])
+        self.assertEqual(out[4], "오늘 00:00:11 · 호흡 추정 34.50회/분")               # 1초 값: 범위 없이
+        self.assertEqual(out[0], "오늘 00:00:00 · 호흡 추정 34.75회/분 (34.50~35.02, 9번 잼)")
+        self.assertEqual(out[1], "오늘 00:00:10 · 호흡 추정 34.7회/분 (34.1~35.3, 10번 잼) · 시험 설정")   # 옛 앱: 첫째 자리
+        self.assertEqual((out[2], out[3]), ([30, 40], [20, 40]))
+
+    def test_page(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        css = (WEB / "style.css").read_text(encoding="utf-8")
+        js = (WEB / "app-breathgraph.js").read_text(encoding="utf-8")
+        box = html[html.index('<details class="bs" id="bs-box">'):html.index("</details>", html.index('id="bs-box"'))]
+        for t in ("참고용, 의료기기 아님", "빈 곳은 재지 못한 시간(숨이 멈춘 것이 아님)", "최근 7일. 전원이 갑자기 끊기면 오늘 것은 사라질 수 있음"):
+            self.assertIn(t, box)
+        self.assertIn("body.guest .bs,", css)                                    # 손님에게 숨김(경로도 403)
+        self.assertNotIn("innerHTML", js)
+        for bad in ("정상", "안전", "확인됨", "경고", "green", "#0f0", "--accent)", "Notification", "Audio", "vibrate"):
+            self.assertNotIn(bad, js + box, bad)
+        self.assertIn("const BS_POLL_MS = 10000;", js)
+        self.assertIn('"breathgraph"', (WEB / "app-start.js").read_text(encoding="utf-8"))
 
 
 @unittest.skipUnless(NODE, "node 가 없음")

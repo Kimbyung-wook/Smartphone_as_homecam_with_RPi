@@ -86,6 +86,8 @@ ROUTES = (
     # 얼굴 잡힘 세기(BRE-08 1단계, 시험용). 관리자만. 값은 RPi 상태에 두지 않고 그때그때 읽는다(handlers/facecount.py)
     R("GET",    "/api/face-count",        ADMIN, "face_count_get"),
     R("POST",   "/api/face-count/reset",  ADMIN, "face_count_reset"),
+    R("GET",    "/api/breath/series",     ADMIN, "breath_series_get"),     # 호흡 그래프(오늘 RAM + 지난 6일 SD)
+    R("POST",   "/api/breath/series/clear", ADMIN, "breath_series_clear"),
 )
 del R
 

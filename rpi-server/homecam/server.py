@@ -39,6 +39,7 @@ from .state import CamState, State, call_accepts
 from . import routes
 from .handlers.breathrec import BreathRecMixin
 from .handlers.facecount import FaceCountMixin
+from .handlers.breathseries import BreathSeriesMixin
 from .handlers.auth import ADMIN_S, ADMIN_SESSION_FAILS, COOKIE, AuthMixin  # noqa: F401 (밖에서 server.X 로 쓰던 이름)
 from .handlers.hub import (HUB_NONCE, HUB_NONCE_KEEP, HUB_NONCE_TTL_S, HUB_SIG_VERSION, HUB_TAG,  # noqa: F401
                            HUB_WAIT_MAX_S, HUB_WAITERS_MAX, HubMixin, HubNonces, HubRejects, HubSeen)
@@ -189,6 +190,11 @@ class App:
                               label="" if i == 0 else f"({conf.id})")
             u.events.on_connect = u.ota.on_connect
             u.events.on_status = u.on_status
+            # 호흡 그래프 값: 오늘 RAM, 지난 날 <state_dir>/breath/<공기계>/<날짜>.bin(0700·0600). 켤 때 오늘 파일을 읽어 이어 간다
+            series = u.state.camera.breath.series
+            series.label = "" if i == 0 else f"({conf.id})"
+            series.trusted = ntp_synced   # 시계가 NTP 로 맞춰지기 전(False)에는 날짜로 지우지 않음. 알 수 없으면(None) 지움
+            series.attach(sd / "breath" / conf.id if sd else None)   # conf.id 는 설정에서 [a-z0-9_-] 로 검사됨
             self.units[conf.id] = u
         self.primary = next(iter(self.units.values()))
         self.rtsp = None   # RTSP 서버(ST-04). __main__ 이 [rtsp] enabled 일 때 넣는다
@@ -256,6 +262,18 @@ class App:
             if u.base_url:
                 u.events.start()
         threading.Thread(target=self._tick_loop, name="call-timer", daemon=True).start()
+        threading.Thread(target=self._breath_loop, name="breath-store", daemon=True).start()
+
+    def _breath_loop(self):
+        # 호흡 그래프: 날짜가 바뀌면 끝난 날을 SD 에 쓰고, 7일 밖 날짜 파일을 지운다(roll 이 1분 간격을 봄).
+        # 값 받기·조회·허용 시간 확인과 따로 돌아 SD 가 느리거나 가득 차도 그쪽이 멈추지 않는다
+        while True:
+            time.sleep(30)
+            for u in self.units.values():
+                try:
+                    u.state.camera.breath.series.roll()
+                except Exception as e:
+                    log.warning("호흡 그래프 정리 중 오류: %s", type(e).__name__)
 
     def _tick_loop(self):
         # 허용 시간이 끝나면 꺼짐을 공기계에 알린다(늦어도 0.5초)
@@ -280,6 +298,17 @@ class App:
 
     def stop(self):
         self.state.hub_stop()
+        self.save_breath()
+
+    def save_breath(self):
+        """정상 종료: 공기계마다 오늘 호흡 그래프 값을 SD 에 쓴다. 실패·오류가 있어도 종료는 이어 간다(값은 로그에 넣지 않음)"""
+        t0 = time.monotonic()
+        for u in self.units.values():
+            try:
+                u.state.camera.breath.series.save_all()
+            except Exception as e:
+                log.warning("종료 때 호흡 그래프 저장 중 오류: %s", type(e).__name__)
+        log.info("호흡 그래프 종료 저장 %.2f초", time.monotonic() - t0)
         self.audit.write("server_stop", version=self.version.get("version"))
         self.audit.close()
 
@@ -372,7 +401,7 @@ def ntp_synced() -> bool | None:
     return (d / "synchronized").exists()
 
 
-class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BreathRecMixin, FaceCountMixin,
+class Handler(HubMixin, AuthMixin, StatusMixin, SettingsMixin, MediaMixin, BreathRecMixin, FaceCountMixin, BreathSeriesMixin,
               BaseHTTPRequestHandler):
     """요청 처리. 연결·본문·응답 도우미와 문(허브·웹 API)은 여기, 경로별 처리 함수는 handlers/ 믹스인,
     누가 어느 경로를 쓰는지는 routes.ROUTES 표"""

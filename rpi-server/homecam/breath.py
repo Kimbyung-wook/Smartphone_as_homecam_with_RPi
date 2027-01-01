@@ -11,14 +11,22 @@
   바꿔 둔다. 필드가 없거나(옛 앱) 틀리거나 null 이면 지난 움직임은 없다. 끔(OFF), RPi·앱 다시 시작(uptime_s 가 줄어듦)이면 지운다
 - 지난 호흡수(last, 사용자 결정 2027-01-01): MEASURING 이 아닐 때 마지막으로 잰 숫자와 잰 뒤 지난 시간(ago_ms, 늘 마지막 측정부터)을
   화면에 회색으로 남기도록 같이 준다. 앱 메시지 규칙은 그대로(MEASURING 이 아니면 앱은 숫자를 보내지 않음). 메모리에만 둔다.
-  바로 지우는 때: 끔(OFF), 측정 영역·줌·렌즈·시험 설정·측정 켜고 끔을 바꿈(forget_bpm), 줌·렌즈가 공기계 상태에서 바뀜,
-  연결 끊김(5초 넘게 새 값 없음, OFFLINE), RPi·앱 다시 시작
+  바로 지우는 때: 끔(OFF, 또는 설정에서 측정을 끔), 연결 끊김(5초 넘게 새 값 없음, OFFLINE), RPi·앱 다시 시작.
+  측정 영역·줌·렌즈·시험 설정을 바꿔도 지우지 않는다(사용자 결정 2027-01-02: 바꿔도 이전 값이 사라지는 것은 아님).
+  바꾸기 직전 조건으로 잰 값이 늦게 와도 그 값과 받은 시각(잰 시각과 1초 안팎)·시험 설정 여부를 그대로 둔다
+- 자릿수(bpm_dp): 앱이 호흡 메시지에 bpm_dp(정수 1 또는 2)를 보내면 그 자리까지 둔다. 없거나 다른 값이면 1(옛 앱).
+  옛 앱의 첫째 자리 값을 "34.70"처럼 없는 정밀도로 보이지 않게, 화면은 이 자릿수로 그린다
+- 호흡 그래프 값(series, breathstore.BreathStore, 사용자 결정 2027-01-02): MEASURING 숫자를 1초 값 그대로 최근 7일.
+  오늘은 RAM, 지난 6일은 SD 의 날짜별 파일(정상 종료 때 오늘 것도 씀). 관리자 경로로만 나가고 로그·감사·허브·손님·/api/state 에는 없음.
+  측정을 꺼도 남는다(관리자 지우기로 지움). 측정 영역·줌·렌즈·시험 설정을 바꾸거나 앱이 다시 시작하면 그 시각에 경계만 남긴다
 """
 from __future__ import annotations
 
 import math
 import threading
 import time
+
+from .breathstore import BreathStore
 
 STATES = ("WARMUP", "MEASURING", "MOVING", "NO_SIGNAL", "OFF")
 STALE_S = 5.0          # 이만큼 새 값이 없으면 OFFLINE
@@ -31,6 +39,7 @@ MAX_MOVED_AGO_MS = 30 * 24 * 3600 * 1000   # moved_ago_ms 상한(30일). 넘으�
 MOVE_CAUSES = ("moved", "common", "few_points", "detector", "lost")   # MOVING 을 일으킨 까닭(IFC-05 breath_diag.moving_by 와 같은 이름)
 MAX_TRACK_N = 30       # 점 하나의 표본 수(앱: 16 = 3초, 0.2초 간격). 넉넉히 30까지 받는다
 RECT_EPS = 1e-3        # 앱이 좌표를 소수 4자리로 반올림해 x+w 가 1을 조금 넘을 수 있음
+BPM_DPS = (1, 2)       # 앱이 보낼 수 있는 호흡수 자릿수(bpm_dp). 그 밖·없음은 1
 
 
 def _num(v, lo: float, hi: float) -> bool:
@@ -162,7 +171,9 @@ def validate(obj) -> dict | None:
             if not all(isinstance(m, int) and not isinstance(m, bool) and 0 <= m < 10 ** 15 for m in media.values()):
                 return None
             wave = {"end_ts_ms": end, "dt_ms": dt, "v": v, **media}
-        out.update(bpm=round(float(bpm), 1), vectors=vectors, wave=wave)
+        dp = obj.get("bpm_dp")
+        dp = dp if type(dp) is int and dp in BPM_DPS else 1   # 없거나 다른 값(옛 앱)은 첫째 자리
+        out.update(bpm=round(float(bpm), dp), bpm_dp=dp, vectors=vectors, wave=wave)
         # tracks: MEASURING 에서만(다른 상태면 뺌). 틀리면 이 필드만 버린다
         if obj.get("tracks") is not None:
             tracks = _tracks(obj.get("tracks"), len(points))
@@ -174,7 +185,7 @@ def validate(obj) -> dict | None:
 # 손님에게 주는 호흡 필드(사용자 결정 2026-12-30: 손님도 영상 위 호흡 표시를 봄). 화면 표시에 쓰는 검사된 값만.
 # 진단(breath_diag)·처리 부담·설정값은 공기계 상태(camera)에 있어 여기 오지 않는다. 새 필드는 일부러 넣지 않으면 손님에게 가지 않는다
 GUEST_KEYS = ("state", "ts_ms", "age_ms", "confidence", "reason", "region", "points", "frame",
-              "warmup_left_s", "bpm", "vectors", "wave", "roi", "watch", "tracks", "tuned", "since", "last")
+              "warmup_left_s", "bpm", "bpm_dp", "vectors", "wave", "roi", "watch", "tracks", "tuned", "since", "last")
 GUEST_WAVE_KEYS = ("end_ts_ms", "dt_ms", "v", "end_media_us", "end_media_us_hq")
 GUEST_TRACK_KEYS = ("end_ts_ms", "dt_ms", "idx", "xy", "end_media_us", "end_media_us_hq")
 
@@ -202,20 +213,18 @@ def guest_view_rect(v) -> dict | None:
 class BreathLink:
     """공기계 한 대의 최신 호흡 값. 앱이 이 기능을 한 번도 보내지 않았으면(옛 앱·꺼짐) 없음(None)."""
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, wall=time.time):
         self.clock = clock
         self.lock = threading.Lock()
+        self.series = BreathStore(None, wall)   # 관리자 그래프 값(오늘 RAM + 지난 날 SD). 폴더는 App 이 붙인다. 자기 잠금을 쓴다
         self.last: dict | None = None
         self.at: float | None = None
         self.dropped = 0   # 형식이 틀려 통째로 버린 이벤트 수(BRS-03, 관리자 상태 탭). 값은 남기지 않는다
         self.measured_at: float | None = None   # 마지막으로 숫자(MEASURING)를 받은 RPi 시각(monotonic)
         self.moved_at: float | None = None      # 마지막 영역 안 움직임의 RPi 시각(앱 moved_ago_ms 로 환산)
         self.uptime: int | None = None          # 공기계 앱이 켜진 뒤 지난 초(IFC-05 uptime_s). 줄면 앱이 다시 시작함
-        self.last_bpm: tuple[float, bool] | None = None   # 마지막으로 잰 (숫자, 시험 설정 여부). 잰 때는 measured_at
-        self.lens: tuple | None = None          # 공기계 상태의 (lens_id, zoom). 바뀌면 지난 호흡수를 지운다
-        # 조건을 바꿔 지운 뒤에는 MEASURING 이 아닌 상태를 한 번 받을 때까지 숫자를 남기지 않는다
-        # (바꾸기 전 조건으로 잰 MEASURING 이 늦게 와서 지운 숫자가 되살아나지 않게)
-        self.hold_bpm = False
+        self.last_bpm: tuple[float, bool, int] | None = None   # 마지막으로 잰 (숫자, 시험 설정 여부, 자릿수). 잰 때는 measured_at
+        self.lens: tuple | None = None          # 공기계 상태의 (lens_id, zoom). 바뀌면 그래프에 경계만 남긴다
 
     def reject(self):
         with self.lock:
@@ -236,40 +245,46 @@ class BreathLink:
             self.last, self.at = v, now
             if v["state"] == "MEASURING":
                 self.measured_at = now
-                if not self.hold_bpm and isinstance(v.get("bpm"), (int, float)) and not isinstance(v.get("bpm"), bool):
-                    self.last_bpm = (v["bpm"], v.get("tuned") is True)
-            else:
-                self.hold_bpm = False   # 바뀐 조건으로 다시 시작함(WARMUP 등)
+                if isinstance(v.get("bpm"), (int, float)) and not isinstance(v.get("bpm"), bool):
+                    self.last_bpm = (v["bpm"], v.get("tuned") is True, v.get("bpm_dp", 1))
+                    self.series.add(v["bpm"], v.get("bpm_dp", 1), v.get("tuned") is True)
             if v["state"] != "OFF":   # 받을 때마다 RPi 시계로 바꿈. 필드가 없거나 null 이면 지난 움직임 없음
                 ma = v.get("moved_ago_ms")
                 self.moved_at = None if ma is None else now - ma / 1000
             else:
                 self.measured_at = self.moved_at = None
-                self.last_bpm = None
+                self.last_bpm = None   # 측정을 꺼도 그래프 값은 7일 동안 남는다(사용자 결정 2027-01-02)
         return True
 
-    def forget_bpm(self):
-        """측정 조건이 바뀜(영역·줌·렌즈·시험 설정·측정 켜고 끔): 지난 호흡수를 바로 지운다."""
-        with self.lock:
-            self.last_bpm, self.hold_bpm = None, True
+    def forget_bpm(self, stop: bool = False):
+        """측정 조건을 설정에서 바꿈. 측정을 끈 것(stop)이면 지난 호흡수를 바로 지운다.
+        영역·줌·렌즈·시험 설정만 바꾼 것이면 지난 호흡수는 남기고(사용자 결정 2027-01-02), 그래프에 경계만 남긴다"""
+        if stop:
+            with self.lock:
+                self.last_bpm = None
+        self.series.mark()
 
     def note_uptime(self, up):
         """공기계 상태의 uptime_s. 앞보다 줄었으면 앱이 다시 시작한 것이라 지난 시간 기록과 지난 호흡수를 지운다."""
         if isinstance(up, bool) or not isinstance(up, int) or up < 0:
             return
         with self.lock:
-            if self.uptime is not None and up < self.uptime:
+            restarted = self.uptime is not None and up < self.uptime
+            if restarted:
                 self.measured_at = self.moved_at = None
                 self.last_bpm = None
             self.uptime = up
+        if restarted:
+            self.series.mark()   # 앱이 다시 시작함: 앞뒤를 잇지 않는다
 
     def note_lens(self, lens_id, zoom):
-        """공기계 상태의 렌즈·줌. 앞과 다르면(다른 곳에서 바꿈 포함) 지난 호흡수를 지운다."""
+        """공기계 상태의 렌즈·줌. 앞과 다르면(다른 곳에서 바꿈 포함) 그래프에 경계만 남긴다(지난 호흡수는 둠)."""
         cur = (lens_id, zoom)
         with self.lock:
-            if self.lens is not None and cur != self.lens:
-                self.last_bpm, self.hold_bpm = None, True
+            changed = self.lens is not None and cur != self.lens
             self.lens = cur
+        if changed:
+            self.series.mark()
 
     def _since(self) -> dict | None:
         """{"kind": "measured"·"moved", "ago_ms"}: 둘 중 더 최근 것. 기록이 없으면 None. self.lock 안에서 부른다"""
@@ -296,7 +311,7 @@ class BreathLink:
             with self.lock:
                 lb, mt = self.last_bpm, self.measured_at
             if lb is not None and mt is not None:
-                out["last"] = {"bpm": lb[0], "tuned": lb[1], "ago_ms": max(0, int((self.clock() - mt) * 1000))}
+                out["last"] = {"bpm": lb[0], "tuned": lb[1], "dp": lb[2], "ago_ms": max(0, int((self.clock() - mt) * 1000))}
         return out
 
     def clear(self):

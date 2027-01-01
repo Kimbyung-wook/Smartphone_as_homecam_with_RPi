@@ -1,10 +1,10 @@
 "use strict";
-// 홈캠 웹 화면 12/12: 시작.
+// 홈캠 웹 화면 13/13: 시작.
 // index.html 이 app-core.js 부터 app-start.js 까지 차례로 일반 script 로 읽는다(빌드 도구 없음).
 // 위쪽 const·let·class·function 은 모든 파일이 같이 쓴다. 읽자마자 실행되는 코드는 앞 파일의 것만 쓴다
 // 시작 전에 앞 파일이 모두 읽혔는지 본다. 하나라도 못 읽었거나 읽다가 오류가 났으면 시작하지 않고 안내한다(theme.js homecamBootFail)
 {
-  const want = ["core", "player", "timeline", "call", "status", "audit", "settings", "view", "breath", "breathrec", "grid"];
+  const want = ["core", "player", "timeline", "call", "status", "audit", "settings", "view", "breath", "breathrec", "breathgraph", "grid"];
   const got = window.homecamParts || [];
   const miss = want.filter((p) => !got.includes(p));
   if (miss.length) {

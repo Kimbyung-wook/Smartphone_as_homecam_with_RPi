@@ -247,7 +247,8 @@ class LinkTest(unittest.TestCase):
 
     def test_last_bpm(self):
         """지난 호흡수(last): MEASURING 이 아닐 때 마지막 숫자·시험 설정 여부·잰 뒤 지난 ms(늘 마지막 측정부터).
-        60초가 지나도 남는다(사용자 결정). 끔·조건 바꿈·렌즈·줌·끊김·앱 다시 시작이면 바로 지운다"""
+        60초가 지나도 남는다. 끔·설정에서 측정을 끔·끊김·앱 다시 시작이면 지운다.
+        측정 영역·시험 설정·줌·렌즈를 바꿔도 남는다(사용자 결정 2027-01-02)"""
         from homecam.breath import guest_view
         clk = Clock()
         b = BreathLink(clk)
@@ -261,24 +262,23 @@ class LinkTest(unittest.TestCase):
         b.update(mv())
         clk.t += 3
         b.update(ns(moved_ago_ms=3000))
-        self.assertEqual(b.view()["last"], {"bpm": 31.4, "tuned": True, "ago_ms": 5000})   # 움직임으로 0이 되지 않음
+        self.assertEqual(b.view()["last"], {"bpm": 31.4, "tuned": True, "dp": 1, "ago_ms": 5000})   # 움직임으로 0이 되지 않음
         self.assertEqual(b.view()["since"]["kind"], "moved")
-        self.assertEqual(guest_view(b.view())["last"], {"bpm": 31.4, "tuned": True, "ago_ms": 5000})
+        self.assertEqual(guest_view(b.view())["last"], {"bpm": 31.4, "tuned": True, "dp": 1, "ago_ms": 5000})
         for _ in range(100):                                        # 60초가 지나도 남음(새 값은 계속 옴)
             clk.t += 1
             b.update(ns(moved_ago_ms=1000))
         self.assertEqual(b.view()["last"]["ago_ms"], 105000)
-        b.forget_bpm()
-        self.assertNotIn("last", b.view())                          # 조건 바꿈
-        self.assertEqual(b.view()["since"]["kind"], "moved")        # 둘째 줄 지난 시간은 그대로
-        def again():   # 지운 뒤에는 MEASURING 이 아닌 상태를 먼저 받아야 새 숫자를 남긴다(test_late_measuring_after_forget)
-            b.update(ns()); b.update(ev()); b.update(ns()); self.assertIn("last", b.view())
-        again(); b.update({"ts_ms": 5, "state": "OFF"}); b.update(ns()); self.assertNotIn("last", b.view())    # 끔
+        b.forget_bpm()                                              # 영역·시험 설정·줌 바꿈: 남음, 잰 뒤 시간도 그대로 흐름
+        b.note_lens("0", 1.0); b.note_lens("0", 2.0); b.note_lens("1", 2.0)   # 줌·렌즈가 공기계 상태에서 바뀜: 남음
+        clk.t += 1
+        b.update(ns())
+        self.assertEqual(b.view()["last"], {"bpm": 31.4, "tuned": True, "dp": 1, "ago_ms": 106000})
+        def again():
+            b.update(ev()); b.update(ns()); self.assertIn("last", b.view())
+        b.forget_bpm(stop=True); self.assertNotIn("last", b.view())                                           # 설정에서 측정을 끔
+        again(); b.update({"ts_ms": 5, "state": "OFF"}); b.update(ns()); self.assertNotIn("last", b.view())    # 끔(OFF)
         again(); b.note_uptime(50); b.note_uptime(10); self.assertNotIn("last", b.view())                     # 앱 다시 시작
-        b.note_lens("0", 1.0)
-        again(); b.note_lens("0", 1.0); self.assertIn("last", b.view())                                        # 같으면 그대로
-        b.note_lens("0", 2.0); self.assertNotIn("last", b.view())                                              # 줌
-        again(); b.note_lens("1", 2.0); self.assertNotIn("last", b.view())                                     # 렌즈
         again(); clk.t += breath.STALE_S + 1
         self.assertEqual(b.view()["state"], "OFFLINE")
         self.assertNotIn("last", b.view())
@@ -287,22 +287,52 @@ class LinkTest(unittest.TestCase):
         self.assertNotIn("last", b.view())
         again(); b.clear(); b.update(ns()); self.assertNotIn("last", b.view())
 
-    def test_late_measuring_after_forget(self):
-        """조건을 바꿔 지운 뒤(forget_bpm·note_lens) 바꾸기 전 조건으로 잰 MEASURING 이 늦게 와도 숫자를 남기지 않는다.
-        MEASURING 이 아닌 상태를 한 번 받은 뒤 새로 잰 숫자부터 남긴다"""
+    def test_late_measuring_after_change(self):
+        """조건을 바꾼 직후 옛 조건으로 잰 MEASURING 이 늦게 와도 그 값과 시험 설정 표시를 그대로 지난 값으로 둔다.
+        잰 뒤 시간은 그 값을 받은 때부터라 실제보다 새것처럼 보이지 않는다(받은 때 ≥ 잰 때, 차이는 1초 안팎)"""
         clk = Clock()
         b = BreathLink(clk)
         ws = lambda: ev(state="WARMUP", bpm=None, reason="collecting", vectors=[], wave=None)
-        for clear in (b.forget_bpm, lambda: b.note_lens("0", 2.0)):
-            b.note_lens("0", 1.0)
-            b.update(ev(bpm=40.0))
-            clear()
-            b.update(ev(bpm=41.0))                          # 늦게 온 옛 조건의 측정
+        b.update(ev(bpm=40.0, tuned=True))
+        b.forget_bpm()
+        clk.t += 0.8
+        b.update(ev(bpm=41.0, tuned=True))                  # 늦게 온 옛 조건의 측정
+        clk.t += 4
+        b.update(ws())                                      # 바뀐 조건으로 준비 중
+        v = b.view()
+        self.assertEqual(v["state"], "WARMUP")              # MEASURING 으로 보이지 않음
+        self.assertEqual(v["last"], {"bpm": 41.0, "tuned": True, "dp": 1, "ago_ms": 4000})
+        for _ in range(10):                                 # 앱은 1초마다 보냄
+            clk.t += 1
             b.update(ws())
-            self.assertNotIn("last", b.view())              # 되살아나지 않음
-            b.update(ev(bpm=33.0))                          # 바뀐 조건으로 새로 잼
-            b.update(ws())
-            self.assertEqual(b.view()["last"]["bpm"], 33.0)
+        self.assertEqual(b.view()["last"]["ago_ms"], 14000)
+        b.update(ev(bpm=33.0))                              # 바뀐 조건으로 새로 잼
+        b.update(ws())
+        self.assertEqual(b.view()["last"], {"bpm": 33.0, "tuned": False, "dp": 1, "ago_ms": 0})
+
+
+class DpTest(unittest.TestCase):
+    """호흡수 자릿수(bpm_dp): 앱이 정수 1·2를 보내면 그 자리까지, 없거나 다른 값(옛 앱)은 첫째 자리"""
+
+    def test_dp(self):
+        cases = [({"bpm_dp": 2}, 34.753, 34.75, 2), ({}, 34.753, 34.8, 1), ({"bpm_dp": 1}, 34.75, 34.8, 1),
+                 ({"bpm_dp": 3}, 34.753, 34.8, 1), ({"bpm_dp": "2"}, 34.753, 34.8, 1), ({"bpm_dp": True}, 34.753, 34.8, 1),
+                 ({"bpm_dp": 2.0}, 34.753, 34.8, 1), ({"bpm_dp": None}, 34.753, 34.8, 1)]
+        for extra, raw, want, dp in cases:
+            v = validate(ev(bpm=raw, **extra))
+            self.assertEqual((v["bpm"], v["bpm_dp"]), (want, dp), extra)
+
+    def test_last_keeps_dp_and_guest(self):
+        from homecam.breath import guest_view
+        clk = Clock()
+        b = BreathLink(clk)
+        b.update(ev(bpm=34.75, bpm_dp=2))
+        self.assertEqual(guest_view(b.view())["bpm_dp"], 2)
+        b.update(ev(state="NO_SIGNAL", bpm=None, reason="irregular", vectors=[], wave=None))
+        self.assertEqual((b.view()["last"]["bpm"], b.view()["last"]["dp"]), (34.75, 2))
+        b.update(ev(bpm=34.7))                                      # 옛 앱
+        b.update(ev(state="NO_SIGNAL", bpm=None, reason="irregular", vectors=[], wave=None))
+        self.assertEqual(b.view()["last"]["dp"], 1)
 
 
 if __name__ == "__main__":
