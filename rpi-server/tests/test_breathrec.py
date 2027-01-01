@@ -43,12 +43,15 @@ class BreathRecTest(unittest.TestCase):
                 cls.logs.append(rec.getMessage())
         cls.grab = Grab(level=logging.DEBUG)
         logging.getLogger("homecam").addHandler(cls.grab)
+        cls.old_level = logging.getLogger("homecam").level
+        logging.getLogger("homecam").setLevel(logging.DEBUG)   # 실제 서버는 INFO 도 남긴다. 기본값(WARNING)이면 새는 것을 놓친다
         cls.admin = cls.login(True)
         cls.guest = cls.login(False)
 
     @classmethod
     def tearDownClass(cls):
         logging.getLogger("homecam").removeHandler(cls.grab)
+        logging.getLogger("homecam").setLevel(cls.old_level)
         cls.app.stop()
         cls.srv.shutdown()
         cls.tmp.cleanup()
