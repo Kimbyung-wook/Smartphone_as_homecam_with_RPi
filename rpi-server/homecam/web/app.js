@@ -1854,6 +1854,13 @@ const BREATH_EVAL_NAME = {
   background_same_rhythm: "배경도 같은 리듬", unstable_features: "점 흔들림(잡음)", too_dark: "너무 어두움",
   no_reference: "흔들림 기준 부족", invalid_value: "계산 오류",
 };
+// 이어 재기(IFC-05 breath_diag.join_by)·자리 잡힘 보기(settle_by) 결과 이름(앱 BreathReport JOINS·SETTLES). 모르는 키는 영문 그대로.
+// 0.3.38 앱의 not_measuring 은 늘 0이라 빠진다
+const BREATH_JOIN_NAME = {
+  joined: "이음", short_pre: "앞부분이 짧음", repeat: "되풀이", long: "오래 움직임", common: "통째 흔들림",
+  few_points: "점이 적음", tracked: "점을 잃음", reference: "기준 어긋남", offset: "자리가 달라짐",
+};
+const BREATH_SETTLE_NAME = { joined_late: "늦게 이음", trimmed: "앞부분 버림", none: "버릴 것 없음" };
 const BREATH_RESTART_NAME = { motion: "뒤척임·흔들림", stale: "기준 영상 낡음", lost_at_start: "처음부터 놓침", few_points: "점 부족", bad_reference: "기준 화면 어긋남" };
 // 분석 출력 키우기(IFC-05 breath_hires, 관리자 시험판). 키가 없으면(옛 앱) 줄을 숨기고, null(카메라 꺼짐)은 "모름".
 // 아는 이름은 한국어로, 모양이 맞는 모르는 이름은 그대로, 그 밖의 글자·목록·dict 는 "?". 숫자는 범위를 검사한다
@@ -1908,7 +1915,7 @@ function motionNoiseText(c) {
 function breathEvalText(c) {
   const d = c.breath_diag;
   if (c.breath_enabled !== true || !d || typeof d !== "object" || Array.isArray(d)) return null;
-  if (!["step_by", "evals", "eval_by", "restart_by", "last_eval"].some((k) => k in d)) return null;   // 옛 앱
+  if (!["step_by", "evals", "eval_by", "restart_by", "last_eval", "join_by", "settle_by", "trimmed_s_max"].some((k) => k in d)) return null;   // 옛 앱
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? +v.toFixed(2) : null);
   const name = (k, names) => names[k] || (/^[a-z_]{1,32}$/.test(k) ? k : null);
   const counts = (o, names) => {
@@ -1921,6 +1928,9 @@ function breathEvalText(c) {
   const e = counts(d.eval_by, BREATH_EVAL_NAME); if (e) t.push(`결과: ${e}`);
   const st = counts(d.step_by, BREATH_EVAL_NAME); if (st) t.push(`판정 전 멈춤: ${st}`);
   const r = counts(d.restart_by, BREATH_RESTART_NAME); if (r) t.push(`다시 고름: ${r}`);
+  const jn = counts(d.join_by, BREATH_JOIN_NAME); if (jn) t.push(`이어 재기: ${jn}`);
+  const se = counts(d.settle_by, BREATH_SETTLE_NAME); if (se) t.push(`자리 잡기: ${se}`);
+  const tr = num(d.trimmed_s_max); if (tr && tr > 0) t.push(`버린 길이 최대 ${tr}초`);   // 0·숫자 아님은 숨김
   const l = d.last_eval;
   if (l && typeof l === "object" && !Array.isArray(l)) {
     const v = (k) => num(l[k]) ?? "-";
@@ -2519,6 +2529,7 @@ const TUNE = [
   { k: "bpm_min", name: "호흡수 범위(최소)", desc: "이보다 느린 결과는 숫자로 내지 않음(회/분)", step: 1 },
   { k: "bpm_max", name: "호흡수 범위(최대)", desc: "이보다 빠른 결과는 숫자로 내지 않음(회/분)", step: 1 },
   { k: "join", name: "짧은 움직임 이어 재기", desc: "잠깐 움직인 뒤 처음부터 다시 모으지 않고 앞 측정에 이어 붙임", step: null },
+  { k: "settle", name: "이불이 가라앉을 때까지 살피기", desc: "움직인 뒤 이불이 천천히 움직인 부분을 빼고 잼", step: null },
 ];
 // 빠른 선택 버튼과 spec.presets 의 이름. 값이 없으면(빈 객체 등) 버튼은 눌리지 않는다("값 준비 중")
 const TUNE_PRESETS = [["큰 숨", "big_breath"], ["작은 숨", "small_breath"]];
@@ -3489,6 +3500,8 @@ function roiRedrawText(s) {
   const r = role.admin ? s?.roi_follow?.redraw : null;
   return r ? ROI_REDRAW[r] || ROI_REDRAW.too_small : "";
 }
+// MOVING·settling(시험 설정 settle 켬): 움직인 뒤 이불이 천천히 움직이는 동안 기다림. 손님 화면도 같다
+const BREATH_SETTLING = "이불이 자리 잡기를 기다리는 중";
 const BREATH_NO_SIGNAL = { too_dark: "호흡 측정 불가(너무 어두움), 직접 확인",
                            unstable_features: "호흡 측정 불가(화면 노이즈), 직접 확인",
                            no_reference: "호흡 측정 불가(흔들림 기준 부족), 직접 확인" };
@@ -3539,7 +3552,8 @@ const breathView = {
     const num = !!c && c.state === "MEASURING" && typeof c.bpm === "number";
     $("breath-badge").hidden = !c;
     $("breath-ref").hidden = !c;   // "참고용, 의료기기 아님"은 배지가 있으면 늘
-    const why = c && c.state === "NO_SIGNAL" && Object.prototype.hasOwnProperty.call(BREATH_NO_SIGNAL, c.reason) ? BREATH_NO_SIGNAL[c.reason] : null;
+    const why = c && c.state === "NO_SIGNAL" && Object.prototype.hasOwnProperty.call(BREATH_NO_SIGNAL, c.reason) ? BREATH_NO_SIGNAL[c.reason]
+      : c && c.state === "MOVING" && c.reason === "settling" ? BREATH_SETTLING : null;
     // 첫 줄: 호흡수. 측정 중이면 지금 값, 아니면 지난 값을 회색·작게 잰 시점과 함께(화면 읽기에는 "지난 값"), 잰 값이 없으면 "— 회/분"
     const extra = performance.now() - this.at;
     const old = c && !num ? breathLast(c.last, extra) : null;

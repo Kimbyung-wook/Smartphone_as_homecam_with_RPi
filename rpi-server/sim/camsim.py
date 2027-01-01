@@ -118,9 +118,11 @@ BREATH_TUNE = {
     "ref_min_share": ("float", 0.5, 0.3, 0.7), "calm_s": ("float", 2.0, 0.5, 5.0), "confirm": ("int", 3, 1, 5),
     "bpm_min": ("int", 12, 10, 30), "bpm_max": ("int", 90, 40, 150),
     "join": ("bool", False, None, None),   # 앱 기본은 미정. 흉내는 거짓
+    "settle": ("bool", False, None, None),   # 움직인 뒤 이불이 가라앉을 때까지 살피기(spec version 3)
 }
-# 빠른 선택(앱이 정함). 흉내는 빈 객체(웹 버튼은 "값 준비 중"). POST /sim/tune-presets 로 바꿀 수 있다
-SIM_TUNE_PRESETS: dict = {}
+# 빠른 선택(앱이 정함, spec version 3). 빈 객체인 작은 숨은 웹 버튼이 "값 준비 중". POST /sim/tune-presets 로 바꿀 수 있다
+SIM_TUNE_PRESETS_DEFAULT = {"big_breath": {"move_px": 3.0}, "small_breath": {}}
+SIM_TUNE_PRESETS: dict = {k: dict(v) for k, v in SIM_TUNE_PRESETS_DEFAULT.items()}
 SIM_TUNE_OLD = False   # True: breath_tune 을 모르는 앱(설정에 키 없음, 보내면 unknown_field)
 SIM_TUNE_NO_SPEC = False   # True: breath_tune 은 알지만 spec 을 주지 않는 앱(웹은 앱 업데이트 안내)
 
@@ -130,7 +132,7 @@ def tune_spec() -> dict:
     keys = {}
     for k, (kind, d, lo, hi) in BREATH_TUNE.items():
         keys[k] = {"type": kind, "default": d} if kind == "bool" else {"type": kind, "default": d, "min": lo, "max": hi}
-    return {"version": 1, "keys": keys,
+    return {"version": 3, "keys": keys,
             "rules": ["window_min_s <= window_max_s", "bpm_min < bpm_max", "window_min_s * bpm_min / 60 >= 2"],
             "presets": {k: dict(v) for k, v in SIM_TUNE_PRESETS.items()}}
 
@@ -446,7 +448,7 @@ class FakeCamera:
                 tracks["end_media_us"] = tracks["end_media_us_hq"] = int((tend / 1000 - self.started) * 1e6)
             ev.update(bpm=self.breath_bpm, confidence=0.8, wave=wave, vectors=vectors, tracks=tracks)
         elif st == "MOVING":
-            ev["reason"] = "moving"
+            ev["reason"] = self.breath_reason or "moving"   # settling: 움직인 뒤 이불이 자리 잡기를 기다림(settle 켬)
             if self.breath_move_cause:
                 ev["move_cause"] = self.breath_move_cause   # moved(영역 안 움직임)·common(통째 흔들림) 등
             if self.breath_move_cause == "moved":
@@ -501,6 +503,11 @@ class FakeCamera:
                                 "eval_by": {"measuring": 10 if st == "MEASURING" else 0, "confirming": 0,
                                             "irregular": 0 if st == "MEASURING" else 10},
                                 "restart_by": {"motion": 3 if st == "MOVING" else 0, "stale": 0, "lost_at_start": 0, "few_points": 0},
+                                # 이어 재기(join)·자리 잡힘 보기(settle) 결과별 횟수와 버린 앞부분 최대(IFC-05, 앱 BreathReport 와 같은 키)
+                                "join_by": {"joined": 2, "short_pre": 1, "repeat": 0, "long": 1, "common": 0,
+                                            "few_points": 0, "tracked": 0, "reference": 0, "offset": 1},
+                                "settle_by": {"joined_late": 1, "trimmed": 2, "none": 0},
+                                "trimmed_s_max": 3.4,
                                 "last_eval": None if st == "MOVING" else {
                                     "reason": "measuring" if st == "MEASURING" else "irregular", "valid_points": 280,
                                     "amp_points": 120, "ratio_points": 30, "amp_max_px": 0.41, "amp_median_px": 0.05,
