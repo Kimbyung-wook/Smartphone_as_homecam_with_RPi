@@ -371,7 +371,7 @@ class ProtocolTest(ServerCase):
     def test_auth_log_rate_limited(self):
         """RTS-14: 인증 진단 로그는 주소·까닭마다 1분에 한 줄. 처음 나온 까닭은 꼭 남는다."""
         srv, _ = self.start(rtsp_cfg())
-        with self.assertLogs("homecam.rtsp", level="INFO") as cm:
+        with self.assertLogs("homecam.rtsp", level="DEBUG") as cm:   # 암호가 새지 않는지 DEBUG 까지 본다
             for _ in range(3):
                 c = self.client(srv)
                 c.send("DESCRIBE", "/cam1")
@@ -387,6 +387,7 @@ class ProtocolTest(ServerCase):
         self.assertIn("user", bad[0])
         self.assertIn("digest[", bad[0])                               # 처음 것은 모양까지 남는다
         self.assertEqual(len(wrong), 1, wrong)
+        self.assertFalse([m for m in cm.output if PW in m or "wrong-pass-999" in m])   # 맞는·틀린 암호 모두 로그에 없다
 
     def test_log_slot_bounded(self):
         srv, _ = self.start(rtsp_cfg())

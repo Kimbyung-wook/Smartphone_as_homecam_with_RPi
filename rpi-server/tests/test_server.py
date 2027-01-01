@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import sys
 import tempfile
 import threading
@@ -20,6 +21,27 @@ from homecam.server import App, make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
 import camsim  # noqa: E402
+
+
+@contextlib.contextmanager
+def all_logs(name="homecam"):
+    """DEBUG 까지 모든 로그 줄(한 줄도 없어도 됨). 값이 새지 않는지 볼 때 쓴다.
+    assertLogs(…, "WARNING")로 보면 INFO·DEBUG 로 새는 것을 놓친다"""
+    lg, out = logging.getLogger(name), []
+
+    class Grab(logging.Handler):
+        def emit(self, rec):
+            out.append(f"{rec.levelname}:{rec.name}:{rec.getMessage()}")
+            if rec.exc_info:
+                out.append(logging.Formatter().formatException(rec.exc_info))
+    h, old = Grab(logging.DEBUG), lg.level
+    lg.addHandler(h)
+    lg.setLevel(logging.DEBUG)
+    try:
+        yield out
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(old)
 
 HUB_TOKEN = "h" * 32
 CAM_TOKEN = "c" * 32
@@ -183,7 +205,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(lambda: setattr(ev, "_caps_logged", old))
         ev._caps_logged = None
         caps = dict(a)
-        with self.assertLogs("homecam.camclient", level="INFO") as logs:
+        with self.assertLogs("homecam.camclient", level="DEBUG") as logs:   # 값이 새지 않는지 DEBUG 까지 본다
             for q in (11, 22, 33):
                 ev._log_caps({"camera_caps": {**caps, "query_ms": q}})          # 조회 시간만 다름: 한 줄
             ev._log_caps({"camera_caps": None})                                 # 카메라 꺼짐: 적지 않음
@@ -357,10 +379,10 @@ class ServerTest(unittest.TestCase):
         try:
             for allow, want in ((["127.0.0.1"], (True, False)), ([], (False, True)), (["192.0.2.1"], (False, False))):
                 self.app.cfg.hub_allow = allow
-                with self.assertLogs("homecam.server", "WARNING") if any(want) else contextlib.nullcontext() as cm:
+                with all_logs() as out:
                     self.assertEqual(self.app.hub_allow_check(), want)
-                if any(want):
-                    self.assertNotIn("127.0.0.1", " ".join(cm.output))   # 일반 로그에는 주소를 쓰지 않는다
+                self.assertEqual(any(x.startswith("WARNING:") for x in out), any(want), out)
+                self.assertFalse([x for x in out if "127.0.0.1" in x or "192.0.2.1" in x])   # 일반 로그에는 주소를 쓰지 않는다(INFO·DEBUG 도)
         finally:
             self.app.cfg.hub_allow = old
 
@@ -1404,10 +1426,10 @@ class PasswordChangeAuditTest(unittest.TestCase):
     def test_mark_write_failure_warns(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "passwords.sha256").mkdir()   # 같은 이름의 폴더라 읽기·쓰기 모두 실패
-            with self.assertLogs("homecam.server", "WARNING") as cm:
+            with all_logs() as out:
                 self.start_app(d, "w1", "")
-            self.assertTrue(any("passwords.sha256" in m and "쓰지 못했습니다" in m for m in cm.output))
-            self.assertFalse(any("w1" in m for m in cm.output))
+            self.assertTrue(any(m.startswith("WARNING:") and "passwords.sha256" in m and "쓰지 못했습니다" in m for m in out))
+            self.assertFalse(any("w1" in m for m in out))   # 암호는 어느 수준의 로그에도 없다
 
 
 class BreathTest(unittest.TestCase):
@@ -1555,14 +1577,15 @@ class BreathTest(unittest.TestCase):
         old, link.update = link.update, boom
         ev._bad_kinds.discard("ZeroDivisionError")
         try:
-            with self.assertLogs("homecam.camclient", "WARNING") as cm:
+            with all_logs() as out:
                 for _ in range(3):
                     ev.handle("breath", '{"ts_ms": 1, "state": "OFF"}')
         finally:
             link.update = old
-        self.assertEqual(len(cm.output), 1)
-        self.assertIn("ZeroDivisionError", cm.output[0])
-        self.assertNotIn("값", cm.output[0])                        # 예외 내용(값)은 남기지 않는다
+        warn = [x for x in out if x.startswith("WARNING:")]
+        self.assertEqual(len(warn), 1, out)
+        self.assertIn("ZeroDivisionError", warn[0])
+        self.assertFalse([x for x in out if "값" in x], out)         # 예외 내용(값)은 어느 수준의 로그에도 남기지 않는다
 
     def test_old_app_has_no_breath(self):
         self.app.state.camera.breath.clear()
