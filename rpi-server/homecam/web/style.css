@@ -68,9 +68,9 @@ section.tab.on { display: block; }
   transform: translate(-50%, -50%) scale(var(--fx, 1), var(--fy, 1)) rotate(var(--rot, 0deg));
 }
 .rotatable.rot-side > video.rot-target { width: 100cqh; height: 100cqw; }
-/* 진짜 전체 화면: RPi가 영상 자체에 회전·반전을 넣어 보낸다(app.js nat). CSS 로는 돌리지 않는다 */
+/* 진짜 전체 화면: RPi가 영상 자체에 회전·반전을 넣어 보낸다(app-player.js nat). CSS 로는 돌리지 않는다 */
 .rotatable.nat-rot > video.rot-target { transform: translate(-50%, -50%); width: 100cqw; height: 100cqh; }
-/* 90°·270° 전체 보기: app.js canvasView 가 돌린 영상을 그려 video 위에 덮는다. 누르기는 밑의 video·틀로 간다 */
+/* 90°·270° 전체 보기: app-view.js canvasView 가 돌린 영상을 그려 video 위에 덮는다. 누르기는 밑의 video·틀로 간다 */
 .player canvas.rot-canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none;
   pointer-events: none; background: #000; }
 /* 그림자: 밑의 video 가 늘어나 그려져도 양옆 검은 띠 자리에 비치지 않게 틀 전체를 덮는다(틀 밖은 .rotatable 이 자름) */
@@ -130,7 +130,7 @@ body.pseudo-full-on { overflow: hidden; }
 .player .unmute svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .player .unmute svg[hidden] { display: none; }
 /* 동작 중 표시(영상 왼쪽 위): 실시간일 때만 점이 보인다. 색만으로 구분하지 않게 글자(녹화 중·실시간·영상 멈춤)를 같이 둔다.
-   맥박·깜빡임은 CSS 가 계속 돌리지 않고, 새 프레임이 실제로 그려질 때 app.js 가 1초에 한 번 일으킨다(liveBeat) */
+   맥박·깜빡임은 CSS 가 계속 돌리지 않고, 새 프레임이 실제로 그려질 때 app-player.js 가 1초에 한 번 일으킨다(liveBeat) */
 /* 머리줄 알약의 .dot 과 다른 이름(.beat)을 쓴다. .dot 을 건드리면 머리줄 점이 사라진다 */
 .beat { display: none; width: 8px; height: 8px; border-radius: 50%; background: #9a9a9a; margin-right: 6px; vertical-align: 0; flex: 0 0 auto; }
 .player .label.live .beat { display: inline-block; }
@@ -271,7 +271,7 @@ a.button {
 form.settings fieldset { border: 0; padding: 0; margin: 0 0 6px; }
 form.settings legend { font-size: 14px; color: var(--muted); font-weight: 600; padding: 10px 0 6px; }
 /* 설정 칸: 이름과 목록을 한 줄에. 목록은 화면 폭의 절반쯤(넓은 화면은 360px까지).
-   항목 문구는 이 폭에 들어가게 짧게 쓰고(app.js), 설명은 칸 아래 작은 글씨로 둔다 */
+   항목 문구는 이 폭에 들어가게 짧게 쓰고(app-status.js), 설명은 칸 아래 작은 글씨로 둔다 */
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .field > span:first-child, .field > label:first-child { flex: 1 1 auto; min-width: 0; }
 .field:last-child { border-bottom: 0; }
@@ -287,7 +287,7 @@ form.settings legend { font-size: 14px; color: var(--muted); font-weight: 600; p
 .field input[type=range] { width: 140px; }
 .form-actions { display: flex; gap: 8px; align-items: center; padding: 12px 16px; }
 .form-actions .note { color: var(--muted); font-size: 13px; flex: 1; }
-/* 설정 탭 버튼 줄: 아래 탭 바로 위에 붙어 있다(설정 탭에서만 보임, --nav-h 는 app.js 가 잰다) */
+/* 설정 탭 버튼 줄: 아래 탭 바로 위에 붙어 있다(설정 탭에서만 보임, --nav-h 는 app-breath.js measureTop 이 잰다) */
 .settings-bar {
   position: fixed; left: 0; right: 0; bottom: var(--nav-h, 64px); z-index: 4;
   background: var(--panel); border-top: 1px solid var(--line);

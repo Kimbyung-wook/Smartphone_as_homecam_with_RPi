@@ -1,5 +1,5 @@
 "use strict";
-// 첫 화면 진단(app.js): 로그인 화면은 로그인 전이라 서버로 보낼 수 없으므로, 이 화면의 연결 시간을
+// 첫 화면 진단(app-core.js diag): 로그인 화면은 로그인 전이라 서버로 보낼 수 없으므로, 이 화면의 연결 시간을
 // sessionStorage 에 두었다가 로그인 뒤 첫 진단에 같이 보낸다. 시각·상태만 담는다
 window.addEventListener("load", () => setTimeout(() => {
   try {
@@ -15,7 +15,7 @@ window.addEventListener("load", () => setTimeout(() => {
   } catch (_) { /* 저장할 수 없으면 생략 */ }
 }, 100));
 const loginT0 = performance.now();
-try {   // 관리자 암호가 틀려 로그아웃된 경우(app.js 가 남김). 한 번만 보인다
+try {   // 관리자 암호가 틀려 로그아웃된 경우(app-core.js 가 남김). 한 번만 보인다
   if (sessionStorage.getItem("homecam.logoutWhy") === "admin_wrong") {
     document.getElementById("err").textContent = "관리자 암호가 틀려 로그아웃되었습니다";
   }

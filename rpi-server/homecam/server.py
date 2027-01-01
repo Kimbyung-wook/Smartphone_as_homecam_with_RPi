@@ -245,7 +245,7 @@ class App:
         for p in WEB_DIR.iterdir():
             if p.is_file() and p.suffix in CONTENT_TYPES:
                 self.static[p.name] = (p.read_bytes(), CONTENT_TYPES[p.suffix])
-        # 웹 파일 묶음의 지문. 배포 전에 열어 둔 화면이 옛 app.js 를 계속 쓰지 않게, 웹이 바뀐 것을 보면 다시 읽는다
+        # 웹 파일 묶음의 지문. 배포 전에 열어 둔 화면이 옛 화면 코드(app-*.js)를 계속 쓰지 않게, 웹이 바뀐 것을 보면 다시 읽는다
         h = hashlib.sha256()
         for name in sorted(self.static):
             h.update(name.encode()); h.update(self.static[name][0])

@@ -15,6 +15,9 @@ import unittest
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "homecam" / "web"
+# 나눈 화면 코드(app-*.js)에서 나누기 전 app.js 부분을 감싼 표지 줄
+APP_BEGIN = "// ==== 여기부터 나누기 전 app.js 그대로 ===="
+APP_END = "// ==== 여기까지 나누기 전 app.js 그대로 ===="
 NODE = shutil.which("node")
 ROTS = (0, 90, 180, 270)
 FLIPS = ((False, False), (True, False), (False, True), (True, True))
@@ -33,7 +36,7 @@ def css_view(x, y, rot, fh, fv):
 
 
 def js_functions() -> str:
-    src = (WEB / "app.js").read_text(encoding="utf-8")
+    src = app_src()
     m = re.search(r"^function viewToFrame\(v\) \{.*?^\}\n.*?^function frameToView\(x, y, v\) \{.*?^\}\n",
                   src.replace("\r\n", "\n"), re.S | re.M)
     if not m:
@@ -104,7 +107,7 @@ class CssOrderTest(unittest.TestCase):
         self.assertEqual(len(flipped), 2)                                       # 실시간·녹화 재생, 통화
         for r in flipped:
             self.assertRegex(r, r"scale\(var\(--fx, 1\), var\(--fy, 1\)\) rotate\(var\(--rot, 0deg\)\)")
-        js = (WEB / "app.js").read_text(encoding="utf-8")
+        js = app_src()
         self.assertIn("`${flip === \"1,1\" ? \"\" : `scale(${flip}) `}${r ? `rotate(${r}deg)` : \"\"}`", js)   # 격자 칸: scale 이 rotate 앞
 
     def test_notes(self):
@@ -112,7 +115,7 @@ class CssOrderTest(unittest.TestCase):
         for id_ in ("flip-h", "flip-v"):
             self.assertIn(f'id="{id_}"', html)
         self.assertIn("녹화 파일과 SmartThings(RTSP) 영상은 그대로", html)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
+        js = app_src()
         self.assertIn("강하게는 어두운 곳의 색 노이즈를 줄이지만 세부가 뭉개지거나 프레임이 떨어질 수 있음", js)
 
 
@@ -121,7 +124,7 @@ class CaptureDiagTextTest(unittest.TestCase):
     """상태 탭 촬영 진단 줄: 형이 맞는 값만 쓰고, 값이 없으면 줄을 감춘다(null)."""
 
     def test_texts(self):
-        src = (WEB / "app.js").read_text(encoding="utf-8").replace("\r\n", "\n")
+        src = app_src().replace("\r\n", "\n")
         m = re.search(r"^const NOISE_MODE = .*?^function noiseText\(c\) \{.*?^\}\n", src, re.S | re.M)
         self.assertIsNotNone(m)
         cases = [
@@ -164,7 +167,7 @@ process.stdout.write(JSON.stringify(cases.map(run)));
         return json.loads(r.stdout)
 
     def src(self):
-        return (WEB / "app.js").read_text(encoding="utf-8").replace("\r\n", "\n")
+        return app_src().replace("\r\n", "\n")
 
     def test_status_and_lux_text(self):
         s = self.src()
@@ -254,7 +257,36 @@ process.stdout.write(JSON.stringify(run(cases)));
 
 
 def app_src():
-    return (WEB / "app.js").read_text(encoding="utf-8").replace("\r\n", "\n")
+    """화면 코드 전체: index.html 이 읽는 app-*.js 를 그 순서대로, 각 파일의 머리말·끝줄(나누며 더한 줄)을 빼고 이은 것.
+    나누기 전 app.js(첫 두 줄 머리말 제외)와 같다. 시험은 이 글을 정규식으로 읽는다"""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    names = re.findall(r'<script src="/(app-[a-z]+\.js)"></script>', html)
+    if not names:
+        raise AssertionError("index.html 에서 화면 코드(app-*.js)를 찾지 못함")
+    out = []
+    for name in names:
+        t = (WEB / name).read_text(encoding="utf-8").replace("\r\n", "\n")
+        a, b = t.index(APP_BEGIN + "\n") + len(APP_BEGIN) + 1, t.index(APP_END + "\n")
+        out.append(t[a:b])
+    return "".join(out)
+
+
+class SplitFilesTest(unittest.TestCase):
+    """나눈 화면 코드(app-*.js): 웹 폴더의 모든 app-*.js 를 index.html 이 읽고, 나누기 전 app.js 는 없다.
+    파일마다 "use strict"·표지 줄이 있다"""
+
+    def test_structure(self):
+        html = (WEB / "index.html").read_text(encoding="utf-8")
+        names = re.findall(r'<script src="/(app-[a-z]+\.js)"></script>', html)
+        self.assertEqual(sorted(names), sorted(p.name for p in WEB.glob("app-*.js")))
+        self.assertFalse((WEB / "app.js").exists())
+        self.assertEqual((names[0], names[-1]), ("app-core.js", "app-start.js"))
+        for name in names:
+            t = (WEB / name).read_text(encoding="utf-8")
+            self.assertTrue(t.startswith('"use strict";\n'), name)
+            self.assertEqual((t.count(APP_BEGIN), t.count(APP_END)), (1, 1), name)
+        self.assertLess(html.index('src="/theme.js"'), html.index('src="/app-core.js"'))
+
 
 
 @unittest.skipUnless(NODE, "node 가 없음")

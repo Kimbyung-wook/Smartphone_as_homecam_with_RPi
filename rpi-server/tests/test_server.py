@@ -2311,7 +2311,8 @@ class RoiFollowViewTest(unittest.TestCase):
         node = __import__("shutil").which("node")
         if not node:
             self.skipTest("node 없음")
-        src = (Path(__file__).resolve().parent.parent / "homecam" / "web" / "app.js").read_text(encoding="utf-8")
+        from tests.test_web_view import app_src   # 나눈 화면 코드(app-*.js)를 index.html 순서로 이은 것
+        src = app_src()
         import re as _re
         fn = _re.search(r"^function frameToView\(x, y, v\) \{.*?^\}\n", src, _re.S | _re.M).group(0)
         R, k = [0.3, 0.35, 0.2, 0.25], 1.5

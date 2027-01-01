@@ -42,14 +42,14 @@
         <button type="button" class="vbtn" id="btn-pause" aria-pressed="false" aria-label="실시간 영상 정지" title="실시간 영상 정지"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ico-pause" d="M9 5v14M15 5v14"/><path class="ico-play" d="M8 5l11 7-11 7z"/></svg></button>
         <button type="button" class="vbtn" id="btn-focus" aria-pressed="false" aria-label="초점 지점 고르기" title="초점 지점 고르기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
         <button type="button" class="vbtn" id="btn-cinema" aria-pressed="false" aria-label="시네마 뷰 (t)" title="시네마 뷰 (t)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/></svg></button>
-        <!-- 팝업 화면(PiP): 똑바로 나올 때만 보인다(app.js pipCtl) -->
+        <!-- 팝업 화면(PiP): 똑바로 나올 때만 보인다(app-player.js pipCtl) -->
         <button type="button" class="vbtn" id="btn-pip" aria-pressed="false" aria-label="팝업 화면" title="팝업 화면" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="1.5"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg></button>
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       </div>
       <!-- 호흡수 추정(참고용, 관리자): 고른 점·영역·오르내림 화살표를 영상 위에 그린다. 영상과 함께 돌리지 않고 좌표를 맞춰 그린다 -->
       <canvas class="breath-layer" id="breath-layer" aria-hidden="true"></canvas>
       <!-- 호흡 패널(실시간): 평소에는 버튼 하나(관리자 "호흡 설정", 손님 "호흡 표시"). 상태·숫자는 왼쪽 위 배지(#breath-badge).
-           "영역 그리기"·"영역 지우기"는 관리자일 때만 app.js 가 만든다(손님 화면에는 없음) -->
+           "영역 그리기"·"영역 지우기"는 관리자일 때만 app-breath.js 가 만든다(손님 화면에는 없음) -->
       <div class="breath-panel folded" id="breath-panel" hidden>
         <p class="breath-check" id="breath-check" hidden>표시된 점이 가슴·배에 있는지 확인하세요</p>
         <!-- 줌·렌즈를 바꿔 측정 영역을 옮기지 못했을 때(관리자만): 다시 그려 달라는 안내 -->
@@ -243,6 +243,17 @@
   <button type="button" data-tab="settings"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>설정</button>
   <button type="button" data-tab="status"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>상태</button>
 </nav>
-<script src="/app.js"></script>
+<!-- 화면 코드: 나눈 파일을 이 순서대로 읽는다(뒤 파일은 앞 파일의 것을 쓴다). 하나라도 못 읽으면 app-start.js·theme.js 가 안내한다 -->
+<script src="/app-core.js"></script>
+<script src="/app-player.js"></script>
+<script src="/app-timeline.js"></script>
+<script src="/app-call.js"></script>
+<script src="/app-status.js"></script>
+<script src="/app-audit.js"></script>
+<script src="/app-settings.js"></script>
+<script src="/app-view.js"></script>
+<script src="/app-breath.js"></script>
+<script src="/app-grid.js"></script>
+<script src="/app-start.js"></script>
 </body>
 </html>
