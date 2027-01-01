@@ -29,3 +29,6 @@ rpi-server/config.dev*.toml
 
 # graphify 자동 생성 결과
 graphify-out/
+
+# 점 움직임 기록(호흡 측정 견주기용). 사용자 PC에만 두고 쓴 뒤 지운다
+*.hcbr

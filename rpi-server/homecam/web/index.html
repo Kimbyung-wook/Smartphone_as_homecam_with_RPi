@@ -21,24 +21,55 @@
     <span class="pill pill-det" title="움직임"><span class="dot" id="dot-motion"></span>움직임</span>
     <span class="pill pill-det" title="소리"><span class="dot" id="dot-sound"></span>소리</span>
     <span class="pill pill-call" id="pill-call" title="영상통화 허용 남은 시간" hidden>통화 허용 <b id="call-left"></b></span>
+    <!-- 배터리(관리자만, 보고 있는 공기계의 cams[].battery·plugged). 영상 바로 위 상태 줄. 낮고 전원이 없으면 "낮음" 글자와 ! 표시로 눈에 띄게 -->
+    <span class="pill bat-pill" id="bat-badge" title="공기계 배터리" role="status" hidden></span>
   </div>
 </header>
 
 <main>
   <section class="tab on" id="tab-view">
     <!-- 격자 보기(공기계 여러 대): 저화질 실시간 4칸까지. 칸을 누르면 그 공기계 한 대 보기 -->
+    <!-- 격자 보기의 정지/재개: 버튼 하나로 모든 칸 -->
+    <div class="grid-bar" id="grid-bar" hidden><span class="grid-paused" id="grid-paused" hidden>영상 정지됨</span><button type="button" id="grid-pause" aria-pressed="false">모두 정지</button></div>
     <div class="grid" id="grid" hidden></div>
     <p class="grid-more" id="grid-more" hidden>격자에는 앞의 4대만 보입니다. 다른 공기계는 위에서 고르세요</p>
     <div class="player rotatable" id="player">
       <video id="video" class="rot-target" playsinline muted autoplay></video>
+      <!-- 실시간 정지 중: "실시간"·"영상 멈춤"(고장) 표시와 다른 글자와 재개 버튼. video 바로 뒤라 표시·감지 배지·버튼은 그 위에 보인다 -->
+      <div class="paused" id="paused" hidden><p>영상 정지됨</p><button type="button" class="primary" id="paused-resume">재개</button></div>
       <div class="vbtns">
+        <!-- 실시간 영상 정지/재개(이 화면만): 정지하면 영상 받기를 끊는다(RPi 부하). 새로 고침하면 재생으로 시작 -->
+        <button type="button" class="vbtn" id="btn-pause" aria-pressed="false" aria-label="실시간 영상 정지" title="실시간 영상 정지"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ico-pause" d="M9 5v14M15 5v14"/><path class="ico-play" d="M8 5l11 7-11 7z"/></svg></button>
         <button type="button" class="vbtn" id="btn-focus" aria-pressed="false" aria-label="초점 지점 고르기" title="초점 지점 고르기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
         <button type="button" class="vbtn" id="btn-cinema" aria-pressed="false" aria-label="시네마 뷰 (t)" title="시네마 뷰 (t)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="1.5"/></svg></button>
+        <!-- 팝업 화면(PiP): 똑바로 나올 때만 보인다(app-player.js pipCtl) -->
+        <button type="button" class="vbtn" id="btn-pip" aria-pressed="false" aria-label="팝업 화면" title="팝업 화면" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="1.5"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg></button>
         <button type="button" class="vbtn" id="btn-full" aria-pressed="false" aria-label="전체 보기 (f, 영상 두 번 누르기)" title="전체 보기 (f, 영상 두 번 누르기)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+      </div>
+      <!-- 호흡수 추정(참고용, 관리자): 고른 점·영역·오르내림 화살표를 영상 위에 그린다. 영상과 함께 돌리지 않고 좌표를 맞춰 그린다 -->
+      <canvas class="breath-layer" id="breath-layer" aria-hidden="true"></canvas>
+      <!-- 호흡 패널(실시간): 평소에는 버튼 하나(관리자 "호흡 설정", 손님 "호흡 표시"). 상태·숫자는 왼쪽 위 배지(#breath-badge).
+           "영역 그리기"·"영역 지우기"는 관리자일 때만 app-breath.js 가 만든다(손님 화면에는 없음) -->
+      <div class="breath-panel folded" id="breath-panel" hidden>
+        <p class="breath-check" id="breath-check" hidden>표시된 점이 가슴·배에 있는지 확인하세요</p>
+        <!-- 줌·렌즈를 바꿔 측정 영역을 옮기지 못했을 때(관리자만): 다시 그려 달라는 안내 -->
+        <p class="breath-redraw" id="breath-redraw" role="status" hidden></p>
+        <div class="breath-body">
+          <div class="breath-wave-row" id="breath-wave-row" hidden><canvas id="breath-wave" width="120" height="26" aria-hidden="true"></canvas><span>오르내림(확대 표시)</span></div>
+          <div class="breath-btns">
+            <button type="button" id="breath-show" aria-pressed="true">점 표시</button>
+          </div>
+        </div>
+        <button type="button" class="breath-fold" id="breath-fold" aria-expanded="false">호흡 설정</button>
       </div>
       <div class="label live wait" id="label" role="status"><span class="beat" aria-hidden="true"></span><span id="label-text">실시간</span><span id="label-clock" aria-hidden="true"></span></div>
       <!-- 감지 배지: 보고 있는 공기계가 감지 중일 때만(실시간, 관리자). 왼쪽 위 표시 밑 -->
-      <div class="det-badges" id="det-badges" aria-live="polite" hidden><span class="det-badge motion" id="det-motion" hidden>움직임</span><span class="det-badge sound" id="det-sound" hidden>소리</span></div>
+      <!-- 호흡 배지: 감지 배지 아래 줄(겹치지 않게 한 묶음으로 쌓음). 첫 줄 호흡수(측정 중이 아니면 지난 값을 회색으로 잰 시점과 함께,
+           잰 값이 없으면 "— 회/분"), 둘째 줄 상태·지난 시간·"참고용"(·"시험 설정"). "참고용, 의료기기 아님"을 늘 같이 -->
+      <div class="tl-badges">
+        <div class="det-badges" id="det-badges" aria-live="polite" hidden><span class="det-badge motion" id="det-motion" hidden>움직임</span><span class="det-badge sound" id="det-sound" hidden>소리</span></div>
+        <div class="breath-badge" id="breath-badge" hidden><span class="breath-rate" id="breath-rate"><span class="sr-only" id="breath-rate-sr"></span><span id="breath-rate-text"></span></span><span class="breath-line"><span id="breath-text" role="status" aria-live="polite"></span><span id="breath-left" aria-hidden="true"></span><span id="breath-ago" aria-hidden="true"></span><span id="breath-note"></span></span><span class="breath-ref" id="breath-ref" hidden>참고용, 의료기기 아님</span></div>
+      </div>
       <div class="focus-hint" id="focus-hint" hidden></div>
       <div class="focus-mark" id="focus-mark" hidden></div>
       <div class="msg" id="msg">연결 중…</div>
@@ -57,6 +88,12 @@
       <svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
       <span id="guest-bar-text">녹화·영상통화·설정·상태는 관리자 암호가 필요합니다</span>
       <button type="button" id="guest-bar-btn">관리자로</button>
+    </div>
+
+    <!-- 손님일 때만: 진짜 전체 화면 끄기(이 기기에만 저장, 서버 설정은 그대로). 관리자는 설정 탭의 같은 칸 -->
+    <div class="guest-opt" id="guest-opt">
+      <label><input type="checkbox" id="real-full-guest"> 진짜 전체 화면</label>
+      <span>이 기기에만 적용됩니다. 전체 화면이 까맣게 나오거나 늘어나면 끄세요. <span class="real-full-note" role="status"></span></span>
     </div>
 
     <div class="timeline-wrap">
@@ -104,6 +141,11 @@
         <input type="checkbox" id="flip-v">
       </div>
       <p class="rot-status" role="status"><span id="rotation-auto"></span> <span id="rotation-note"></span></p>
+      <div class="field">
+        <label for="real-full">진짜 전체 화면</label>
+        <input type="checkbox" id="real-full">
+      </div>
+      <p class="note">이 기기에만 적용됩니다. 돌린 영상(90°·270°)도 주소 표시줄 없는 전체 화면으로 보고, 팝업 화면으로 넘길 수 있습니다. 전체 화면이 까맣게 나오거나 늘어나면 끄세요. <span class="real-full-note" id="real-full-note" role="status"></span></p>
       <p class="note">고르는 즉시 저장되고 모든 스마트폰에 같이 적용됩니다(아래 저장 버튼은 쓰지 않음). 자동은 공기계 자세를 보고 똑바로 돌립니다. 공기계가 바닥에 눕혀져 자세를 알 수 없으면 직전 각도를 유지합니다. 맞지 않으면 각도를 직접 고르세요.</p>
       <p class="note">반전은 돌린 뒤 보이는 화면을 기준으로 좌우·상하를 뒤집습니다. 회전과 반전은 화면 표시만 바꾸며, 녹화 파일과 SmartThings(RTSP) 영상은 그대로입니다.</p>
       <div class="field">
@@ -201,6 +243,18 @@
   <button type="button" data-tab="settings"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>설정</button>
   <button type="button" data-tab="status"><svg class="lock-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>상태</button>
 </nav>
-<script src="/app.js"></script>
+<!-- 화면 코드: 나눈 파일을 이 순서대로 읽는다(뒤 파일은 앞 파일의 것을 쓴다). 하나라도 못 읽으면 app-start.js·theme.js 가 안내한다 -->
+<script src="/app-core.js"></script>
+<script src="/app-player.js"></script>
+<script src="/app-timeline.js"></script>
+<script src="/app-call.js"></script>
+<script src="/app-status.js"></script>
+<script src="/app-audit.js"></script>
+<script src="/app-settings.js"></script>
+<script src="/app-view.js"></script>
+<script src="/app-breath.js"></script>
+<script src="/app-breathrec.js"></script>
+<script src="/app-grid.js"></script>
+<script src="/app-start.js"></script>
 </body>
 </html>

@@ -32,6 +32,8 @@ class LiveHub(
 
     override val mime: String get() = writer.mime
     override val init: ByteArray get() = fragmenter.initSegment
+    /** 이 실시간 스트림의 tfdt 0에 해당하는 영상 pts(µs, IFC-02 호흡 `wave.end_media_us`) */
+    val originPtsUs: Long? get() = fragmenter.originPtsUs
 
     fun onPacket(p: Packet) {
         // 시청자가 없으면 조각을 만들지 않는다(CPU 절약). 새 시청자는 키프레임부터 받는다(붙을 때 요청한 키프레임).

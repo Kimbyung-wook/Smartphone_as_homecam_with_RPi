@@ -157,7 +157,7 @@ class LensProbe(private val context: Context) {
             CameraPipeline(
                 context = context, cfg = cfg, withHq = true,
                 hqSink = {}, lqSink = {}, audioSink = {}, pcmTap = { _, _, _ -> },
-                onFrame = {}, onError = { err = it }, cameraId = c.cameraId, withAudio = false,
+                onFrame = {}, onError = { err = it }, cameraId = c.cameraId, withAudio = false, probeCaps = false,
             )
         } catch (e: Exception) {
             Log.i(TAG, "lens ${c.cameraId}: create failed ${e.javaClass.simpleName}")

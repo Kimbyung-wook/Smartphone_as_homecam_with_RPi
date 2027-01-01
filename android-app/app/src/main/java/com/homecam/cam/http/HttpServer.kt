@@ -43,6 +43,10 @@ sealed class Response(val status: Int, val headers: Map<String, String>) {
     class FileBody(val file: File, val contentType: String, headers: Map<String, String> = emptyMap()) :
         Response(200, headers)
 
+    /** 길이를 아는 스트림(점 움직임 기록 내려받기). `Content-Length`를 붙여 [writer]가 그만큼 쓴다. */
+    class Sized(val contentType: String, val length: Long, headers: Map<String, String> = emptyMap(), val writer: (OutputStream) -> Unit) :
+        Response(200, headers)
+
     /** 끝을 모르는 스트림(실시간 영상, SSE). chunked로 보낸다. [writer]가 끝나면 연결을 닫는다. */
     class Stream(val contentType: String, headers: Map<String, String> = emptyMap(), val writer: (OutputStream) -> Unit) :
         Response(200, headers)
@@ -218,6 +222,15 @@ class HttpServer(
                 out.flush()
             }
             is Response.FileBody -> writeFile(out, resp, req)
+            is Response.Sized -> {
+                head(out, 200, resp.headers + mapOf(
+                    "Content-Type" to resp.contentType,
+                    "Content-Length" to resp.length.toString(),
+                    "Cache-Control" to "no-store",
+                ))
+                if (req?.method != "HEAD") resp.writer(out)
+                out.flush()
+            }
             is Response.Stream -> {
                 head(out, 200, resp.headers + mapOf(
                     "Content-Type" to resp.contentType,

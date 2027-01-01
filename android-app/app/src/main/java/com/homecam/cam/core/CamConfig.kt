@@ -1,5 +1,6 @@
 package com.homecam.cam.core
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -69,6 +70,15 @@ data class CamConfig(
     val callAccept: Boolean = true,
     // 동작 유지(CAM-08)
     val thermalGuard: Boolean = true,
+    /**
+     * 호흡수 추정(시험판, 참고용·의료기기 아님). 기본 꺼짐. 꺼져 있으면 분석도, 손떨림 보정 변경도 하지 않는다.
+     * 켜면 손떨림 보정(영상·광학)을 지원하는 렌즈에서 끈다. 바꿔도 촬영을 다시 시작하지 않는다
+     */
+    val breathEnabled: Boolean = false,
+    /** 호흡을 찾을 범위 [x, y, w, h](분석 영상 기준 0~1, 회전 전). null이면 화면 전체 */
+    val breathRoi: List<Double>? = null,
+    /** 호흡 측정 시험 값([BreathTune]). 바꾼 키만. null이면 모두 기본값 */
+    val breathTune: Map<String, Double>? = null,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("version", version)
@@ -91,6 +101,9 @@ data class CamConfig(
         put("record_audio", recordAudio)
         put("call_accept", callAccept)
         put("thermal_guard", thermalGuard)
+        put("breath_enabled", breathEnabled)
+        put("breath_roi", breathRoi?.let { JSONArray(it) } ?: JSONObject.NULL)
+        put("breath_tune", BreathTune.toJson(breathTune))
     }
 
     /** 초점 설정이 바뀌었는지(파이프라인은 그대로, 반복 요청만 다시 건다) */
@@ -109,6 +122,21 @@ data class CamConfig(
     val minFreeBytes: Long get() = (minFreeGb * GB).toLong()
 
     fun zoneMask(): BooleanArray = BooleanArray(ZONE_COLS * ZONE_ROWS) { motionZones[it] == '1' }
+
+    /**
+     * 호흡용 움직임 판정의 구역: [breathRoi]에 조금이라도 겹치는 칸. 영역이 없으면 화면 전체.
+     * 감지 이벤트에 쓰는 [motionZones]와는 관계없다
+     */
+    fun breathZoneMask(): BooleanArray {
+        val r = breathRoi ?: return BooleanArray(ZONE_COLS * ZONE_ROWS) { true }
+        return BooleanArray(ZONE_COLS * ZONE_ROWS) { i ->
+            val c = i % ZONE_COLS
+            val row = i / ZONE_COLS
+            val x0 = c.toDouble() / ZONE_COLS; val x1 = (c + 1).toDouble() / ZONE_COLS
+            val y0 = row.toDouble() / ZONE_ROWS; val y1 = (row + 1).toDouble() / ZONE_ROWS
+            r[0] < x1 && r[0] + r[2] > x0 && r[1] < y1 && r[1] + r[3] > y0
+        }
+    }
 
     companion object {
         const val ZONE_COLS = 8
@@ -161,6 +189,12 @@ data class CamConfig(
                     "record_audio" -> c.copy(recordAudio = patch.bool(key))
                     "call_accept" -> c.copy(callAccept = patch.bool(key))
                     "thermal_guard" -> c.copy(thermalGuard = patch.bool(key))
+                    "breath_enabled" -> c.copy(breathEnabled = patch.bool(key))
+                    "breath_roi" -> c.copy(breathRoi = patch.roi(key))
+                    // 객체 전체를 바꾼다(키별로 합치지 않음)
+                    "breath_tune" -> c.copy(breathTune = BreathTune.parse(patch.opt(key)))
+                    // GET 응답에만 있는 읽기 전용 값
+                    "breath_tune_spec" -> throw ConfigException("bad_tune:breath_tune_spec")
                     "version" -> c // 저장된 파일에서 읽을 때만 쓴다(fromJson)
                     else -> throw ConfigException("unknown_field:$key")
                 }
@@ -179,6 +213,8 @@ data class CamConfig(
             val known = CamConfig().toJson().keys().asSequence().toSet()
             val clean = JSONObject()
             for (k in json.keys()) if (k in known) clean.put(k, json.get(k))
+            // 앱이 바뀌어 저장된 시험 값이 지금 범위를 벗어나면 시험 값만 버린다(설정 전체를 잃지 않게)
+            if (clean.has("breath_tune")) try { BreathTune.parse(clean.opt("breath_tune")) } catch (e: ConfigException) { clean.remove("breath_tune") }
             return merge(CamConfig(), clean).copy(version = json.optInt("version", 0))
         }
 
@@ -219,6 +255,19 @@ data class CamConfig(
 
         private fun JSONObject.bool(key: String): Boolean =
             opt(key) as? Boolean ?: throw ConfigException("not_boolean:$key")
+
+        /** null 또는 [x, y, w, h]. 0~1 안이고 너비·높이는 0.05 이상 */
+        private fun JSONObject.roi(key: String): List<Double>? {
+            val v = opt(key)
+            if (v == null || v == JSONObject.NULL) return null
+            val a = v as? JSONArray ?: throw ConfigException("bad_roi:$key")
+            if (a.length() != 4) throw ConfigException("bad_roi:$key")
+            val d = (0 until 4).map { (a.opt(it) as? Number)?.toDouble() ?: throw ConfigException("bad_roi:$key") }
+            if (d.any { it.isNaN() || it < 0 || it > 1 } || d[2] < 0.05 || d[3] < 0.05 || d[0] + d[2] > 1 + 1e-9 || d[1] + d[3] > 1 + 1e-9) {
+                throw ConfigException("bad_roi:$key")
+            }
+            return d
+        }
 
         private fun JSONObject.zones(key: String): String {
             val s = opt(key) as? String ?: throw ConfigException("not_string:$key")

@@ -9,9 +9,12 @@ import hashlib
 import json
 import logging
 import math
+import re
 import threading
 import time
 from collections import deque
+
+from .breath import BreathLink
 
 log = logging.getLogger(__name__)
 
@@ -64,8 +67,10 @@ class CameraLink:
         self.last_seen: float | None = None
         self.info: dict = {}
         self.on_up = None   # 끊김·모름 → 연결로 바뀔 때 부른다(허브 기다리기를 깨움). State 가 넣는다
+        self.breath = BreathLink(clock)   # 호흡수 추정 최신 값(메모리만, 관리자 웹에만)
 
     def seen(self):
+        """공기계 소식을 받음. State.lock 밖에서만 부른다(on_up 이 State.lock 을 잡으므로, 안에서 부르면 멈춘다. LPS-03)"""
         now = self.clock()
         was = self.last_seen is not None and now - self.last_seen <= self.offline_after_s
         self.last_seen = now
@@ -82,6 +87,9 @@ class CameraLink:
 
     def update(self, status: dict):
         self.info = {k: status.get(k) for k in CAMERA_INFO_KEYS if k in status} or self.info
+        self.breath.note_uptime(status.get("uptime_s"))   # 앱이 다시 시작하면 호흡 지난 시간 기록을 지운다
+        if "lens_id" in status or "zoom" in status:   # 렌즈·줌이 바뀌면 지난 호흡수를 지운다(공기계에서 바꾼 것 포함)
+            self.breath.note_lens(status.get("lens_id"), status.get("zoom"))
 
     def ok(self) -> bool | None:
         now = self.clock()
@@ -89,6 +97,16 @@ class CameraLink:
             # 막 켜진 뒤 한 주기 동안은 아직 모른다(null). 그 뒤에도 소식이 없으면 false.
             return None if now - self.started < self.offline_after_s else False
         return now - self.last_seen <= self.offline_after_s
+
+    def battery(self) -> tuple[int | None, bool | None]:
+        """지금의 배터리 잔량(0~100)과 전원 연결 여부. 연결이 끊겼거나(옛 값을 지금 값처럼 보내지 않음),
+        앱이 잔량을 모르거나(-1) 범위를 벗어나면 둘 다 None. 허브(rtsp.cams[])와 관리자 웹(cams[])이 같이 쓴다"""
+        if self.ok() is not True:
+            return None, None
+        pct, plugged = self.info.get("battery_pct"), self.info.get("plugged")
+        if type(pct) is not int or not 0 <= pct <= 100:
+            return None, None
+        return pct, plugged if type(plugged) is bool else None
 
 
 # 공기계 GET /status 와 SSE status 의 필드(안드로이드 앱 담당 제안안)
@@ -117,6 +135,11 @@ CAMERA_INFO_KEYS = (
     "focus_mode", "focus_x", "focus_y", "focus_modes", "focus_state", "focus_distance_dpt",
     # 지점 초점의 AF 방식(once/video/picture)과 초점 진단(af_mode, af_trigger_ms 등, 카메라가 꺼져 있으면 null)
     "focus_af", "focus_diag", "record_audio",
+    # 호흡수 추정 처리 부담(앱 담당과 맞춤, 켜져 있을 때만): 프레임 하나 평균·최대 ms, 넣은 프레임/초, 넘긴 프레임 수,
+    # 분석 영상(0~1)이 저화질·고화질 영상 안의 어느 사각형인지 {"lq":[x,y,w,h], "hq":[...]}.
+    # 이 가운데 breath_view 만 손님에게도 간다(점을 영상 위에 맞춰 그리는 데 필요, server.GUEST_CAMERA_KEYS)
+    "breath_enabled", "breath_state", "breath_ms_avg", "breath_ms_max", "breath_busy_pct",
+    "breath_frames", "breath_skipped", "breath_skipped_total", "breath_stabilization_off", "breath_diag", "breath_view", "stream_fov",
     # 노이즈 제거(IFC-07 noise_mode): 실제로 쓰는 값 auto/off/high, 지금 렌즈가 지원하는 값 목록. 없으면(옛 앱) 웹에 칸을 숨긴다
     "noise_mode", "noise_modes",
     # 촬영 진단(마지막 프레임): noise_reduction(카메라가 실제로 쓴 방식)·exposure_ms·iso. 카메라가 꺼져 있으면 null.
@@ -137,7 +160,112 @@ CAMERA_INFO_KEYS = (
     "call_accept",
     # 공기계 기종(앱 0.3.12부터, 예: "Note8"). 없으면(옛 앱) 웹에 줄을 숨긴다. 화면 이름은 RPi 설정의 name 을 쓴다
     "device_model",
+    # 카메라 능력 진단(앱 다음 판, 지금 렌즈): 하드웨어 수준, 처리 스트림 수, 4:3 YUV 크기와 넷째 스트림 가능 여부.
+    # 관리자 상태에만(손님 GUEST_CAMERA_KEYS·허브 응답에 없음). 로그에는 caps_summary 로 고른 값만(camclient)
+    "camera_caps",
+    # 분석 출력 키우기(IFC-05 breath_hires, 관리자 시험판)의 상태, 지금 분석 출력 크기, 움직임 감지 평상시 수준.
+    # 관리자 상태에만(손님·허브에 없음). 로그에는 hires_summary·noise_summary 로 고른 값만(camclient)
+    "breath_hires", "analysis_size", "motion_noise",
 )
+
+
+# ---- 카메라 능력(camera_caps) 로그 한 줄 ----
+CAPS_LEVELS = {"legacy", "limited", "full", "level_3", "external", "unknown"}
+CAPS_YUV_MAX = 10   # 로그에 적는 4:3 YUV 크기 수(넘으면 개수만)
+
+
+def _caps_int(v, hi: int) -> int | None:
+    return v if type(v) is int and 0 <= v <= hi else None
+
+
+def _caps_bool(v) -> str:
+    return "예" if v is True else "아니오" if v is False else "모름"
+
+
+# ---- 분석 출력 키우기(breath_hires)·움직임 감지 평상시 수준(motion_noise) 로그 한 줄 ----
+HIRES_STATES = {"off", "standby", "active", "scaled", "fallback"}
+_NAME = re.compile(r"[a-z_]{1,32}")
+
+
+def _name(v) -> str:
+    """아는 모양(영문 소문자·_ 32자 이하)의 이름만 그대로, 아니면 "?". 글자가 아니면(목록·dict) 비교하지 않는다"""
+    return v if isinstance(v, str) and _NAME.fullmatch(v) else "?"
+
+
+def _num(v, hi: float, nd: int = 1) -> str | None:
+    """참거짓이 아닌 유한한 숫자이고 0~hi 이면 소수 nd 자리 글자, 아니면 None"""
+    # 범위 비교만으로 nan·inf 도 걸러진다. math.isfinite 는 아주 큰 정수에서 OverflowError 를 낸다
+    if type(v) not in (int, float) or not 0 <= v <= hi:
+        return None
+    return f"{round(float(v), nd):g}" if nd else str(int(v))
+
+
+def _size(v) -> str | None:
+    if isinstance(v, list) and len(v) == 2 and all(type(x) is int and 0 < x <= 100000 for x in v):
+        return f"{v[0]}x{v[1]}"
+    return None
+
+
+def hires_summary(h, analysis_size=None) -> str | None:
+    """breath_hires 를 로그 한 줄로: 상태·까닭·큰 출력 크기·지금 분석 크기만(검증한 값). 매번 바뀌는 fps·시간·장 수는 넣지 않아
+    같은 상태면 같은 줄이 된다. dict 가 아니면(null = 카메라 꺼짐, 옛 앱) None"""
+    if not isinstance(h, dict):
+        return None
+    st = h.get("state")
+    parts = [f"상태 {st if isinstance(st, str) and st in HIRES_STATES else _name(st)}"]
+    if h.get("reason") is not None:
+        parts.append(f"까닭 {_name(h.get('reason'))}")
+    if h.get("size") is not None:
+        parts.append(f"크기 {_size(h.get('size')) or '?'}")
+    if analysis_size is not None:
+        parts.append(f"분석 {_size(analysis_size) or '?'}")
+    return " · ".join(parts)
+
+
+def noise_summary(m) -> str | None:
+    """motion_noise 를 로그 한 줄로(검증한 숫자만). dict 가 아니면 None"""
+    if not isinstance(m, dict):
+        return None
+    src = m.get("source")
+    q = lambda k, hi, nd=2: _num(m.get(k), hi, nd) or "?"
+    return (f"출처 {src if src in ('camera', 'scaled') else '?'} · {q('frames', 100000, 0)}장 · 칸 차이 평균 {q('cell_diff_avg', 255)}"
+            f" · 95% {q('cell_diff_p95', 255)} · 바뀐 칸 {q('level_avg', 100)}%")
+
+
+def caps_summary(caps) -> str | None:
+    """camera_caps 를 로그 한 줄로. 정해진 키만, 숫자·참거짓·아는 이름으로 검증한다(공기계 글자는 그대로 적지 않음).
+    매번 달라질 수 있는 query_ms 는 넣지 않아 같은 능력이면 같은 줄이 된다. dict 가 아니면(null 포함) None"""
+    if not isinstance(caps, dict):
+        return None
+    lv = caps.get("hardware_level")
+    level = lv if isinstance(lv, str) and (lv in CAPS_LEVELS or re.fullmatch(r"[0-9]{1,4}", lv)) else "?"   # 글자가 아니면(목록 등) 비교하지 않는다
+
+    def size(v):
+        if isinstance(v, list) and len(v) == 2 and all(_caps_int(x, 100000) for x in v):
+            return f"{v[0]}x{v[1]}"
+        return None
+    mps = _caps_int(caps.get("max_proc_streams"), 64)
+    parts = [f"수준 {level}", f"처리 스트림 {mps if mps is not None else '모름'}",
+             f"분석 {size(caps.get('analysis_size')) or '모름'}", f"셋 구성 {_caps_bool(caps.get('three_streams'))}"]
+    yuv = caps.get("yuv_4_3")
+    if isinstance(yuv, list):
+        items = []
+        for y in yuv[:CAPS_YUV_MAX]:
+            sz = size(y.get("size")) if isinstance(y, dict) else None
+            if not sz:
+                items.append("?")
+                continue
+            ms = y.get("min_frame_ms")
+            ms = f"{float(ms):.1f}ms" if type(ms) in (int, float) and 0 < ms < 100000 else "?ms"
+            items.append(f"{sz}({ms}, 30fps {_caps_bool(y.get('fps30'))}, 넷째 {_caps_bool(y.get('four_streams'))})")
+        more = f" 외 {len(yuv) - CAPS_YUV_MAX}개" if len(yuv) > CAPS_YUV_MAX else ""
+        parts.append(f"4:3 YUV {len(yuv)}개: {', '.join(items) or '없음'}{more}")
+    else:
+        parts.append("4:3 YUV 모름")
+    err = caps.get("error")
+    if err is not None:
+        parts.append(f"조회 실패 {err if isinstance(err, str) and re.fullmatch(r'[A-Za-z0-9_.$]{1,64}', err) else '?'}")
+    return " · ".join(parts)
 
 
 def call_accepts(link: CameraLink) -> bool:
@@ -222,9 +350,12 @@ class State:
 
     # ---- 허브 기다리기(바뀔 때까지 기다렸다 답하기) ----
     def _hub_rev(self, now: float) -> str:
-        """바뀜 판단 값의 지문(16자 hex). call_allow_remaining_s 는 매초 바뀌므로 넣지 않는다"""
+        """바뀜 판단 값의 지문(16자 hex). call_allow_remaining_s 는 매초 바뀌므로 넣지 않는다.
+        공기계마다의 연결(rtsp.cams[].online)도 넣는다: 한 대가 이미 끊긴 채 다른 한 대가 끊기면 합친 camera_ok 는
+        그대로 false 라 그것만으로는 조회가 깨지지 않는다. 배터리(battery·plugged)는 넣지 않는다"""
         m, s = self.det["motion"], self.det["sound"]
-        v = [m.active(now), m.seq, s.active(now), s.seq, self._call_on(now), self._camera_ok()]
+        v = [m.active(now), m.seq, s.active(now), s.seq, self._call_on(now), self._camera_ok(),
+             [x.ok() for x in [self.camera, *self.extra_links]]]
         return hashlib.sha256(json.dumps(v).encode()).hexdigest()[:16]
 
     def _next_change(self, now: float) -> float:

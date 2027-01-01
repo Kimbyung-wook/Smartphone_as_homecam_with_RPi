@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-from .state import call_accepts
+from .state import call_accepts, caps_summary, hires_summary, noise_summary
 
 log = logging.getLogger(__name__)
 
@@ -187,6 +187,9 @@ class CameraEvents:
         # 자동 시작·비정상 종료 기록을 감사 로그에 한 번씩 남기기 위해 마지막으로 남긴 시각(RPi 를 다시 켜면 한 번 더 남음)
         self._seen_auto_start: int | None = None
         self._seen_crash: int | None = None
+        self._caps_logged: str | None = None   # 마지막으로 로그에 적은 카메라 능력 줄(같으면 다시 적지 않음)
+        self._hires_logged: str | None = None  # 마지막으로 적은 분석 출력 키우기 줄
+        self._noise_next = 0.0                 # 움직임 감지 평상시 수준을 다음에 적을 때(monotonic)
         self.on_connect = None   # 연결될 때마다(앱 업데이트 제안을 다시 보내기 위해)
         self.on_status = None    # 공기계 상태가 들어올 때마다(info dict)
         # 상태 반영 순서: 상태를 덮을 때마다 번호를 올린다(이벤트 스트림 status, 배경 읽기 둘 다). 배경 읽기는 요청 전 번호를
@@ -195,6 +198,7 @@ class CameraEvents:
         self._st_lock = threading.Lock()
         self._st_gen = 0
         self.thread = threading.Thread(target=self._run, name="camera-events", daemon=True)
+        self._bad_kinds: set[str] = set()   # 버린 이벤트의 예외 종류(로그를 한 번만 남김)
 
     @property
     def _audit(self):
@@ -316,11 +320,40 @@ class CameraEvents:
 
     def _status_changed(self):
         self._audit_app_records(self.state.camera.info)
+        self._log_caps(self.state.camera.info)
+        self._log_hires(self.state.camera.info)
         if self.on_status:
             try:
                 self.on_status(dict(self.state.camera.info))
             except Exception:
                 log.exception("공기계 상태 처리 실패")
+
+    def _log_caps(self, info: dict):
+        """카메라 능력(IFC-05 camera_caps)이 처음 오거나 바뀌면 INFO 한 줄(PM 이 관리자 암호 없이 보려는 용도).
+        고른 값만 검증해 적는다(state.caps_summary). null(카메라 꺼짐·아직 조회 전)은 적지 않고 마지막 줄도 지우지 않는다:
+        카메라를 다시 켜도 능력이 같으면 다시 적지 않는다"""
+        line = caps_summary(info.get("camera_caps"))
+        if line is None or line == self._caps_logged:
+            return
+        self._caps_logged = line
+        log.info("공기계%s 카메라 능력: %s", self.cam.label, line)
+
+    NOISE_LOG_S = 60.0
+
+    def _log_hires(self, info: dict, now: float | None = None):
+        """분석 출력 키우기(IFC-05 breath_hires): 상태·까닭·크기가 처음 오거나 바뀌면 INFO 한 줄.
+        움직임 감지 평상시 수준(motion_noise)은 켜기 전후를 견주려고, 그 상태가 바뀔 때와 그 뒤 약 1분에 한 번만 적는다.
+        검증한 값만 적고(state.hires_summary·noise_summary) 호흡 값은 적지 않는다. null 은 적지 않고 마지막 줄도 지우지 않는다"""
+        now = time.monotonic() if now is None else now
+        line = hires_summary(info.get("breath_hires"), info.get("analysis_size"))
+        changed = line is not None and line != self._hires_logged
+        if changed:
+            self._hires_logged = line
+            log.info("공기계%s 호흡 분석 크게: %s", self.cam.label, line)
+        noise = noise_summary(info.get("motion_noise"))
+        if noise is not None and (changed or now >= self._noise_next):
+            self._noise_next = now + self.NOISE_LOG_S
+            log.info("공기계%s 움직임 감지 평상시: %s", self.cam.label, noise)
 
     def _audit_app_records(self, info: dict):
         """IFC-05 last_auto_start·last_crash 가 새로 바뀌었으면 감사 로그에 한 번 남긴다(received_ms·ts_ms 기준)."""
@@ -369,13 +402,29 @@ class CameraEvents:
                         result=result, cam_ms=ts)
 
     def handle(self, event: str, raw: str):
-        """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다)."""
+        """SSE 메시지 하나 처리(시험에서 직접 부르기도 한다).
+        어떤 예외가 나도 그 메시지만 버리고 스트림은 계속 읽는다(BRS-01·02: 큰 정수·깊은 중첩으로 이벤트 스레드가 끝나
+        감지·상태가 끊기지 않게). 로그는 예외 종류만, 같은 종류는 처음 한 번. 연결 종료(CameraUnavailable 등)는
+        스트림을 읽는 쪽에서 나므로 여기서 가리지 않는다. Exception 만 잡아 중지 신호(KeyboardInterrupt 등)는 그대로 지나간다"""
+        try:
+            self._handle(event, raw)
+        except Exception as e:
+            kind = type(e).__name__
+            if kind not in self._bad_kinds:
+                self._bad_kinds.add(kind)
+                log.warning("공기계%s 이벤트 하나를 버림(%s, %s). 같은 종류는 다시 남기지 않음", self.cam.label, event[:16], kind)
+
+    def _handle(self, event: str, raw: str):
         self.state.camera.seen()
         try:
             obj = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
+            if event == "breath":
+                self.state.camera.breath.reject()
             return
         if not isinstance(obj, dict):
+            if event == "breath":
+                self.state.camera.breath.reject()
             return
         if event == "detect":
             kind = obj.get("type")
@@ -397,3 +446,6 @@ class CameraEvents:
             self._status_changed()
         elif event == "access":
             self._access(obj)
+        elif event == "breath":
+            # 호흡수 추정(참고용): 형식·범위를 검사해 최신 값만 메모리에 둔다. 값은 로그에 남기지 않는다
+            self.state.camera.breath.update(obj)

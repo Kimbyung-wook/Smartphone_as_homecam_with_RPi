@@ -316,6 +316,30 @@ class ConfigTest {
         assertEquals(0, buf.position())
     }
 
+    @Test fun breathConfig() {
+        val c = CamConfig()
+        // 기본은 꺼짐, 범위 없음(화면 전체)
+        assertFalse(c.breathEnabled)
+        assertNull(c.breathRoi)
+        assertTrue(c.toJson().isNull("breath_roi"))
+        assertEquals(c, CamConfig.fromJson(c.toJson()))
+        val on = CamConfig.merge(c, JSONObject("""{"breath_enabled":true,"breath_roi":[0.2,0.1,0.5,0.6]}"""))
+        assertTrue(on.breathEnabled)
+        assertEquals(listOf(0.2, 0.1, 0.5, 0.6), on.breathRoi)
+        assertEquals(on.copy(version = 0), CamConfig.fromJson(on.toJson()).copy(version = 0))
+        assertNull(CamConfig.merge(on, JSONObject("""{"breath_roi":null}""")).breathRoi)
+        // 호흡 설정은 촬영을 다시 시작하지 않는다
+        assertFalse(c.needsPipelineRestart(on))
+        for (bad in listOf("[0.2,0.1,0.5]", "[0.6,0.1,0.5,0.5]", "[0.1,0.1,0.01,0.5]", "[-0.1,0,0.5,0.5]", "\"all\"", "[0,0,\"a\",1]")) {
+            try {
+                CamConfig.merge(c, JSONObject("""{"breath_roi":$bad}"""))
+                fail(bad)
+            } catch (e: ConfigException) {
+                assertEquals("bad_roi:breath_roi", e.code)
+            }
+        }
+    }
+
     @Test fun nightSourceConfig() {
         val c = CamConfig()
         assertEquals("camera", c.nightSource)

@@ -8,7 +8,7 @@
 ## 1. 하는 일
 | 경로 | 대상 | 내용 |
 |---|---|---|
-| `GET /hub/status` | 허브 드라이버(IFH-01) | 메모리 상태만 응답. 30초 유지, `*_seq`, `call_enabled`, `call_allow_remaining_s`, `camera_ok` |
+| `GET /hub/status` | 허브 드라이버(IFH-01) | 메모리 상태만 응답. 30초 유지, `*_seq`, `call_enabled`, `call_allow_remaining_s`, `camera_ok`, `rtsp`(카메라별 연결·배터리 포함, 5.15). `wait`·`since`(tag)를 주면 바뀔 때까지 기다렸다 답함 |
 | `POST /hub/call-enable` | 허브 드라이버(IFH-02) | `X-Hub-Token` 헤더 필수. 켜면 60초(`call.allow_s`)만 허용, 다시 켜면 연장, 끝나면 RPi가 끔. 바뀐 값을 공기계에 바로 전달 |
 | `/api/*` | 스마트폰 웹 화면(IFW) | 로그인, 상태, 타임라인, 녹화 재생 중계, 설정, 실시간 영상, 영상통화 시그널링 전달 |
 | `/`, `/login` | 스마트폰 브라우저 | 웹 화면(보기·설정·상태 탭) |
@@ -42,7 +42,9 @@
 ## 2. 폴더
 | 파일 | 용도 |
 |---|---|
-| `homecam/server.py` | HTTP 서버와 경로 |
+| `homecam/server.py` | HTTP 서버, 연결·본문 도우미, 허브·웹 API 문(검사 순서) |
+| `homecam/routes.py` | 경로 표: (메서드, 경로, 권한, 처리 함수). 표에 없으면 거부 |
+| `homecam/handlers/` | 경로별 처리 함수(hub·auth·status·settings·media) |
 | `homecam/state.py` | 감지·영상통화 허용·공기계 연결 상태(메모리) |
 | `homecam/camclient.py` | RPi → 공기계 호출, SSE 이벤트 스트림 |
 | `homecam/live.py` | 실시간 fMP4 중계(연결 하나 → 시청자 여러 명) |
@@ -195,7 +197,7 @@ flowchart LR
     - 끝 이유: "브라우저가 끊음"(화면 숨김·화질 바꾸기·새로고침 포함), "따라오지 못함(대기열 넘침)", "공기계 연결 끊김", "15초 동안 영상 조각 없음", "준비 안 됨(공기계 영상 없음)"
     - 웹이 503을 받은 때와 타임라인 502의 원인(연결 거부, 시간 초과, 공기계 응답 상태)은 `live_debug`와 상관없이 INFO 로그에 남는다
     - "중계 멈춤(시청자 없음)"은 마지막 시청자가 떠나고 10초 동안 아무도 붙지 않았을 때 찍힌다
-  - 첫 화면이 늦을 때: 웹 화면은 진단을 두 번 보낸다. `stage` "load"는 페이지를 불러온 직후, "play"는 첫 재생 1초 뒤다. 15초 안에 재생되지 않으면 "timeout", 그 전에 화면을 떠나면 "leave"로 보낸다. RPi INFO 로그의 `웹 진단:` 줄에 다음이 있다: 페이지 탐색과 리소스별(theme.js, style.css, app.js, /api/state) 연결·TLS·TTFB 시각, 바로 앞 로그인 화면의 연결 시간(`login`), 실시간 단계별 시간(응답, 첫 데이터, 첫 프레임, 재생), video 이벤트(waiting, stalled, error 등)와 MSE 상태, 코덱 지원, 브라우저 종류. 로그인한 화면만 보내고, 16KB·10분에 20번까지만 남긴다
+  - 첫 화면이 늦을 때: 웹 화면은 진단을 두 번 보낸다. `stage` "load"는 페이지를 불러온 직후, "play"는 첫 재생 1초 뒤다. 15초 안에 재생되지 않으면 "timeout", 그 전에 화면을 떠나면 "leave"로 보낸다. RPi INFO 로그의 `웹 진단:` 줄에 다음이 있다: 페이지 탐색과 리소스별(theme.js, style.css, app-core.js·app-start.js, /api/state) 연결·TLS·TTFB 시각, 바로 앞 로그인 화면의 연결 시간(`login`), 실시간 단계별 시간(응답, 첫 데이터, 첫 프레임, 재생), video 이벤트(waiting, stalled, error 등)와 MSE 상태, 코덱 지원, 브라우저 종류. 로그인한 화면만 보내고, 16KB·10분에 20번까지만 남긴다
   - 영상·소리가 어긋날 때: 중계는 공기계에 연결할 때마다 INFO 로그에 `트랙 시각: 영상 시작 …초, 소리 시작 …초(차이 …), 편집 목록 …`을 남긴다. 받은 끝 시각 차이가 0.3초 넘게 바뀌면 다시 남긴다. 같은 값(`relay`)이 `웹 진단:` 줄에도 붙는다. 이 값은 공기계가 붙인 타임스탬프이고, 웹은 이 시각대로 재생한다
   - RPi에서 시작 값을 적고, 10분 뒤 다시 적는다
 
@@ -554,6 +556,17 @@ sudo sh /opt/homecam/set-web-password.sh
   - 다시 인코딩하지 않는다. 공기계 연결은 웹 시청과 합쳐 카메라마다 하나다
   - 주소: `rtsp://homecam:<RTSP 암호>@<RPi 주소>:8554/<카메라 id>`(카메라 id는 `[[camera]] id`, 예 `cam1`)
   - 허브 드라이버는 `/hub/status`의 `rtsp`(`enabled`, `port`(꺼지면 0), 카메라별 `id`·`name`·`ok`)를 보고 카메라마다 자식 기기를 맞춘다
+    - 카메라별 값(`rtsp.cams[]`). RTSP를 꺼도 목록과 아래 값은 늘 보낸다
+      - `ok`: RTSP 영상을 낼 수 있는지. RTSP가 꺼지면 늘 false라 연결 판단에는 쓰지 않는다
+      - `online`: 공기계 이벤트 연결. true(연결) / false(끊김) / null(서버가 막 켜져 아직 모름)
+        - 판정은 `camera_ok`와 같다. 마지막 소식(5초마다 오는 heartbeat 포함) 뒤 `offline_after_s`(기본 15초)가 지나면 false
+        - 실제로 끊긴 뒤 false가 되기까지 15~20초. heartbeat 두 번까지 빠져도 true로 남아, 잠깐 끊겼다 붙는 것으로는 바뀌지 않는다
+        - 서버가 켜진 뒤 15초 안에 소식이 없으면 false. null로 계속 남지 않는다
+        - 값이 바뀌면 긴 조회 tag가 바뀐다. 다른 공기계가 이미 끊겨 합친 `camera_ok`가 false 그대로여도 바뀐다
+      - `battery`: 배터리 잔량 정수 0~100. `plugged`: 전원 연결 true/false
+        - 둘 다 끊겼을 때(`online`이 true가 아닐 때), 앱이 모를 때(-1), 범위를 벗어날 때 null
+        - 긴 조회 tag에 넣지 않는다. 다른 까닭으로 답할 때 최신 값이 같이 간다
+    - `camera_ok`는 모든 공기계를 합친 값 그대로다. 한 대라도 끊기면 false, 모두 모를 때만 null
     - 주소의 경로는 드라이버가 `"/" + id`로 만든다. 응답에는 경로와 암호를 넣지 않는다
     - 카메라는 앞에서 8대까지, `name`은 64바이트까지(넘으면 잘라 보냄)
     - 드라이버는 처음 보는 `id`의 카메라 기기를 자동으로 만들고, 목록에서 빠져도 지우지 않는다(빈 주소만 냄)

@@ -124,5 +124,91 @@ class RelayIdleTest(unittest.TestCase):
         self.assertEqual(r.viewer_count(), 0)
 
 
+
+def _box(typ: bytes, body: bytes) -> bytes:
+    import struct
+    return struct.pack(">I4s", 8 + len(body), typ) + body
+
+
+def _tkhd(track_id: int, w: int, h: int, ver: int = 0, matrix=None) -> bytes:
+    import struct
+    m = matrix or (1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30)
+    if ver == 1:
+        head = struct.pack(">B3sQQIIQ", 1, b"\0\0\x07", 0, 0, track_id, 0, 0)
+    else:
+        head = struct.pack(">B3sIIIII", 0, b"\0\0\x07", 0, 0, track_id, 0, 0)
+    return _box(b"tkhd", head + bytes(8) + struct.pack(">hhhH", 0, 0, 0, 0) + struct.pack(">9i", *m)
+                + struct.pack(">II", w << 16, h << 16))
+
+
+def _trak(track_id: int, handler: bytes, w=640, h=480, ver=0, matrix=None) -> bytes:
+    hdlr = _box(b"hdlr", bytes(8) + handler + bytes(12) + b"\0")
+    return _box(b"trak", _tkhd(track_id, w, h, ver, matrix) + _box(b"mdia", hdlr))
+
+
+def _init(**kw) -> bytes:
+    return _box(b"ftyp", b"isom\0\0\0\0isom") + _box(b"moov", _trak(1, b"vide", **kw) + _trak(2, b"soun", 0, 0))
+
+
+def _matrix(data: bytes, track: int = 0):
+    import struct
+    found = list(live.find(data, [b"moov", b"trak", b"tkhd"]))[track]
+    s = found[0]
+    return struct.unpack_from(">9i", data, s + (52 if data[s] == 1 else 40))
+
+
+class OrientInitTest(unittest.TestCase):
+    """진짜 전체 화면: init 영상 트랙 행렬에 회전·반전을 넣는다. CSS scale(fx, fy) rotate(rot) 와 같은 화면이어야 한다"""
+
+    def css(self, rot, fx, fy, p, q):
+        import math
+        a = math.radians(rot)
+        x, y = p * math.cos(a) - q * math.sin(a), p * math.sin(a) + q * math.cos(a)   # 화면 y 아래쪽: rotate 는 시계 방향
+        return round(x * fx), round(y * fy)
+
+    def test_all_combos_match_css(self):
+        W, H = 640, 480
+        for ver in (0, 1):
+            src = _init(ver=ver)
+            for rot in (0, 90, 180, 270):
+                for fh in (False, True):
+                    for fv in (False, True):
+                        with self.subTest(ver=ver, rot=rot, fh=fh, fv=fv):
+                            out = live.orient_init(src, rot, fh, fv)
+                            self.assertEqual(len(out), len(src))
+                            a, b, _, c, d, _, tx, ty, w = _matrix(out)
+                            self.assertEqual(w, 1 << 30)
+                            F = 1 << 16
+                            # 가운데 기준 점 이동이 CSS 와 같다(행렬은 이동 tx·ty 를 더해 출력이 0 부터 시작)
+                            for p, q in ((W / 2, 0), (0, H / 2), (W / 2, H / 2)):
+                                got = (round((a * p + c * q) / F), round((b * p + d * q) / F))
+                                self.assertEqual(got, self.css(rot, -1 if fh else 1, -1 if fv else 1, p, q))
+                            xs = [(a * p + c * q + tx) / F for p, q in ((0, 0), (W, 0), (0, H), (W, H))]
+                            ys = [(b * p + d * q + ty) / F for p, q in ((0, 0), (W, 0), (0, H), (W, H))]
+                            self.assertEqual((min(xs), min(ys)), (0, 0))
+                            self.assertEqual(_matrix(out, 1), _matrix(src, 1))     # 소리 트랙은 그대로
+            self.assertEqual(_matrix(src), (1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30))   # 원본은 그대로
+
+    def test_refuse(self):
+        src = _init()
+        self.assertIsNone(live.orient_init(src, 45, False, False))
+        turned = live.orient_init(src, 90, False, False)
+        self.assertIsNone(live.orient_init(turned, 90, False, False))   # 이미 돌아간 행렬에는 겹쳐 넣지 않는다
+        no_video = _box(b"ftyp", b"isom\0\0\0\0") + _box(b"moov", _trak(2, b"soun"))
+        self.assertIsNone(live.orient_init(no_video, 90, False, False))
+        self.assertTrue(live.is_init(src))
+        self.assertTrue(live.is_init(_box(b"moov", b"")))
+        self.assertFalse(live.is_init(_box(b"moof", b"") + _box(b"mdat", b"")))
+
+    def test_zero_is_same_and_size(self):
+        for ver in (0, 1):
+            src = _init(ver=ver)
+            self.assertEqual(live.orient_init(src, 0, False, False), src)   # 0°·반전 없음: 바이트까지 같다
+            self.assertEqual(live.track_size(src), (640, 480))               # 돌리기 전 크기(영상 트랙)
+            self.assertEqual(live.track_size(live.orient_init(src, 90, False, False)), (640, 480))
+        no_video = _box(b"ftyp", b"isom\0\0\0\0") + _box(b"moov", _trak(2, b"soun"))
+        self.assertIsNone(live.track_size(no_video))
+
+
 if __name__ == "__main__":
     unittest.main()

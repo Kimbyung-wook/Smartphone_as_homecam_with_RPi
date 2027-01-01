@@ -117,6 +117,64 @@ class InitInfo:
         self.mime = 'video/mp4; codecs="%s"' % ",".join(codecs)
 
 
+_FX = 1 << 16
+_IDENTITY = (_FX, 0, 0, 0, _FX, 0, 0, 0, 1 << 30)
+# 표시 회전(시계 방향) → 행렬 (a, b, c, d): 점 (p, q) 는 (a·p + c·q, b·p + d·q) 로 간다(ISO 14496-12 tkhd matrix)
+_ROT = {0: (1, 0, 0, 1), 90: (0, 1, -1, 0), 180: (-1, 0, 0, -1), 270: (0, -1, 1, 0)}
+
+
+def orient_init(data: bytes, rot: int, flip_h: bool, flip_v: bool) -> bytes | None:
+    """init 세그먼트의 영상 트랙 행렬(tkhd)에 표시 회전·반전을 넣은 복사본(시청 연결 하나용, 원본은 그대로).
+
+    웹의 "진짜 전체 화면"(기기마다 켜고 끔, 기본 켬)이 쓴다. 브라우저(Chrome MSE 확인)가 행렬대로 돌려 그리므로 CSS 회전 없이 세로 영상이 되어
+    전체 화면·PiP 도 똑바로 나온다. 반전은 CSS(scale(fx, fy) rotate(rot))와 같은 뜻: 돌린 뒤 보이는 화면의 좌우·상하.
+    상하 반전은 180° 더 돌리고 좌우 반전한 것과 같아 그렇게 바꿔 넣는다(브라우저는 회전 + 좌우 반전만 안다).
+    영상 트랙 행렬이 이미 단위행렬이 아니면(공기계가 회전을 넣음) 겹쳐 돌지 않게 None(고치지 않음)"""
+    if rot not in _ROT:
+        return None
+    if flip_v:
+        rot, flip_h = (rot + 180) % 360, not flip_h
+    a, b, c, d = _ROT[rot]
+    if flip_h:
+        a, c = -a, -c
+    out = bytearray(data)
+    done = False
+    for s, e in find(data, [b"moov", b"trak"]):
+        if not any(data[hs + 8:hs + 12] == b"vide" for hs, _ in find(data, [b"mdia", b"hdlr"], s, e)):
+            continue
+        for ts, te in find(data, [b"tkhd"], s, e):
+            o = ts + (52 if data[ts] == 1 else 40)
+            if o + 44 > te or struct.unpack_from(">9i", data, o) != _IDENTITY:
+                return None
+            w, h = (x / _FX for x in struct.unpack_from(">II", data, o + 36))
+            xs = [a * p + c * q for p, q in ((0, 0), (w, 0), (0, h), (w, h))]
+            ys = [b * p + d * q for p, q in ((0, 0), (w, 0), (0, h), (w, h))]
+            struct.pack_into(">9i", out, o, a * _FX, b * _FX, 0, c * _FX, d * _FX, 0,
+                             round(-min(xs) * _FX), round(-min(ys) * _FX), 1 << 30)
+            done = True
+    return bytes(out) if done else None
+
+
+def track_size(data: bytes) -> tuple[int, int] | None:
+    """init 세그먼트 영상 트랙의 tkhd 너비·높이(돌리기 전, 정수 px). 없거나 0이면 None.
+    웹이 브라우저가 행렬 회전을 따랐는지(videoWidth·videoHeight 가 바뀌었는지) 맞춰 보는 데 쓴다"""
+    for s, e in find(data, [b"moov", b"trak"]):
+        if not any(data[hs + 8:hs + 12] == b"vide" for hs, _ in find(data, [b"mdia", b"hdlr"], s, e)):
+            continue
+        for ts, te in find(data, [b"tkhd"], s, e):
+            o = ts + (52 if data[ts] == 1 else 40) + 36
+            if o + 8 > te:
+                return None
+            w, h = (x >> 16 for x in struct.unpack_from(">II", data, o))
+            return (w, h) if w and h else None
+    return None
+
+
+def is_init(item: bytes) -> bool:
+    """중계가 시청자에게 넣는 조각 하나가 init 세그먼트(ftyp/moov 로 시작)인지"""
+    return item[4:8] in (b"ftyp", b"moov")
+
+
 def fragment_is_key(buf: bytes, video_tracks: set[int]) -> bool:
     """moof 안의 영상 트랙 첫 샘플이 키프레임이면 True."""
     for s, e in find(buf, [b"moof", b"traf"]):

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import http.client
 import json
+import logging
 import sys
 import tempfile
 import threading
@@ -13,12 +14,34 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from homecam import breath as breath_mod
 from homecam.auth import hash_password
 from homecam.config import CameraConfig, Config
 from homecam.server import App, make_server
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "sim"))
 import camsim  # noqa: E402
+
+
+@contextlib.contextmanager
+def all_logs(name="homecam"):
+    """DEBUG 까지 모든 로그 줄(한 줄도 없어도 됨). 값이 새지 않는지 볼 때 쓴다.
+    assertLogs(…, "WARNING")로 보면 INFO·DEBUG 로 새는 것을 놓친다"""
+    lg, out = logging.getLogger(name), []
+
+    class Grab(logging.Handler):
+        def emit(self, rec):
+            out.append(f"{rec.levelname}:{rec.name}:{rec.getMessage()}")
+            if rec.exc_info:
+                out.append(logging.Formatter().formatException(rec.exc_info))
+    h, old = Grab(logging.DEBUG), lg.level
+    lg.addHandler(h)
+    lg.setLevel(logging.DEBUG)
+    try:
+        yield out
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(old)
 
 HUB_TOKEN = "h" * 32
 CAM_TOKEN = "c" * 32
@@ -120,7 +143,124 @@ class ServerTest(unittest.TestCase):
         # RTSP(ST-04): 꺼져 있으면 enabled false·port null, 카메라 목록은 늘 있다(드라이버가 카메라 기기를 맞춤)
         self.assertEqual((j["rtsp"]["enabled"], j["rtsp"]["port"]), (False, 0))
         self.assertEqual([(c["id"], c["ok"]) for c in j["rtsp"]["cams"]], [("cam1", False)])
-        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok"})   # 경로는 넣지 않는다(드라이버가 id 로 만듦)
+        # 경로는 넣지 않는다(드라이버가 id 로 만듦). battery·plugged: 공기계 배터리(RTSP 를 꺼도 감)
+        # online: 공기계 이벤트 연결(RTSP 를 꺼도 감, ok 와 달리 연결 그대로)
+        self.assertEqual(set(j["rtsp"]["cams"][0]), {"id", "name", "ok", "online", "battery", "plugged"})
+        self.assertIs(j["rtsp"]["cams"][0]["online"], True)
+
+    def test_breath_hires(self):
+        """분석 출력 키우기(breath_hires)·analysis_size·motion_noise: 관리자 상태에만. 손님·허브에 없다.
+        로그: 상태·까닭·크기가 바뀔 때만 한 줄, 평상시 수준은 바뀔 때와 그 뒤 약 1분에 한 번. 호흡 값은 적지 않는다"""
+        ck = self.login()
+        self.assertTrue(wait_for(lambda: isinstance(self.req("GET", "/api/state", headers=ck)[1]["camera"].get("breath_hires"), dict), 12))
+        c = self.req("GET", "/api/state", headers=ck)[1]["camera"]
+        self.assertEqual((c["breath_hires"]["state"], c["analysis_size"], c["motion_noise"]["source"]), ("off", [640, 480], "camera"))
+        g = json.dumps(self.req("GET", "/api/state", headers=self.login_guest())[1])
+        h = json.dumps(self.hub())
+        for k in ("breath_hires", "analysis_size", "motion_noise", "cell_diff_avg", "scaled_frames"):
+            self.assertNotIn(k, g); self.assertNotIn(k, h)
+        ev = self.app.events
+        old = (ev._hires_logged, ev._noise_next)
+        self.addCleanup(lambda: (setattr(ev, "_hires_logged", old[0]), setattr(ev, "_noise_next", old[1])))
+        ev._hires_logged, ev._noise_next = None, 0.0
+        hi = {"state": "off", "reason": None, "size": None, "scale": None, "remembered": [], "analysis_fps": 30.0, "lq_fps": 30.0,
+              "scaled_frames": 0, "scale_ms_avg": None, "scale_ms_max": None, "breath_copy_kb": 300.0}
+        act = {**hi, "state": "active", "size": [1440, 1080], "scale": 2.25, "scaled_frames": 103}
+        nz = lambda x: {"source": "camera", "frames": 100, "cell_diff_avg": x, "cell_diff_p95": 1.9, "level_avg": 0.0}
+        st = lambda h, a, x: {"breath_hires": h, "analysis_size": a, "motion_noise": nz(x), "breath_state": "MEASURING",
+                              "breath_diag": {"last_eval": {"group_amp_px": 0.12}}}
+        with self.assertLogs("homecam.camclient", level="INFO") as logs:
+            ev._log_hires(st(hi, [640, 480], 0.61), now=1000)          # 처음: 상태 + 평상시
+            ev._log_hires(st({**hi, "analysis_fps": 29.0}, [640, 480], 0.62), now=1010)   # fps 만 다름: 없음
+            ev._log_hires(st(hi, [640, 480], 0.63), now=1059)          # 1분 전: 없음
+            ev._log_hires(st(hi, [640, 480], 0.64), now=1061)          # 1분 지남: 평상시만
+            ev._log_hires(st(None, None, 0.65), now=1062)              # 카메라 꺼짐(null): 상태 줄 없음
+            ev._log_hires(st(act, [1440, 1080], 0.66), now=1070)       # 켬: 상태 + 평상시(1분 안 됐어도)
+            ev._log_hires(st({**act, "state": "fallback", "reason": "too_slow", "size": None}, [640, 480], 0.67), now=1080)
+            ev._log_hires({"breath_hires": {"state": ["x"], "reason": {"a": 1}, "size": "big"}, "analysis_size": 10**30,
+                           "motion_noise": {"source": "<x>", "frames": True, "cell_diff_avg": "1"}}, now=1090)   # 이상한 값
+            ev._log_hires({}, now=2000)                                # 옛 앱: 아무것도 없음
+        hires = [r for r in logs.output if "호흡 분석 크게" in r]
+        noise = [r for r in logs.output if "움직임 감지 평상시" in r]
+        self.assertEqual(len(hires), 4, hires)
+        self.assertIn("상태 off · 분석 640x480", hires[0])
+        self.assertIn("상태 active · 크기 1440x1080 · 분석 1440x1080", hires[1])
+        self.assertIn("상태 fallback · 까닭 too_slow · 분석 640x480", hires[2])
+        self.assertIn("상태 ? · 까닭 ? · 크기 ? · 분석 ?", hires[3])
+        self.assertEqual([r.split("평균 ")[1].split(" ")[0] for r in noise], ["0.61", "0.64", "0.66", "0.67", "?"], noise)
+        for r in logs.output:
+            self.assertNotIn("MEASURING", r); self.assertNotIn("group_amp", r); self.assertNotIn("0.12", r); self.assertNotIn("<", r)
+
+    def test_camera_caps(self):
+        """카메라 능력(camera_caps): 관리자 상태에만. 손님·허브에 없다. 로그는 처음·바뀔 때만 한 줄(query_ms·null 로 되풀이하지 않음)"""
+        ck = self.login()
+        self.assertTrue(wait_for(lambda: isinstance(self.req("GET", "/api/state", headers=ck)[1]["camera"].get("camera_caps"), dict), 12))
+        a = self.req("GET", "/api/state", headers=ck)[1]["camera"]["camera_caps"]
+        self.assertEqual((a["hardware_level"], a["max_proc_streams"], len(a["yuv_4_3"])), ("level_3", 3, 2))
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertNotIn("camera_caps", json.dumps(g))
+        self.assertNotIn("camera_caps", json.dumps(self.hub()))
+        ev = self.app.events
+        old = ev._caps_logged
+        self.addCleanup(lambda: setattr(ev, "_caps_logged", old))
+        ev._caps_logged = None
+        caps = dict(a)
+        with self.assertLogs("homecam.camclient", level="DEBUG") as logs:   # 값이 새지 않는지 DEBUG 까지 본다
+            for q in (11, 22, 33):
+                ev._log_caps({"camera_caps": {**caps, "query_ms": q}})          # 조회 시간만 다름: 한 줄
+            ev._log_caps({"camera_caps": None})                                 # 카메라 꺼짐: 적지 않음
+            ev._log_caps({})                                                    # 옛 앱: 적지 않음
+            ev._log_caps({"camera_caps": {**caps, "query_ms": 44}})             # 다시 켜도 같은 능력: 적지 않음
+            ev._log_caps({"camera_caps": {**caps, "max_proc_streams": 2}})       # 바뀜: 한 줄
+            ev._log_caps({"camera_caps": {**caps, "yuv_4_3": [{"size": [9, 9]}] * 100000}})   # 아주 큰 목록
+        lines = [r for r in logs.output if "카메라 능력" in r]
+        self.assertEqual(len(lines), 3, lines)
+        self.assertIn("처리 스트림 3", lines[0]); self.assertIn("처리 스트림 2", lines[1])
+        self.assertTrue(lines[2].endswith("외 99990개"))
+        self.assertLess(max(map(len, lines)), 800)
+        self.assertFalse([r for r in logs.output if "query_ms" in r or "breath" in r])
+
+    def test_battery(self):
+        """공기계 배터리: 허브 rtsp.cams[]·관리자 cams[] 에만. 손님에게 없음. 잔량은 긴 조회 tag 를 바꾸지 않는다"""
+        cam = self.app.state.camera
+        info0 = dict(cam.info)
+        def back():   # 같은 서버를 쓰는 다른 시험에 남기지 않는다
+            cam.info = info0
+            cam.seen()
+        self.addCleanup(back)
+        def put(**kv):
+            cam.update({**cam.info, **kv})
+        put(battery_pct=82, plugged=False)
+        hub0 = self.hub()
+        c = hub0["rtsp"]["cams"][0]
+        self.assertEqual((c["battery"], c["plugged"]), (82, False))
+        self.assertFalse(hub0["rtsp"]["enabled"])                   # RTSP 꺼져 있어도 값이 간다
+        ck = self.login()
+        a = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertEqual([(x["battery"], x["plugged"]) for x in a["cams"]], [(82, False)])
+        self.assertEqual(self.req("GET", "/api/cams", headers=ck)[1]["cams"][0]["battery"], 82)
+        # 잔량·전원이 바뀌어도 tag 그대로(긴 조회를 깨지 않음). 값은 다음 응답에 실린다
+        put(battery_pct=15, plugged=True)
+        hub1 = self.hub()
+        self.assertEqual(hub1["tag"], hub0["tag"])
+        self.assertEqual((hub1["rtsp"]["cams"][0]["battery"], hub1["rtsp"]["cams"][0]["plugged"]), (15, True))
+        # 앱이 모름(-1)·범위 밖: 둘 다 null
+        for pct in (-1, 101):
+            put(battery_pct=pct, plugged=True)
+            c = self.hub()["rtsp"]["cams"][0]
+            self.assertEqual((c["battery"], c["plugged"]), (None, None), pct)
+        # 손님: 상태·목록 어디에도 배터리가 없다
+        put(battery_pct=50, plugged=False)
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertFalse([k for c in g["cams"] for k in c if k in ("battery", "plugged")])
+        self.assertFalse([k for k in g["camera"] if "battery" in k or k == "plugged"])
+        gc = self.req("GET", "/api/cams", headers=self.login_guest())[1]["cams"]
+        self.assertFalse([k for c in gc for k in c if k in ("battery", "plugged")])
+        # 끊김: 옛 값을 보내지 않는다
+        cam.last_seen = cam.clock() - cam.offline_after_s - 1
+        c = self.hub()["rtsp"]["cams"][0]
+        self.assertEqual((c["battery"], c["plugged"], c["online"]), (None, None, False))
+        self.assertEqual(self.req("GET", "/api/state", headers=ck)[1]["cams"][0]["battery"], None)
 
     @staticmethod
     def hub_sig(what, nonce, body: bytes) -> str:
@@ -239,10 +379,10 @@ class ServerTest(unittest.TestCase):
         try:
             for allow, want in ((["127.0.0.1"], (True, False)), ([], (False, True)), (["192.0.2.1"], (False, False))):
                 self.app.cfg.hub_allow = allow
-                with self.assertLogs("homecam.server", "WARNING") if any(want) else contextlib.nullcontext() as cm:
+                with all_logs() as out:
                     self.assertEqual(self.app.hub_allow_check(), want)
-                if any(want):
-                    self.assertNotIn("127.0.0.1", " ".join(cm.output))   # 일반 로그에는 주소를 쓰지 않는다
+                self.assertEqual(any(x.startswith("WARNING:") for x in out), any(want), out)
+                self.assertFalse([x for x in out if "127.0.0.1" in x or "192.0.2.1" in x])   # 일반 로그에는 주소를 쓰지 않는다(INFO·DEBUG 도)
         finally:
             self.app.cfg.hub_allow = old
 
@@ -913,6 +1053,50 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(r.getheader("Content-Range").startswith("bytes 0-99/"))
 
     @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
+    def test_live_orient(self):
+        """진짜 전체 화면: rot·fh·fv 를 주면 그 연결의 init 행렬만 돌려 보내고 X-Homecam-Rot 로, 돌리기 전 크기를 X-Homecam-Size 로
+        알린다. 없으면 원본. rot=0·반전 없음은 원본과 같은 init(웹은 이때 rot 를 붙이지 않지만, 붙여도 바뀌는 것이 없음)"""
+        import struct
+        from homecam import live
+        ck = self.login()
+
+        def get(qs):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+            c.request("GET", "/api/live?q=lq" + qs, headers=ck)
+            r = c.getresponse()
+            out = (r.status, r.getheader("X-Homecam-Rot"), r.read(300_000) if r.status == 200 else r.read())
+            sizes.append(r.getheader("X-Homecam-Size"))
+            c.close()
+            return out
+
+        sizes = []
+
+        def init_of(data):
+            return data[:data.index(b"moof") - 4]
+
+        def matrix(data):
+            s0 = next(live.find(data, [b"moov", b"trak", b"tkhd"]))[0]
+            return struct.unpack_from(">9i", data, s0 + (52 if data[s0] == 1 else 40))
+        st, rot, plain = get("")
+        self.assertEqual((st, rot), (200, None))
+        self.assertEqual(matrix(plain), (1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30))
+        st, rot, turned = get("&rot=270&fh=1&fv=0")
+        self.assertEqual((st, rot), (200, "270,1,0"))
+        F = 1 << 16
+        self.assertEqual(matrix(turned)[:2] + matrix(turned)[3:5], (0, -F, -F, 0))
+        self.assertIn(b"moof", turned)                   # 조각은 그대로 이어진다
+        w, h = live.track_size(plain)
+        self.assertEqual((sizes[0], sizes[1]), (None, f"{w},{h}"))   # 돌리기 전 크기(웹이 브라우저가 따랐는지 봄)
+        self.assertGreater(w, h)                          # 흉내 공기계는 가로 영상
+        st, rot, zero = get("&rot=0&fh=0&fv=0")
+        self.assertEqual((st, rot), (200, "0,0,0"))
+        self.assertEqual(init_of(zero), init_of(plain))   # 0°·반전 없음: init 이 바이트까지 같다
+        self.assertEqual(get("&rot=45")[0], 400)
+        self.assertEqual(get("&rot=abc")[0], 400)
+        st, rot, again = get("")                         # 다른 시청자·다음 연결은 원본 그대로
+        self.assertEqual(matrix(again), matrix(plain))
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg 없음")
     def test_live_relay_two_viewers(self):
         ck = self.login()
         got = {}
@@ -1005,9 +1189,15 @@ class GuestModeTest(unittest.TestCase):
         for k in ("recent", "ota", "cam_reject", "hub_reject", "call_ok", "call_enabled", "call_allow_remaining_s",
                   "motion", "sound", "motion_seq", "hub_last_poll_s"):
             self.assertNotIn(k, j)
-        self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state"})
+        # 손님 응답의 키를 고정한다(더 늘면 실패). breath·cams[].motion·sound·camera.breath_view 는 사용자 결정(2026-12-30)으로
+        # 손님도 영상 위 감지·호흡 표시를 보게 되어 더했다
+        self.assertEqual(set(j), {"role", "admin_left_s", "admin_set", "admin_lock_s", "cam", "view", "web_build",
+                                  "camera_ok", "cams", "breath", "camera"})
+        self.assertLessEqual(set(j["camera"]), {"ok", "record_audio", "upright_rotation", "orientation_state", "breath_view"})
         self.assertNotIn("capture_diag", j["camera"])                                      # 촬영 진단은 관리자만
-        self.assertEqual(set(j["cams"][0]), {"id", "name", "ok", "rot", "flip_h", "flip_v"})   # 반전도 같이 보여야 함
+        guest_cams = {"id", "name", "ok", "rot", "flip_h", "flip_v", "motion", "sound"}   # 반전도 같이 보여야 함
+        self.assertEqual(set(j["cams"][0]), guest_cams)
+        self.assertEqual(set(self.req("GET", "/api/cams", headers=ck)[1]["cams"][0]), guest_cams)   # 녹화 중(rec)·통화 받기는 빠짐
         self.assertNotIn("hq_recording", j["camera"])                                      # 녹화 중(붉은 점)은 관리자만
         full = self.req("GET", "/api/state", headers=self.login())[1]
         self.assertEqual(full["role"], "admin")
@@ -1236,10 +1426,318 @@ class PasswordChangeAuditTest(unittest.TestCase):
     def test_mark_write_failure_warns(self):
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "passwords.sha256").mkdir()   # 같은 이름의 폴더라 읽기·쓰기 모두 실패
-            with self.assertLogs("homecam.server", "WARNING") as cm:
+            with all_logs() as out:
                 self.start_app(d, "w1", "")
-            self.assertTrue(any("passwords.sha256" in m and "쓰지 못했습니다" in m for m in cm.output))
-            self.assertFalse(any("w1" in m for m in cm.output))
+            self.assertTrue(any(m.startswith("WARNING:") and "passwords.sha256" in m and "쓰지 못했습니다" in m for m in out))
+            self.assertFalse(any("w1" in m for m in out))   # 암호는 어느 수준의 로그에도 없다
+
+
+class BreathTest(unittest.TestCase):
+    """호흡수 추정(참고용): 관리자 상태와 손님 상태(표시용 필드만), 허브·긴 조회 tag 에는 없음. camsim breath 이벤트로 끝까지"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.fake = camsim.FakeCamera(1, Path(cls.tmp.name), FFMPEG)
+        cam_srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(cls.fake, CAM_TOKEN))
+        cam_srv.daemon_threads = True
+        cam_port = start(cam_srv)
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=f"http://127.0.0.1:{cam_port}")
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+        cls.app.start()
+        assert wait_for(lambda: cls.app.events.connected), "이벤트 스트림 연결 안 됨"
+
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+
+    def setUp(self):
+        self.old_warm, self.old_stale = camsim.BREATH_WARMUP_S, breath_mod.STALE_S
+        camsim.BREATH_WARMUP_S = 1.0
+        self.fake.breath_force, self.fake.breath_pause, self.fake.breath_reason = None, False, None
+
+    def tearDown(self):
+        camsim.BREATH_WARMUP_S, breath_mod.STALE_S = self.old_warm, self.old_stale
+        self.fake.breath_force, self.fake.breath_pause = None, False
+        ck = self.login()
+        self.req("PUT", "/api/config", {"breath_enabled": False, "breath_roi": None}, headers=ck)
+        self.app.state.camera.breath.clear()
+
+    def _raw(self, event: str, text: str):
+        """공기계 SSE 로 원문 그대로 보낸다(json.dumps 로 만들 수 없는 깊은 중첩 등)"""
+        msg = f"event: {event}\ndata: {text}\n\n".encode()
+        with self.fake.lock:
+            for q in list(self.fake.subscribers):
+                q.put_nowait(msg)
+
+    def test_breath_tune(self):
+        """호흡 측정 시험 설정(breath_tune): 관리자만 읽고 바꾼다. 값은 공기계 설정으로만 가고, 손님에게는 tuned 참·거짓만.
+        허브 응답에는 아무것도 없다. 설정 변경 기록에는 키와 값이 남는다(허용). breath_tune_spec(읽기 전용)은 관리자 설정 응답에만.
+        tuned 는 기본값과 다른 값이 하나라도 있을 때만 참(앱 담당 계약 2027-01-01)"""
+        ck, g = self.login(), self.login_guest()
+        js = {**ck, "Content-Type": "application/json"}
+        b = lambda h=ck: self.req("GET", "/api/state", headers=h)[1].get("breath") or {}
+        try:
+            cfg = self.req("GET", "/api/config", headers=ck)[1]
+            self.assertIsNone(cfg["breath_tune"])
+            spec = cfg["breath_tune_spec"]
+            self.assertEqual(spec["keys"]["points"], {"type": "int", "default": 300, "min": 100, "max": 600})
+            self.assertEqual((spec["version"], spec["keys"]["settle"], spec["presets"]),
+                             (3, {"type": "bool", "default": False}, {"big_breath": {"move_px": 3.0}, "small_breath": {}}))
+            self.assertEqual(self.req("PUT", "/api/config", {"breath_enabled": True}, js)[0], 200)
+            self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
+            self.assertIs(b()["tuned"], False)
+            # 기본값과 같은 값만이면 tuned 거짓
+            self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": {"confirm": 3, "join": False}}, js)[0], 200)
+            time.sleep(1.5)
+            self.assertIs(b()["tuned"], False)
+            tune = {"min_amp_px": 0.02, "confirm": 2, "join": True}
+            s, j, _ = self.req("PUT", "/api/config", {"breath_tune": tune}, js)
+            self.assertEqual((s, j["breath_tune"]), (200, tune))
+            self.assertTrue(wait_for(lambda: b().get("tuned") is True, 5))
+            self.assertTrue(wait_for(lambda: b(g).get("tuned") is True and b(g).get("state"), 5))   # 손님은 참·거짓만
+            # 손님은 설정을 읽지도 바꾸지도 못한다
+            self.assertEqual(self.req("GET", "/api/config", headers=g)[0], 403)
+            self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": None}, {**g, "Content-Type": "application/json"})[0], 403)
+            gs = json.dumps(self.req("GET", "/api/state", headers=g)[1])
+            self.assertNotIn("breath_tune", gs); self.assertNotIn("min_amp_px", gs); self.assertNotIn("big_breath", gs)
+            # 허브 응답에는 없다
+            hub = json.dumps(self.req("GET", "/hub/status")[1])
+            self.assertNotIn("tune", hub); self.assertNotIn("breath", hub)
+            # 틀린 값은 공기계 오류 코드 그대로(아무것도 안 바뀜)
+            for bad, code in (({"confirm": 0}, "bad_tune:confirm"), ({"nope": 1}, "bad_tune:nope"),
+                              # tune_order:bpm 은 지금 범위(bpm_min ≤ 30 < 40 ≤ bpm_max)로는 생기지 않는다(범위 오류가 먼저)
+                              ({"bpm_max": 40, "bpm_min": 40}, "bad_tune:bpm_min"),
+                              ({"window_min_s": 20, "window_max_s": 12}, "tune_order:window"),
+                              ({"window_min_s": 10, "bpm_min": 11}, "tune_order:cycles"),   # 10초 × 11회/분 / 60 < 2
+                              ({"points": 601}, "bad_tune:points"), ({"move_px": 0.5}, "bad_tune:move_px"),
+                              ("x", "bad_tune:breath_tune")):
+                s, j, _ = self.req("PUT", "/api/config", {"breath_tune": bad}, js)
+                self.assertEqual((s, j.get("code")), (400, code), bad)
+            s, j, _ = self.req("PUT", "/api/config", {"breath_tune_spec": {}}, js)
+            self.assertEqual((s, j.get("code")), (400, "bad_tune:breath_tune_spec"))   # 읽기 전용
+            self.assertEqual(self.req("GET", "/api/config", headers=ck)[1]["breath_tune"], tune)
+            ev = [x for x in self.app.audit.recent(50) if x["ev"] == "config_change" and "breath_tune" in x.get("keys", [])]
+            self.assertTrue(ev and ev[0]["result"] == 400 and "breath_tune" in ev[0]["changes"])   # 최신이 앞
+            # 모두 기본(null): tuned 가 거짓으로
+            s, j, _ = self.req("PUT", "/api/config", {"breath_tune": None}, js)
+            self.assertEqual((s, j["breath_tune"]), (200, None))
+            self.assertTrue(wait_for(lambda: b().get("tuned") is False, 5))
+            # 모르는 앱: 설정에 키가 없다(웹은 앱 업데이트 안내)
+            camsim.SIM_TUNE_OLD = True
+            self.assertFalse({"breath_tune", "breath_tune_spec"} & set(self.req("GET", "/api/config", headers=ck)[1]))
+            s, j, _ = self.req("PUT", "/api/config", {"breath_tune": {"confirm": 2}}, js)
+            self.assertEqual((s, j.get("code")), (400, "unknown_field:breath_tune"))
+        finally:
+            camsim.SIM_TUNE_OLD = False
+            self.req("PUT", "/api/config", {"breath_tune": None}, js)
+
+    def test_bad_numbers_keep_event_thread(self):
+        """BRS-01·02: 큰 정수·깊은 중첩·breath_view 의 큰 정수 뒤에도 이벤트 스레드가 살아 감지가 들어오고, 손님 상태가 200.
+        버린 breath 이벤트 수(BRS-03)는 관리자 상태에만"""
+        from homecam.server import guest_camera
+        deep = "[" * 100000 + "]" * 100000
+        for ev in ("breath", "detect", "status", "access"):
+            self.app.events.handle(ev, deep)                                # BRS-02: 깊은 중첩도 그 이벤트만 버림(예외가 밖으로 안 나감)
+        self.app.events.handle("breath", '{"ts_ms": 1, "state": "MEASURING", "bpm": 1%s}' % ("0" * 400))
+        self.assertEqual(guest_camera({"ok": True, "breath_view": {"lq": [10 ** 400, 0, 1, 1]}}), {"ok": True, "breath_view": {}})
+        ck = self.login()
+        before = self.req("GET", "/api/state", headers=ck)[1].get("breath_dropped", 0)
+        now = int(time.time() * 1000)
+        big = "1" + "0" * 400
+        self._raw("breath", '{"ts_ms": %d, "state": "MEASURING", "bpm": %s, "points": []}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "confidence": %s}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "warmup_left_s": %s, "confidence": 0.1}' % (now, big))
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "region": [%s, 0, 1, 1]}' % (now, big))
+        self._raw("breath", "[" * 100000 + "]" * 100000)
+        self._raw("breath", '{"ts_ms": %d, "state": "WARMUP", "x": %s%s}' % (now, "[" * 100000, "]" * 100000))
+        self._raw("status", '{"ok": true, "breath_view": {"lq": [%s, 0, 1, 1], "hq": [0, 0, 1, 1]}}' % big)
+        seq0 = self.app.state.det["motion"].seq
+        self.fake.detect("motion")
+        self.assertTrue(wait_for(lambda: self.app.state.det["motion"].seq > seq0, 5), "큰 숫자 뒤 감지가 안 들어옴(이벤트 스레드 끝남)")
+        self.assertTrue(self.app.events.thread.is_alive())
+        s, g, _ = self.req("GET", "/api/state", headers=self.login_guest())
+        self.assertEqual(s, 200)
+        self.assertEqual(g["camera"].get("breath_view"), {"hq": [0.0, 0.0, 1.0, 1.0]})   # 큰 정수인 화질만 뺌
+        self.assertNotIn("breath_dropped", g)
+        j = self.req("GET", "/api/state", headers=ck)[1]
+        self.assertGreaterEqual(j["breath_dropped"] - before, 4)
+        # 정상 값은 다시 들어온다
+        self._raw("breath", json.dumps({"ts_ms": int(time.time() * 1000), "state": "WARMUP", "confidence": 0.2, "reason": "collecting"}))
+        self.assertTrue(wait_for(lambda: (self.req("GET", "/api/state", headers=ck)[1]["breath"] or {}).get("confidence") == 0.2, 3))
+
+    def test_handle_never_raises(self):
+        """BRS-01: 처리 중 어떤 예외가 나도 그 메시지만 버린다. 로그는 예외 종류만, 같은 종류는 한 번"""
+        link, ev = self.app.state.camera.breath, self.app.events
+        def boom(_obj):
+            raise ZeroDivisionError("값")
+        old, link.update = link.update, boom
+        ev._bad_kinds.discard("ZeroDivisionError")
+        try:
+            with all_logs() as out:
+                for _ in range(3):
+                    ev.handle("breath", '{"ts_ms": 1, "state": "OFF"}')
+        finally:
+            link.update = old
+        warn = [x for x in out if x.startswith("WARNING:")]
+        self.assertEqual(len(warn), 1, out)
+        self.assertIn("ZeroDivisionError", warn[0])
+        self.assertFalse([x for x in out if "값" in x], out)         # 예외 내용(값)은 어느 수준의 로그에도 남기지 않는다
+
+    def test_old_app_has_no_breath(self):
+        self.app.state.camera.breath.clear()
+        j = self.req("GET", "/api/state", headers=self.login())[1]
+        self.assertIn("breath", j)
+        self.assertIsNone(j["breath"])                    # 이벤트를 보낸 적 없음: 화면은 지금과 같다
+        self.assertIs(j["camera"].get("breath_enabled"), False)   # 새 앱은 꺼져 있어도 키를 보냄(값은 거짓·null)
+        self.assertIsNone(j["camera"].get("breath_ms_avg"))
+
+    def test_guest_display_only_not_hub(self):
+        hub0 = self.req("GET", "/hub/status")[1]
+        # 로그인은 먼저 해 둔다: 암호 확인이 느린 PC 에서 5초를 넘기면 호흡 값이 (맞게) OFFLINE 이 되어 시험이 흔들린다
+        ack, gck = self.login(), self.login_guest()
+        self.app.events.handle("breath", json.dumps({
+            "ts_ms": int(time.time() * 1000), "state": "MEASURING", "bpm": 33.0, "confidence": 0.7, "reason": None,
+            "region": [0.4, 0.3, 0.2, 0.2], "points": [[0.45, 0.35]], "vectors": [[0, -1]],
+            "wave": {"end_ts_ms": int(time.time() * 1000), "dt_ms": 100, "v": [0.1, 0.2]}, "frame": [640, 480]}))
+        j = self.req("GET", "/api/state", headers=ack)[1]
+        self.assertEqual((j["breath"]["state"], j["breath"]["bpm"]), ("MEASURING", 33.0))
+        # 손님: 사용자 결정(2026-12-30)으로 호흡 표시를 본다. 표시용 필드만, 키를 고정(더 늘면 실패)
+        g = self.req("GET", "/api/state", headers=gck)[1]
+        self.assertEqual(set(g["breath"]), {"state", "ts_ms", "age_ms", "confidence", "reason", "region", "points",
+                                            "frame", "bpm", "vectors", "wave", "since"})
+        self.assertEqual(g["breath"]["since"]["kind"], "measured")   # 지난 시간: 종류와 ms 만(진단 없음)
+        self.assertEqual((g["breath"]["bpm"], g["breath"]["points"]), (33.0, [[0.45, 0.35]]))
+        self.assertEqual(set(g["breath"]["wave"]), {"end_ts_ms", "dt_ms", "v"})
+        # 진단·처리 부담·설정값(breath_enabled 등)·stream_fov 는 계속 손님에게 없다. breath_view(그리기 보정값)만 간다
+        self.assertFalse([k for k in g["camera"] if (k.startswith("breath") and k != "breath_view") or k == "stream_fov"])
+        for c in g["cams"]:
+            self.assertFalse([k for k in c if "breath" in k])
+        # 손님은 호흡 설정을 바꾸지 못한다(관리자 전용 경로, 값 그대로)
+        before = self.req("GET", "/api/config", headers=ack)[1]
+        for body in ({"breath_enabled": True}, {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, {"breath_roi": None}):
+            self.assertEqual(self.req("PUT", "/api/config", body, headers=gck)[0], 403, body)
+        after = self.req("GET", "/api/config", headers=ack)[1]
+        self.assertEqual((after["breath_enabled"], after["breath_roi"]), (before["breath_enabled"], before["breath_roi"]))
+        self.assertEqual(self.req("GET", "/api/config", headers=gck)[0], 403)
+        hub = self.req("GET", "/hub/status")[1]
+        self.assertFalse([k for k in hub if "breath" in k])
+        self.assertEqual(hub["tag"], hub0["tag"])        # 호흡 값은 긴 조회 tag 를 바꾸지 않는다
+        # 틀린 값은 버린다(옛 값 그대로)
+        self.app.events.handle("breath", json.dumps({"ts_ms": 1, "state": "MEASURING", "bpm": 999}))
+        self.assertEqual(self.req("GET", "/api/state", headers=ack)[1]["breath"]["bpm"], 33.0)
+
+    def test_eval_diag_admin_only(self):
+        """판정 단계 진단(breath_diag 의 step_by·evals·eval_by·restart_by·last_eval): 관리자 상태에만. 손님 응답·로그·감사 기록에 없다"""
+        ck = self.login()
+        st = lambda: self.req("GET", "/api/state", headers=ck)[1]
+        keys = {"step_by", "evals", "eval_by", "restart_by", "last_eval"}
+        try:
+            with self.assertLogs("homecam", level="DEBUG") as logs:
+                self.assertEqual(self.req("PUT", "/api/config", {"breath_enabled": True}, headers=ck)[0], 200)
+                self.assertTrue(wait_for(lambda: keys <= set((st()["camera"].get("breath_diag") or {})), 12))
+                d = st()["camera"]["breath_diag"]
+                self.assertEqual(d["last_eval"]["group"], 18)
+                g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+                gc = self.req("GET", "/api/cams", headers=self.login_guest())[1]
+            blob = json.dumps(g) + json.dumps(gc)
+            self.assertEqual(d["last_eval"]["still_amp_px"], 0.04)
+            for k in keys | {"breath_diag", "group_amp_px", "peak_ratio", "still_amp_px"}:
+                self.assertNotIn(k, blob)                                                 # 손님 응답
+                self.assertFalse([r for r in logs.output if k in r], k)                   # 로그
+                self.assertFalse([x for x in self.app.audit.recent(500) if k in json.dumps(x)], k)   # 감사 기록(디스크에 남는 것)
+            self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "breath" in k or k in keys])
+        finally:
+            self.req("PUT", "/api/config", {"breath_enabled": False}, headers=ck)
+
+    def test_camsim_flow(self):
+        """켜기 → WARMUP → MEASURING(bpm·물결·화살표) → 상태 바뀜 → 끊김 OFFLINE → 끄기 OFF. 처리 시간 값도 관리자 상태에"""
+        ck = self.login()
+        st = lambda: self.req("GET", "/api/state", headers=ck)[1]
+        b = lambda: st()["breath"] or {}
+        s, cfg, _ = self.req("PUT", "/api/config", {"breath_enabled": True}, headers=ck)
+        self.assertEqual((s, cfg["breath_enabled"]), (200, True))
+        self.assertTrue(wait_for(lambda: b().get("state") == "WARMUP", 4))
+        self.assertNotIn("bpm", b())
+        self.assertTrue(0 <= b().get("warmup_left_s", -1) <= camsim.BREATH_WARMUP_S)   # 준비 남은 시간
+        w = b()
+        self.assertEqual((w["roi"], len(w["watch"]), "tracks" in w), (None, 20, False))   # 측정 영역(없음)·따라가는 점
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertIn(g["breath"]["state"], ("WARMUP", "MEASURING"))   # 손님도 준비 상태를 본다(사용자 결정 2026-12-30)
+        self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "warmup" in k or "breath" in k])
+        self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))
+        m = b()
+        self.assertNotIn("warmup_left_s", m)
+        self.assertNotIn("watch", m)
+        self.assertEqual((m["tracks"]["idx"], m["tracks"]["dt_ms"], len(m["tracks"]["xy"][0])), (list(range(12)), 200, 32))   # 16표본
+        self.assertEqual(m["tracks"]["xy"][1][20:22], [None, None])   # 놓친 표본
+        self.assertEqual((m["bpm"], len(m["wave"]["v"]), len(m["vectors"]), len(m["points"]), m["frame"]),
+                         (30.0, 30, 12, 12, [640, 480]))
+        self.assertTrue(wait_for(lambda: isinstance(st()["camera"].get("breath_ms_avg"), (int, float)), 3))
+        cam = st()["camera"]
+        self.assertIn("lq", cam["breath_view"])
+        self.assertIs(cam["breath_enabled"], True)
+        self.assertIn(cam["breath_state"], ("WARMUP", "MEASURING"))   # 상태(status)는 켤 때와 10초마다 오므로 켤 때 값일 수 있음
+        self.assertIn("analysis", cam["stream_fov"])
+        self.assertEqual(set(cam["breath_diag"]["moving_by"]), {"moved", "lost", "common", "few_points", "detector"})
+        g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        self.assertEqual(g["breath"]["state"], "MEASURING")
+        self.assertEqual(set(g["breath"]["tracks"]), {"end_ts_ms", "dt_ms", "idx", "xy"})   # 손님도 궤적(표시용)
+        self.assertIn("roi", g["breath"])
+        self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if k in ("roi", "watch", "tracks") or "breath" in k])
+        self.assertEqual(g["camera"]["breath_view"], {q: [float(x) for x in cam["breath_view"][q]] for q in ("lq", "hq") if q in cam["breath_view"]})
+        # 진단(breath_diag)·처리 부담·설정값·stream_fov 는 손님에게 없다(breath_view 만 감)
+        self.assertFalse([k for k in g["camera"] if (k.startswith("breath") and k != "breath_view") or k == "stream_fov"])
+        # 영역을 정하면 그 안에서 고른다
+        s, _, _ = self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, headers=ck)
+        self.assertEqual(s, 200)
+        self.assertTrue(wait_for(lambda: b().get("region") == [0.1, 0.1, 0.3, 0.3], 3))
+        self.assertEqual(b()["roi"], [0.1, 0.1, 0.3, 0.3])
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.9, 0.1, 0.3, 0.3]}, headers=ck)[0], 400)
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.04, 0.3]}, headers=ck)[0], 400)
+        # 상태를 바꾸면 앱 메시지의 숫자(bpm)·물결·화살표는 바로 빠진다(앱 메시지 규칙은 그대로)
+        self.assertTrue(wait_for(lambda: b().get("state") == "MEASURING", 5))   # 영역을 바꿔 지운 뒤 다시 잼
+        self.fake.breath_force = "MOVING"
+        self.assertTrue(wait_for(lambda: b().get("state") == "MOVING", 3))
+        self.assertFalse({"bpm", "wave", "vectors"} & set(b()))
+        # 예전에는 MEASURING 이 아니면 숫자가 하나도 없어야 했다. 사용자 결정(2027-01-01)으로 마지막 숫자를 회색으로 남기므로
+        # 서버가 지난 값을 따로 last(숫자·시험 설정 여부·잰 뒤 지난 ms)로 준다. 손님도 같은 세 값만. 허브에는 없음
+        last = b()["last"]
+        self.assertEqual((set(last), last["bpm"], last["tuned"]), ({"bpm", "tuned", "ago_ms"}, 30.0, False))
+        gl = self.req("GET", "/api/state", headers=self.login_guest())[1]["breath"]["last"]
+        self.assertEqual(set(gl), {"bpm", "tuned", "ago_ms"})
+        self.assertFalse([k for k in self.req("GET", "/hub/status")[1] if "breath" in k or k == "last"])
+        # 측정 조건(시험 설정)을 바꾸면 지난 값을 바로 지운다. 같은 값을 다시 보내는 것은 바꾼 것이 아님
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_roi": [0.1, 0.1, 0.3, 0.3]}, headers=ck)[0], 200)
+        self.assertIn("last", b())
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": {"confirm": 2}}, headers=ck)[0], 200)
+        self.assertNotIn("last", b())
+        self.assertEqual(self.req("PUT", "/api/config", {"breath_tune": None}, headers=ck)[0], 200)
+        # MOVING 의 settling(이불이 자리 잡기를 기다림)도 버리지 않고 관리자·손님에게 그대로
+        self.fake.breath_reason = "settling"
+        self.assertTrue(wait_for(lambda: b().get("reason") == "settling", 3))
+        self.assertEqual(self.req("GET", "/api/state", headers=self.login_guest())[1]["breath"]["reason"], "settling")
+        self.fake.breath_reason = None
+        # 측정 불가 까닭(웹 배지 문구를 나눔)은 그대로 전해진다
+        self.fake.breath_reason, self.fake.breath_force = "too_dark", "NO_SIGNAL"
+        self.assertTrue(wait_for(lambda: b().get("reason") == "too_dark", 3))
+        self.assertEqual(b()["state"], "NO_SIGNAL")
+        self.fake.breath_reason = None
+        # 끊김: 새 값이 STALE_S 넘게 없으면 OFFLINE(숫자·점 없음)
+        breath_mod.STALE_S = 1.0
+        self.fake.breath_pause = True
+        self.assertTrue(wait_for(lambda: b().get("state") == "OFFLINE", 4))
+        self.assertLessEqual(set(b()), {"state", "ts_ms", "age_ms", "since"})
+        self.fake.breath_pause, self.fake.breath_force = False, None
+        self.assertTrue(wait_for(lambda: b().get("state") in ("WARMUP", "MEASURING"), 4))
+        # 끄면 OFF 한 번, 그 뒤 처리 시간 값도 빠진다
+        self.req("PUT", "/api/config", {"breath_enabled": False}, headers=ck)
+        self.assertTrue(wait_for(lambda: b().get("state") == "OFF", 4))
+        self.assertTrue(wait_for(lambda: st()["camera"].get("breath_enabled") is False
+                                 and st()["camera"].get("breath_ms_avg") is None, 3))
 
 
 class HubWaitTest(unittest.TestCase):
@@ -1488,6 +1986,44 @@ class MultiCamTest(unittest.TestCase):
         # 둘째 공기계의 연결 상태는 따로 둔다(감지·허용 창만 합침)
         self.assertIsNot(self.app.units["door"].state.camera, self.app.state.camera)
 
+    wait_req = HubWaitTest.wait_req
+    nonce = HubWaitTest.nonce
+    hub_sig = staticmethod(ServerTest.hub_sig)
+
+    def test_online_one_cam_drops(self):
+        """rtsp.cams[].online: 한 대만 끊기면 그 값만 false(배터리도 null), 다른 공기계 값은 그대로.
+        기다리던 긴 조회는 바로 돌아온다(online 이 tag 에 들어감)"""
+        self.n = 0
+        st, door = self.app.state, self.app.units["door"].state.camera
+        hub = lambda: {c["id"]: c for c in self.req("GET", "/hub/status")[1]["rtsp"]["cams"]}
+        self.assertTrue(wait_for(lambda: [c["online"] for c in hub().values()] == [True, True]))
+        before = hub()
+        tag0 = self.req("GET", "/hub/status")[1]["tag"]
+        door.seen = lambda: None            # 시험 동안 door 의 heartbeat 를 받지 않은 것으로 둔다
+        def back():
+            if "seen" in vars(door):
+                del door.seen
+                door.seen()
+        self.addCleanup(back)
+        box = {}
+        t = threading.Thread(target=lambda: box.update(r=self.wait_req(20, tag0)), daemon=True)
+        t.start()
+        self.assertTrue(wait_for(lambda: st.hub_waiting == 1, 5))
+        t0 = time.monotonic()
+        door.last_seen = door.clock() - door.offline_after_s - 1   # door 끊김(마지막 소식 뒤 15초 넘음)
+        st._wake()
+        t.join(5)
+        s, j, _, sig_ok = box["r"]
+        self.assertEqual((s, j["wait_result"], sig_ok), (200, "changed", True))
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertNotEqual(j["tag"], tag0)
+        cams = {c["id"]: c for c in j["rtsp"]["cams"]}
+        self.assertEqual((cams["door"]["online"], cams["door"]["battery"], cams["door"]["plugged"]), (False, None, None))
+        self.assertEqual(cams["living"], before["living"])          # 끊기지 않은 공기계는 그대로
+        self.assertFalse(j["camera_ok"])
+        back()
+        self.assertTrue(wait_for(lambda: hub()["door"]["online"] is True, 3))   # 다시 붙으면 true
+
     def test_config_per_camera(self):
         ck = self.login()
         a = self.req("GET", "/api/config", headers=ck)[1]
@@ -1541,7 +2077,7 @@ class MultiCamTest(unittest.TestCase):
         self.assertEqual(self.req("GET", "/hub/status")[1]["motion_seq"], n + 1)
 
     def test_detection_per_camera(self):
-        """영상 위 감지 배지: cams[].motion·sound 는 감지한 공기계에만(관리자). 손님 cams 에는 없고, 허브 응답 모양은 그대로"""
+        """영상 위 감지 배지: cams[].motion·sound 는 감지한 공기계에만. 손님도 같은 값(사용자 결정 2026-12-30), 허브 응답 모양은 그대로"""
         with self.app.state.lock:
             self.app.state.cam_det.clear()   # 다른 시험의 감지(유지 시간 30초)를 지운다
         ck = self.login()
@@ -1558,8 +2094,10 @@ class MultiCamTest(unittest.TestCase):
                                     "call_allow_remaining_s", "camera_ok", "rtsp", "nonce", "tag", "wait_s"})
         self.assertEqual((hub["sound"], hub["motion"] in ("active", "inactive")), ("detected", True))   # 합친 값, 뜻 그대로
         g = self.req("GET", "/api/state", headers=self.login_guest())[1]
+        # 손님: 지금의 움직임·소리(배지)만 본다(사용자 결정 2026-12-30). 녹화 중(rec)·감지 기록·합친 감지 값은 계속 없음
         for c in g["cams"]:
-            self.assertEqual(set(c), {"id", "name", "ok", "rot", "flip_h", "flip_v"})       # 손님: 감지 값 없음
+            self.assertEqual(set(c), {"id", "name", "ok", "rot", "flip_h", "flip_v", "motion", "sound"})
+        self.assertEqual({c["id"]: c["sound"] for c in g["cams"]}, {"living": False, "door": True})
         for k in ("motion", "sound", "motion_seq", "sound_seq", "recent"):
             self.assertNotIn(k, g)
 
@@ -1623,6 +2161,200 @@ class MultiCamTest(unittest.TestCase):
         c.close()
         self.assertEqual(data[4:8], b"ftyp")
         self.assertGreaterEqual(len(data), 60_000)
+
+
+class RoiFollowTest(unittest.TestCase):
+    """줌을 바꾸면 호흡 측정 영역(breath_roi)을 같은 자리로 옮긴다(RPi, 공기계마다 따로 기억, 다시 시작해도 유지)."""
+
+    @classmethod
+    def setUpClass(cls):
+        # 다시 시작 시험의 두 번째 App 이 감사 로그를 늦게 다시 열 수 있어(Windows 는 열린 파일을 못 지움) 정리 실패는 무시한다
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        urls, cls.fakes = [], []
+        for i, tok in enumerate((CAM_TOKEN, "e" * 32)):
+            fake = camsim.FakeCamera(6, Path(cls.tmp.name) / f"cam{i}", FFMPEG)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), camsim.make_handler(fake, tok))
+            srv.daemon_threads = True
+            urls.append(f"http://127.0.0.1:{start(srv)}")
+            cls.fakes.append(fake)
+        cams = [CameraConfig("a", "", urls[0], CAM_TOKEN), CameraConfig("b", "", urls[1], "e" * 32)]
+        cls.cfg = Config(host="127.0.0.1", port=0, password_hash=PW_HASH, admin_password_hash=ADMIN_HASH,
+                         hub_allow=["127.0.0.1"], hub_token=HUB_TOKEN, camera_token=CAM_TOKEN,
+                         camera_base_url=urls[0], cameras=cams, state_dir=str(Path(cls.tmp.name) / "state"))
+        cls.app = App(cls.cfg)
+        cls.port = start(make_server(cls.app))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.audit.close()   # 감사 로그 파일을 닫아야 임시 폴더를 지울 수 있다(Windows)
+
+    req = ServerTest.req
+    login = ServerTest.login
+    login_guest = ServerTest.login_guest
+
+    def setUp(self):
+        self.ck = self.login()
+        self.js = {**self.ck, "Content-Type": "application/json"}
+        for cam in ("a", "b"):
+            self.put({"lens_id": "", "zoom": 1.0, "breath_roi": None}, cam)
+
+    def put(self, body, cam="a", ver=True):
+        if ver:
+            body = {"version": self.req("GET", f"/api/config?cam={cam}", headers=self.ck)[1]["version"], **body}
+        return self.req("PUT", f"/api/config?cam={cam}", body, self.js)
+
+    def cfg_of(self, cam="a"):
+        return self.req("GET", f"/api/config?cam={cam}", headers=self.ck)[1]
+
+    def redraw(self, cam="a", ck=None):
+        return self.req("GET", f"/api/state?cam={cam}", headers=ck or self.ck)[1].get("roi_follow", "(없음)")
+
+    def close(self, a, b):
+        self.assertEqual(len(a), 4)
+        for x, y in zip(a, b):
+            self.assertAlmostEqual(x, y, places=6, msg=f"{a} != {b}")
+
+    def test_zoom_moves_and_restores(self):
+        R = [0.05, 0.1, 0.3, 0.3]
+        self.assertEqual(self.put({"breath_roi": R})[0], 200)
+        s, j, _ = self.put({"zoom": 1.5})
+        self.assertEqual((s, j["zoom"], j["roi_follow"]), (200, 1.5, {"result": "moved", "reason": None}))
+        self.close(j["breath_roi"], [0, 0, 0.275, 0.35])          # 한 요청으로 줌과 영역이 함께 바뀜
+        self.close(self.cfg_of()["breath_roi"], [0, 0, 0.275, 0.35])
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)                       # 잘린 부분까지 처음 영역
+        # 1 → 2 → 1.5: 늘 그린 영역에서 계산
+        self.put({"breath_roi": [0.1, 0.4, 0.2, 0.2]})
+        self.put({"zoom": 2.0})
+        s, j, _ = self.put({"zoom": 1.5})
+        self.close(j["breath_roi"], [0, 0.35, 0.2, 0.3])
+        ev = [x for x in self.app.audit.recent(50) if x["ev"] == "config_change" and x.get("roi_follow")]
+        self.assertEqual(ev[-1]["roi_follow"], "moved")
+        self.assertIn("breath_roi", ev[-1]["keys"])                # 자동으로 넣은 영역도 기록에 남김
+        # 다른 설정만 바꾸면 그대로, 응답에 roi_follow 없음
+        s, j, _ = self.put({"pre_buffer_s": 6})
+        self.assertNotIn("roi_follow", j)
+        self.close(j["breath_roi"], [0, 0.35, 0.2, 0.3])
+        self.put({"pre_buffer_s": 5})
+
+    def test_too_small_and_guest(self):
+        R = [0.1, 0.4, 0.2, 0.2]
+        self.put({"breath_roi": R})
+        s, j, _ = self.put({"zoom": 2.4})
+        self.assertEqual((s, j["zoom"], j["breath_roi"]), (200, 2.4, None))   # 줌은 바뀌고 영역은 비움(억지로 안 만듦)
+        self.assertEqual(j["roi_follow"], {"result": "redraw", "reason": "too_small"})
+        self.assertEqual(self.redraw(), {"redraw": "too_small"})
+        self.assertEqual(self.redraw(ck=self.login_guest()), "(없음)")       # 손님에게는 새로 보이는 것 없음
+        self.put({"zoom": 4.0})
+        self.assertEqual(self.redraw(), {"redraw": "outside"})
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual((j["breath_roi"], j["roi_follow"]["result"]), (R, "moved"))   # 기준 줌으로 돌아오면 복원
+        self.assertEqual(self.redraw(), {"redraw": None})
+        # 다시 그리면 안내가 사라지고 그 영역이 기준
+        self.put({"zoom": 2.4})
+        self.put({"breath_roi": [0.3, 0.3, 0.3, 0.3]})
+        self.assertEqual(self.redraw(), {"redraw": None})
+        s, j, _ = self.put({"zoom": 1.2})
+        self.close(j["breath_roi"], [0.4, 0.4, 0.15, 0.15])
+
+    def test_no_roi_and_lens(self):
+        s, j, _ = self.put({"zoom": 2.0})
+        self.assertEqual((s, j["breath_roi"]), (200, None))
+        self.assertNotIn("roi_follow", j)                           # 영역이 없으면 아무것도 안 함
+        self.put({"zoom": 1.0})
+        R = [0.3, 0.3, 0.2, 0.2]
+        self.put({"breath_roi": R})
+        s, j, _ = self.put({"lens_id": "cam-2"})                     # 렌즈를 바꾸면 옮기지 않고 다시 그리라고
+        self.assertEqual((s, j["lens_id"], j["breath_roi"]), (200, "cam-2", None))
+        self.assertEqual(j["roi_follow"], {"result": "redraw", "reason": "lens"})
+        s, j, _ = self.put({"lens_id": "", "zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)
+
+    def test_camera_rejects_or_clamps(self):
+        R = [0.45, 0.45, 0.05, 0.05]
+        self.put({"breath_roi": R})
+        # 범위 밖 줌(기본 렌즈 8배까지): 공기계가 거절하면 아무것도 안 바뀌고 기억도 그대로
+        s, j, _ = self.put({"zoom": 9.0})
+        self.assertEqual((s, j.get("code")), (400, "out_of_range:zoom"))
+        c = self.cfg_of()
+        self.assertEqual((c["zoom"], c["breath_roi"]), (1.0, R))
+        # 버전이 엇갈리면 409, 아무것도 안 바뀜
+        s, _, _ = self.req("PUT", "/api/config?cam=a", {"version": c["version"] - 1, "zoom": 2.0}, self.js)
+        self.assertEqual(s, 409)
+        self.assertEqual(self.cfg_of()["breath_roi"], R)
+        # 잘라 받는 공기계(시험용): 받아들인 8배로 다시 계산해 영역만 한 번 더 보낸다
+        camsim.ZOOM_CLAMP = True
+        try:
+            s, j, _ = self.put({"zoom": 9.0})
+        finally:
+            camsim.ZOOM_CLAMP = False
+        self.assertEqual((s, j["zoom"]), (200, 8.0))
+        self.close(j["breath_roi"], [0.1, 0.1, 0.4, 0.4])            # 9배 값 [0.05, 0.05, 0.45, 0.45] 이 아님
+        self.close(self.cfg_of()["breath_roi"], [0.1, 0.1, 0.4, 0.4])
+        s, j, _ = self.put({"zoom": 1.0})
+        self.assertEqual(j["breath_roi"], R)
+
+    def test_per_cam_and_restart(self):
+        self.put({"breath_roi": [0.05, 0.1, 0.3, 0.3]}, "a")
+        self.put({"breath_roi": [0.6, 0.6, 0.3, 0.3]}, "b")
+        self.put({"zoom": 1.5}, "a")
+        self.assertEqual(self.cfg_of("b")["breath_roi"], [0.6, 0.6, 0.3, 0.3])   # 다른 공기계는 그대로
+        self.put({"zoom": 2.0}, "b")
+        state = Path(self.cfg.state_dir)
+        self.assertTrue((state / "roi_follow.json").exists() and (state / "roi_follow-b.json").exists())
+        # RPi 다시 시작: 같은 state_dir 로 새 App. 기억이 남아 잘린 부분까지 돌아온다
+        app2 = App(self.cfg)
+        port2 = start(make_server(app2))
+        try:
+            old = self.port
+            self.port = port2
+            ck = self.login()
+            self.ck, self.js = ck, {**ck, "Content-Type": "application/json"}
+            s, j, _ = self.put({"zoom": 1.0}, "a")
+            self.assertEqual(j["breath_roi"], [0.05, 0.1, 0.3, 0.3])
+            s, j, _ = self.put({"zoom": 1.0}, "b")
+            self.assertEqual(j["breath_roi"], [0.6, 0.6, 0.3, 0.3])
+        finally:
+            self.port = old
+        # 공기계 값이 마지막으로 보낸 값과 다르면(다른 곳에서 바꿈) 기억을 버리고 지금 값 기준
+        self.fakes[0].config["breath_roi"] = [0.4, 0.4, 0.2, 0.2]
+        self.ck = self.login()
+        self.js = {**self.ck, "Content-Type": "application/json"}
+        s, j, _ = self.put({"zoom": 2.0}, "a")
+        self.close(j["breath_roi"], [0.3, 0.3, 0.4, 0.4])            # 기억(그린 영역)이 아니라 공기계의 지금 값을 2배
+        app2.audit.close()
+
+
+class RoiFollowViewTest(unittest.TestCase):
+    """옮긴 영역이 회전·반전 화면에서도 같은 자리(그린 영역을 보이는 화면 가운데 기준으로 k배 한 자리)에 그려지는지.
+    웹은 영역을 회전 전 분석 좌표 그대로 frameToView 로 그린다(app.js)."""
+
+    def test_display_position(self):
+        from homecam.roifollow import scale_roi
+        node = __import__("shutil").which("node")
+        if not node:
+            self.skipTest("node 없음")
+        from tests.test_web_view import app_src   # 나눈 화면 코드(app-*.js)를 index.html 순서로 이은 것
+        src = app_src()
+        import re as _re
+        fn = _re.search(r"^function frameToView\(x, y, v\) \{.*?^\}\n", src, _re.S | _re.M).group(0)
+        R, k = [0.3, 0.35, 0.2, 0.25], 1.5
+        M = scale_roi(R, k)[0]
+        cases = [{"rot": r, "fx": fx, "fy": fy} for r in (0, 90, 180, 270) for fx in (1, -1) for fy in (1, -1)]
+        script = fn + """
+const cs = JSON.parse(require("fs").readFileSync(0, "utf8"));
+const corners = (r) => [[r[0], r[1]], [r[0] + r[2], r[1]], [r[0], r[1] + r[3]], [r[0] + r[2], r[1] + r[3]]];
+console.log(JSON.stringify(cs.c.map((c) => {
+  const v = { W: 400, H: 700, vw: 720, vh: 480, ...c };
+  return [corners(cs.R).map(([x, y]) => frameToView(x, y, v)), corners(cs.M).map(([x, y]) => frameToView(x, y, v))];
+})));"""
+        r = __import__("subprocess").run([node, "-e", script], input=json.dumps({"c": cases, "R": R, "M": M}),
+                                         capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for c, (orig, moved) in zip(cases, json.loads(r.stdout)):
+            for a, b in zip(orig, moved):
+                self.assertAlmostEqual(b["dx"], a["dx"] * k, places=6, msg=c)
+                self.assertAlmostEqual(b["dy"], a["dy"] * k, places=6, msg=c)
 
 
 if __name__ == "__main__":

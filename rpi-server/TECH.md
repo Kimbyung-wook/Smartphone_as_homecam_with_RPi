@@ -44,7 +44,7 @@ flowchart LR
 ```
 
 - RPi는 미디어를 지나가게 하지 않는다. 메모리·CPU 부담이 시그널링 한 번뿐이다
-- 웹 화면(WEB-03, `app.js`의 `call`)
+- 웹 화면(WEB-03, `app-call.js`의 `call`)
   - 허용이 켜져 있을 때만 "영상통화" 버튼이 눌린다(2초마다 `/api/state`)
   - `getUserMedia`: 음성(에코 제거) + 앞 카메라 640x480. 카메라를 못 쓰면 음성만 보내고 영상은 받기만 한다(`recvonly`)
   - `RTCPeerConnection({iceServers: []})`: 집 안 host 후보만. ICE 를 다 모으거나 3초가 지나면 offer 를 보낸다
