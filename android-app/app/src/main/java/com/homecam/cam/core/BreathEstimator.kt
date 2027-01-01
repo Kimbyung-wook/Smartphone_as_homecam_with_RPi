@@ -240,7 +240,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private var bucketTs = 0L
     private var prevTs = 0L
 
-    private var tracker: FlowTracker? = null
+    private var tracker: PointTrack? = null
     /**
      * [tracker]의 앞쪽 이 수만큼이 측정 점(호흡 후보, 움직인 점 판정, 화면 표시). 나머지는 측정 영역 둘레의 기준 점으로,
      * 공통 흔들림을 구하는 데만 쓴다. 영역이 없으면 모두 측정 점
@@ -254,11 +254,22 @@ class BreathEstimator(private val cfg: Config = Config()) {
     private val motion = MotionCheck(cfg, geo)
     private val joins = JoinControl(cfg, geo, win)
     private val eval = Evaluator(cfg, geo, win)
+    /** 점 고르기와 추적. 평소에는 영상에서, PC 재생([BreathReplay])에서는 기록에서 */
+    internal var source: TrackSource = LiveTracks(cfg, geo)
+    /** 점 움직임 기록(BRR-03). null이면 아무것도 하지 않는다(기본) */
+    internal var tap: BreathTap? = null
+    /** 지금 분석 영상 너비. 아직 프레임을 받지 않았으면 0 */
+    internal val frameWidth: Int get() = w
     private var moving = false
     private var lastMoveT = 0.0
     private var nextEvalT = 0.0
 
     fun reset() {
+        tap?.onReset(BreathTap.RESET_REQUEST, w, h)
+        clear()
+    }
+
+    private fun clear() {
         bucketN = 0
         tracker = null
         motion.clearMovers()
@@ -284,13 +295,15 @@ class BreathEstimator(private val cfg: Config = Config()) {
      */
     fun addFrame(y: ByteArray, width: Int, height: Int, rowStride: Int, pixelStride: Int, tsNs: Long, externalMotion: Boolean = false): Result? {
         if (width != w || height != h) {
-            reset()
+            tap?.onReset(BreathTap.RESET_SIZE, width, height)
+            clear()
             w = width
             h = height
             sum = IntArray(w * h)
         } else if (prevTs != 0L && (tsNs <= prevTs || tsNs - prevTs > GAP_NS)) {
             // 프레임이 끊기면 앞뒤를 이어 붙이지 않는다
-            reset()
+            tap?.onReset(BreathTap.RESET_GAP, w, h)
+            clear()
         }
         prevTs = tsNs
         var out: Result? = null
@@ -320,27 +333,51 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val k = 1f / bucketN
         var ls = 0.0
         for (i in 0 until w * h) { img.px[i] = sum[i] * k; if (i and 15 == 0) ls += img.px[i] }
-        lastLuma = (ls / ((w * h + 15) / 16)).toFloat()
-        lastBucketFrames = bucketN
+        val luma = (ls / ((w * h + 15) / 16)).toFloat()
+        val frames = bucketN
         val ts = bucketStart + bucketTs / bucketN
         bucketN = 0
+        tap?.onImage(img)
+        return finishStep(Pyramid.build(img), ts, frames, bucketMotion, luma)
+    }
+
+    /** 0.1초 묶음 하나를 분석한다. [pyr]는 재생([replayStep])에서 null */
+    private fun finishStep(pyr: Pyramid?, ts: Long, frames: Int, external: Boolean, luma: Float): Result {
+        lastLuma = luma
+        lastBucketFrames = frames
+        tap?.onBucket(ts, frames, external, luma)
         lastMotion = null
         eval.lastEval = null
         lastRestart = null
         lastJoin = null
         joins.lastSettle = null
         joins.lastTrimmedS = 0.0
-        return step(Pyramid.build(img), ts, bucketMotion).let { r ->
+        return step(pyr, ts, external).let { r ->
             if (r.state == State.MEASURING || r.watch.isNotEmpty()) r else r.withWatch(watchPoints())
-        }.also { last = it }
+        }.also { last = it; tap?.onResult(it) }
     }
 
-    private fun step(pyr: Pyramid, ts: Long, external: Boolean = false): Result {
+    /** PC 재생: 기록의 묶음 하나를 분석한다. 점은 [source]가 기록에서 준다 */
+    internal fun replayStep(ts: Long, frames: Int, external: Boolean, luma: Float): Result = finishStep(null, ts, frames, external, luma)
+
+    /** PC 재생: 기록의 처음부터 다시 잼(크기 바뀜·끊김·요청). 공기계의 [reset]·[addFrame]과 같은 정리를 한다 */
+    internal fun replayReset(width: Int, height: Int) {
+        clear()
+        w = width
+        h = height
+    }
+
+    private fun step(pyr: Pyramid?, ts: Long, external: Boolean = false): Result {
         stepMoveCause = null
         val t = ts / 1e9
         val tr = tracker
         if (tr == null) {
             refresh(pyr, t)
+            return waiting(ts)
+        }
+        if (source.stale(tr)) {
+            // 재생만: 공기계가 점을 새로 골라 지금 점으로는 더 따라갈 수 없음(BRR-02 강제)
+            refresh(pyr, t, "replay")
             return waiting(ts)
         }
         if (nMeas < MIN_POINTS) {
@@ -352,7 +389,8 @@ class BreathEstimator(private val cfg: Config = Config()) {
         val prev = if (g != null) g.last else samples.lastOrNull()
         val prev2 = if (g != null) g.last2 else samples.getOrNull(samples.size - 2)
         val firstStep = g == null && samples.isEmpty()
-        tr.track(pyr)
+        source.track(tr, pyr)
+        tap?.onTracked(tr)
         val s = motion.removeCommonMotion(tr, t)?.let(joins::shifted)
         if (s == null && cfg.separateLost && firstStep) {
             // 고른 점을 처음부터 따라가지 못함(어둡거나 무늬가 약함). 움직임이 아니라 잴 수 없음
@@ -509,32 +547,21 @@ class BreathEstimator(private val cfg: Config = Config()) {
 
     /** 지금 영상을 새 기준으로 삼고 특징점을 다시 고른다. 모아 둔 신호는 버린다. */
 
-    private fun refresh(pyr: Pyramid, t: Double, why: String? = null) {
+    private fun refresh(pyr: Pyramid?, t: Double, why: String? = null) {
         // bad_reference는 구간이 찼어도 센다(진단)
         if (why != null && (why == "bad_reference" || samples.isEmpty() || span(t) < cfg.minWindowS)) lastRestart = why
         afterBadRef = why == "bad_reference"
         badRefRepeat = false
-        val r = cfg.roi
-        val area = if (r == null) PxRect(0, 0, w, h)
-        else PxRect((r[0] * w).toInt(), (r[1] * h).toInt(), ((r[0] + r[2]) * w).toInt(), ((r[1] + r[3]) * h).toInt())
-        val meas = Corners.detect(pyr.levels[0], area, cfg.maxPoints)
-        // 측정 영역이 있으면 영역 둘레(사방으로 영역 크기만큼)의 점도 기준으로 따라간다. 영역이 가슴에 꼭 맞아도 둘레의 침구로 흔들림을 구한다
-        val ring = if (r == null) emptyList() else {
-            val ra = PxRect(max(0, 2 * area.left - area.right), max(0, 2 * area.top - area.bottom), min(w, 2 * area.right - area.left), min(h, 2 * area.bottom - area.top))
-            val all = (ra.right - ra.left).toDouble() * (ra.bottom - ra.top)
-            val inner = (area.right - area.left).toDouble() * (area.bottom - area.top)
-            if (all - inner < 1) emptyList()
-            else Corners.detect(pyr.levels[0], ra, (RING_POINTS * all / (all - inner)).roundToInt().coerceAtMost(4 * RING_POINTS))
-                .filter { it.x < area.left || it.x >= area.right || it.y < area.top || it.y >= area.bottom }
-        }
-        tracker = FlowTracker(pyr, meas + ring)
+        val (tr, nm) = source.pick(pyr, t)
+        tracker = tr
         joins.clearJoin()
         motion.clearMovers()
-        nMeas = meas.size
+        nMeas = nm
         refT = t
         samples.clear()
         eval.streak = 0
         nextEvalT = 0.0
+        tap?.onRefresh(t, tr, nm)
     }
 
 
@@ -543,7 +570,7 @@ class BreathEstimator(private val cfg: Config = Config()) {
         Result(ts, State.WARMUP, reason = "collecting",
             warmupLeftS = max(JOIN_POST_S - (t - joins.joinPostT), cfg.minWindowS - span(t)).coerceIn(0.0, cfg.minWindowS))
 
-    private fun okMeas(tr: FlowTracker) = tr.okCount(nMeas)
+    private fun okMeas(tr: PointTrack) = tr.okCount(nMeas)
     private fun span(t: Double) = win.span(t)
     private fun trim(t: Double) = win.trim(t)
     private fun lowShare(t: Double, span: Double) = win.lowShare(t, span)

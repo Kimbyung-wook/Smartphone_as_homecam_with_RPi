@@ -486,7 +486,7 @@ private object RefSafety {
     /** 판정에 닿는 코드와 호흡 시험 파일들의 지문 */
     private val print: String by lazy {
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        val core = listOf("BreathEstimator", "BreathSamples", "BreathMotion", "BreathJoin", "BreathEvaluate", "BreathSignal", "OpticalFlow")
+        val core = listOf("BreathEstimator", "BreathSamples", "BreathMotion", "BreathJoin", "BreathEvaluate", "BreathSignal", "BreathTap", "OpticalFlow")
             .map { "src/main/java/com/homecam/cam/core/$it.kt" }
         val tests = listOf("BreathScenes", "BreathTest", "BreathSafetyTest", "BreathMotionTest", "BreathJoinTest").map { "src/test/java/com/homecam/cam/$it.kt" }
         for (p in core + tests)

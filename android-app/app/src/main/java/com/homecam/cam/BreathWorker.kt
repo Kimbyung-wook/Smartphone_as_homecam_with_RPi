@@ -10,7 +10,9 @@ import com.homecam.cam.core.BreathEstimator
 import com.homecam.cam.core.BreathDiag
 import com.homecam.cam.core.BreathLoad
 import com.homecam.cam.core.BreathReport
+import com.homecam.cam.core.BreathRecorder
 import com.homecam.cam.core.BreathTune
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import kotlin.math.abs
@@ -26,6 +28,8 @@ class BreathWorker(
     private val publish: (JSONObject) -> Unit,
     /** 저화질·고화질 실시간 스트림의 tfdt 0에 해당하는 pts(µs). 아직 없으면 null */
     private val mediaOrigin: () -> Pair<Long?, Long?> = { null to null },
+    /** 점 움직임 기록의 CONFIG에 더할 것(줌, 렌즈) */
+    private val recContext: () -> JSONObject = { JSONObject() },
 ) {
     private class Frame(var data: ByteArray, var w: Int, var h: Int, var rowStride: Int, var pixelStride: Int, var tsNs: Long, var wallOffsetMs: Long)
 
@@ -43,6 +47,11 @@ class BreathWorker(
         private set
     val load = BreathLoad()
     val diag = BreathDiag()
+    /** 프레임이 두 장 넘게 밀려 있는지(점 움직임 기록이 면 평균 움직임을 건너뛰는 기준) */
+    fun behind(): Boolean = free.size < POOL - 2
+
+    /** 점 움직임 기록(BRR-05). 기록 중일 때만 추정기에 고리를 끼운다 */
+    @Volatile var recorder: BreathRecorder? = null
     /** 기존 움직임 감지가 마지막으로 움직임이라고 본 프레임의 카메라 시각(ns). 없으면 MIN_VALUE */
     @Volatile private var detectorMotionNs = Long.MIN_VALUE
 
@@ -161,6 +170,7 @@ class BreathWorker(
                 resetWhy = null
                 Log.i(TAG, "breath reset ($why)")
             }
+            recorder?.bind(est) { recConfig(s, tn) }
             // 감지 판정은 프레임을 넘긴 뒤 나오므로, 판정한 프레임부터 0.2초 안의 프레임에 반영한다
             val dm = detectorMotionNs
             val ext = dm != Long.MIN_VALUE && f.tsNs >= dm - DETECTOR_LEAD_NS && f.tsNs - dm < DETECTOR_HOLD_NS
@@ -197,6 +207,14 @@ class BreathWorker(
             if (s.live) s.guard.update(load.last, s.estPoints)
             free.offer(f)
         }
+    }
+
+    /** 기록의 CONFIG: 시험 값, 측정 영역, 점 상한, 실제 쓰는 값 전체, 줌·렌즈 */
+    private fun recConfig(s: Session, tn: Map<String, Double>?): JSONObject = recContext().apply {
+        put("tune", tn?.let { m -> JSONObject().apply { for ((k, v) in m) put(k, v) } } ?: JSONObject.NULL)
+        put("roi", s.estRoi?.let { r -> JSONArray().apply { r.forEach { put(it) } } } ?: JSONObject.NULL)
+        put("points_cap", s.guard.cap ?: JSONObject.NULL)
+        put("config", BreathTune.effective(tn))
     }
 
     /** IFC-05 상태(관리자용) */

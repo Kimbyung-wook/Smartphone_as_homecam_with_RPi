@@ -77,7 +77,7 @@ internal class Evaluator(private val cfg: Config, private val geo: BreathGeom, p
 
     // ---- 주기 판정 ----
 
-    fun evaluate(tr: FlowTracker, ts: Long): Result {
+    fun evaluate(tr: PointTrack, ts: Long): Result {
         val t0 = samples.first().t
         val n = ((samples.last().t - t0) * RATE).toInt() + 1
         val spec = Spectrum(n, first)
@@ -308,7 +308,7 @@ internal class Evaluator(private val cfg: Config, private val geo: BreathGeom, p
      *   화면 끝이나 둘레 기준 점 너머(점이 없는 곳)에 닿으면 둘러싸이지 않은 것이다
      * - 덩어리가 화면 가장자리([EDGE_PX] 안)에 닿아도 둘러싸이지 않은 것이다
      */
-    private fun component(tr: FlowTracker, group: List<Int>, ax: Array<FloatArray?>, ay: Array<FloatArray?>, spec: Spectrum, f: Double, thr: Double): List<Int>? {
+    private fun component(tr: PointTrack, group: List<Int>, ax: Array<FloatArray?>, ay: Array<FloatArray?>, spec: Spectrum, f: Double, thr: Double): List<Int>? {
         val valid = ax.indices.filter { ax[it] != null }
         val moving = valid.filter { hypot(spec.amplitude(ax[it]!!, f), spec.amplitude(ay[it]!!, f)) > thr }.toHashSet()
         val rch = reach(cfg, w, h)
@@ -335,7 +335,7 @@ internal class Evaluator(private val cfg: Config, private val geo: BreathGeom, p
     }
 
     /** 주기가 비슷하고 서로 가까운 점끼리 묶어 가장 점수가 큰 무리를 고른다. */
-    private fun largestGroup(tr: FlowTracker, hz: DoubleArray, score: DoubleArray): List<Int> {
+    private fun largestGroup(tr: PointTrack, hz: DoubleArray, score: DoubleArray): List<Int> {
         val cand = score.indices.filter { score[it] >= MIN_POINT_RATIO }
         val reach = reach(cfg, w, h)
         val left = cand.toHashSet()

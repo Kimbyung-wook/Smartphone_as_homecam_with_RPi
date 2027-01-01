@@ -1,5 +1,6 @@
 package com.homecam.cam.http
 
+import com.homecam.cam.core.BreathRecorder
 import com.homecam.cam.core.BreathTune
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.ConfigException
@@ -48,6 +49,10 @@ interface CamBackend {
     fun updateApkFile(): File
     /** 크기·해시를 확인한 APK의 설치를 시작한다(응답을 보낸 뒤 비동기로). */
     fun installUpdate(apk: File)
+    /** 점 움직임 기록(IFC-13). null이면 `/breath/rec*`는 404 */
+    val breathRecorder: BreathRecorder? get() = null
+    /** 호흡 분석이 켜져 있는지(기록 시작 조건) */
+    fun breathOn(): Boolean = false
 }
 
 interface LiveSource {
@@ -150,6 +155,40 @@ class CamApi(
                 Response.json(200, JSONObject().put("state", r).toString())
             }
             p == "/update/apk" -> only(req, "PUT") { putApk(req) }
+            p == "/breath/rec" || p.startsWith("/breath/rec/") -> breathRec(req, p)
+            else -> Response.error(404, "not_found")
+        }
+    }
+
+    /** IFC-13 점 움직임 기록. 본문은 정해진 키만 읽는다 */
+    private fun breathRec(req: Request, p: String): Response {
+        val rec = backend.breathRecorder ?: return Response.error(404, "not_found")
+        fun reply(r: BreathRecorder.Reply) = Response.json(r.status, r.body)
+        fun body(): JSONObject = req.bodyText().let { if (it.isBlank()) JSONObject() else JSONObject(it) }
+        return when (p) {
+            "/breath/rec/start" -> only(req, "POST") {
+                val m = body().opt("max_s")
+                val max = when {
+                    m == null || m == JSONObject.NULL -> null
+                    m is Int -> m
+                    m is Long && m in Int.MIN_VALUE..Int.MAX_VALUE -> m.toInt()
+                    else -> return Response.error(400, "bad_max_s")
+                }
+                reply(rec.start(max, backend.breathOn()))
+            }
+            "/breath/rec/stop" -> only(req, "POST") { reply(rec.stop()) }
+            "/breath/rec/mark" -> only(req, "POST") {
+                val j = body()
+                reply(rec.mark(j.opt("kind") as? String, j.opt("n")))
+            }
+            "/breath/rec/status" -> only(req, "GET") { reply(rec.status()) }
+            "/breath/rec/file" -> only(req, "GET") {
+                val (err, snap) = rec.file()
+                if (err != null) return reply(err)
+                snap!!
+                Response.Sized("application/octet-stream", snap.length, mapOf("X-Rec-Id" to snap.id)) { out -> snap.writeTo(out) }
+            }
+            "/breath/rec" -> only(req, "DELETE") { reply(rec.delete(req.query["id"])) }
             else -> Response.error(404, "not_found")
         }
     }

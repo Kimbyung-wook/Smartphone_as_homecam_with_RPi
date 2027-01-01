@@ -21,7 +21,7 @@ internal class BreathGeom {
 }
 
 /** 측정 점(앞쪽 [n]개) 가운데 지금 따라간 점 수 */
-internal fun FlowTracker.okCount(n: Int) = (0 until n).count { ok[it] }
+internal fun PointTrack.okCount(n: Int) = (0 until n).count { ok[it] }
 
 /** 점끼리 이어졌다고 볼 거리(px). 측정 영역의 점 밀도에 맞춘다 */
 internal fun reach(cfg: Config, w: Int, h: Int): Float {
@@ -50,7 +50,7 @@ internal class MotionCheck(private val cfg: Config, private val geo: BreathGeom)
      * 점 대부분이 함께 한 이동·회전·확대를 구해 뺀다. 따로 움직이는 점은 가중치를 낮춘다(IRLS).
      * 가슴이 화면 대부분을 차지하면 호흡까지 빠지지만, 그때는 신호가 사라져 측정 불가가 된다.
      */
-    fun removeCommonMotion(tr: FlowTracker, t: Double): Sample? {
+    fun removeCommonMotion(tr: PointTrack, t: Double): Sample? {
         val idx = tr.ok.indices.filter { tr.ok[it] }
         if (okMeas(tr) < MIN_POINTS) return null
         var tx = median(idx.map { tr.dx[it] })
@@ -106,7 +106,7 @@ internal class MotionCheck(private val cfg: Config, private val geo: BreathGeom)
         return Sample(t, rx, ry, tx, ty, fit.toFloat() / idx.size)
     }
 
-    private fun okMeas(tr: FlowTracker) = tr.okCount(nMeas)
+    private fun okMeas(tr: PointTrack) = tr.okCount(nMeas)
 
     /** 마지막으로 흔들림을 본 시각(초) */
     var lastShakeT = Double.NEGATIVE_INFINITY
@@ -118,7 +118,7 @@ internal class MotionCheck(private val cfg: Config, private val geo: BreathGeom)
     fun explainedByShake(s: Sample) = s.ref >= cfg.refMinShare && s.t - lastShakeT < SHAKE_HOLD_S
 
     /** 뒤척임·큰 흔들림이면 그 까닭(common, lost, moved), 아니면 null. 판정 재료는 [stat]에 남긴다 */
-    fun moved(s: Sample, prev: Sample?, prev2: Sample?, wasOk: BooleanArray, tr: FlowTracker, firstStep: Boolean): String? {
+    fun moved(s: Sample, prev: Sample?, prev2: Sample?, wasOk: BooleanArray, tr: PointTrack, firstStep: Boolean): String? {
         var mv = 0
         var lost = 0
         val mover = ArrayList<Int>()

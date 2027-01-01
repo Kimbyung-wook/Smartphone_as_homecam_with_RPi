@@ -49,7 +49,7 @@ internal class JoinControl(private val cfg: Config, private val geo: BreathGeom,
     private val samples = win.samples
     private val gaps = win.gaps
     private fun span(t: Double) = win.span(t)
-    private fun okMeas(tr: FlowTracker) = tr.okCount(nMeas)
+    private fun okMeas(tr: PointTrack) = tr.okCount(nMeas)
 
     var gap: Gap? = null
     /** 이은 뒤 점마다 빼는 자리 차이(px, 점 번호 순 x·y). 점을 다시 고르면 버린다 */
@@ -108,7 +108,7 @@ internal class JoinControl(private val cfg: Config, private val geo: BreathGeom,
      * 움직임이 그치고 [Config.calmS]가 지났을 때 앞 표본에 이을지 본다. 이으면 "joined", 아니면 그 까닭.
      * 같은 기준 영상에서 같은 점을 다시 찾았고(따라가는 점), 공통 흔들림과 맞으며(기준), 점이 움직이기 전 자리로 돌아왔어야 한다(자리)
      */
-    fun join(tr: FlowTracker, g: Gap, post: List<Sample> = g.post): String {
+    fun join(tr: PointTrack, g: Gap, post: List<Sample> = g.post): String {
         if (okMeas(tr) < g.tracked * JOIN_TRACKED) return "tracked"
         if (post.size < JOIN_MIN_POST) return "tracked"
         if (post.count { it.ref < cfg.refMinShare } > post.size * REF_LOW_LIMIT) return "reference"

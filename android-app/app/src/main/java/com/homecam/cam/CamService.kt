@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import com.homecam.cam.call.CallManager
+import com.homecam.cam.core.BreathRecorder
 import com.homecam.cam.core.BreathTune
 import com.homecam.cam.core.CamConfig
 import com.homecam.cam.core.EventTracker
@@ -99,7 +100,14 @@ class CamService : Service(), CamBackend {
     private val breath = BreathWorker(
         publish = { j -> events.publish(Broadcast.sse("breath", j.toString())) },
         mediaOrigin = { lqHub?.originPtsUs to hqHub?.originPtsUs },
+        recContext = { JSONObject().put("zoom", cfg.zoom).put("lens_id", lensChoice?.lens?.id ?: JSONObject.NULL) },
     )
+    /** 점 움직임 기록(BRR-05). 메모리에만 두고, 앱을 다시 시작하면 사라진다 */
+    private val breathRec = BreathRecorder(
+        clockNs = SystemClock::elapsedRealtimeNanos,
+        later = { ms, f -> if (::workHandler.isInitialized) workHandler.postDelayed(f, ms) },
+        header = { JSONObject().put("app_version", BuildConfig.VERSION_NAME).put("version_code", BuildConfig.VERSION_CODE) },
+    ).also { breath.recorder = it; it.busy = breath::behind }
 
     private lateinit var worker: HandlerThread
     private lateinit var workHandler: Handler
@@ -644,6 +652,10 @@ class CamService : Service(), CamBackend {
     // ---- 앱 업데이트(IFC-12) ----
 
     override val update: UpdateState get() = UpdateManager.state
+
+    override val breathRecorder: BreathRecorder get() = breathRec
+
+    override fun breathOn(): Boolean = breath.enabled
 
     override fun updateApkFile(): File = UpdateManager.apkFile(this)
 

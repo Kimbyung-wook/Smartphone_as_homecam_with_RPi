@@ -82,6 +82,7 @@ flowchart LR
 | IFV-01 | `POST /call/hangup` | 통화 종료 |
 | IFC-12 | `PUT /update/offer` | 앱 새 버전 제안 |
 | IFC-12 | `PUT /update/apk` | 앱 APK 보내기(사람이 공기계에서 승인한 뒤만) |
+| IFC-13 | `POST /breath/rec/start`·`stop`·`mark`, `GET /breath/rec/status`·`file`, `DELETE /breath/rec` | 점 움직임 기록(시험 도구, 관리자만) |
 
 ### IFC-01 실시간: `GET /live?q=lq|hq`
 - fMP4(H.264 + AAC-LC 48kHz 모노), `Transfer-Encoding: chunked`
@@ -755,6 +756,48 @@ sequenceDiagram
 - 권한: 공기계에서 이 앱의 "출처를 알 수 없는 앱 설치"를 한 번 허용해야 한다. 허용 전이면 앱이 확인 창에서 안내하고 설정 화면을 연다.
 - 서명 키는 바꾸지 않는다(OPS-09). APK와 버전 정보 JSON은 `gradlew :app:otaPackage`로 만든다(`app/build/ota/homecam-<버전>.apk`, `.json`). JSON 내용이 `/update/offer` 본문과 같다.
 
+### IFC-13 점 움직임 기록: `/breath/rec*`
+
+- 호흡 측정 설정을 PC에서 견주려고 점 움직임을 숫자로 한 번(최대 10분) 기록한다. 참고용 시험 도구이며 의료기기가 아니다
+- 지키는 것
+  - 영상·사진·소리·화면 조각·밝기 무늬는 넣지 않는다. 호흡수·신뢰도·파형도 넣지 않는다
+  - 공기계 메모리에만 둔다. 파일·로그·SSE·`/status`에 내용을 두지 않는다
+  - 기본은 꺼짐. RPi는 관리자 요청만 중계하고, 디스크에 쓰지 않고 흘려보낸다
+- 인증: 다른 요청과 같은 `X-Cam-Token`
+
+| 요청 | 본문 | 응답 |
+|---|---|---|
+| `POST /breath/rec/start` | `{"max_s": 60~600}`(없으면 600) | 200 `{"id","max_s"}` / 400 `bad_max_s` / 409 `busy`(기록 중)·`breath_off`(호흡 분석 꺼짐) |
+| `POST /breath/rec/stop` | 없음 | 200 상태(아래) |
+| `POST /breath/rec/mark` | `{"kind":"count_start"}`, `{"kind":"count_end"}`, `{"kind":"count","n":0~300}`, `{"kind":"count_cancel"}` | 200 `{"t_ns"}` / 400 `bad_mark` / 409 `not_recording`·`no_count` |
+| `GET /breath/rec/status` | 없음 | 200 상태 |
+| `GET /breath/rec/file` | 없음 | 200 `application/octet-stream`, `Content-Length`, `X-Rec-Id`, `Cache-Control: no-store` / 404 `none` / 409 `recording` |
+| `DELETE /breath/rec?id=<id>` | 없음(`id` 선택) | 200 / 404 `none` / 409 `other_id` |
+
+- 상태: `{"state":"idle|recording|ready","id","elapsed_s","max_s","steps","bytes","stop_reason","expires_in_s","config_changed","grid_steps","grid_skipped","grid_lags","marks":[{"kind","t_ns"}]}`
+  - `stop_reason`: `stop`(멈춤 요청), `max`(최대 시간), `full`(크기 상한 40MB), `error`(기록 쪽 오류. 측정은 이어 감. 메모리가 모자랐으면 기록을 버려 `state`가 `idle`)
+  - `marks`에는 센 횟수(`n`)를 넣지 않는다
+  - `config_changed`: 기록 중에 호흡 설정이 바뀜(설정별 견주기가 흐려짐)
+  - `grid_steps`·`grid_skipped`: 면 평균 움직임을 적은 묶음 수, 분석이 밀려 건너뛴 묶음 수
+  - `grid_lags`: 적는 비교 간격(묶음 수, 묶음 하나 0.1초). `[1,2]`, 상한을 넘을 것 같으면 `[2]`
+- 시작하면 지금 측정을 처음부터 다시 잰다(기록이 깨끗한 상태에서 시작하게)
+- 지우는 때
+  - 내려받아도 저절로 지우지 않는다. 사용자가 PC에 저장됐는지 확인한 뒤 RPi 화면에서 누르면 RPi가 `DELETE /breath/rec?id=<id>`를 보낸다. `id`가 지금 기록과 다르면 409로 지우지 않는다
+  - 멈춘 뒤 30분. 내려받는 도중에 만료되면 보내던 것은 끝까지 보낸다
+  - `id` 없는 DELETE, 새 기록 시작, 앱 다시 시작
+- 세기 표시 규칙(`mark`)
+  - `count_start`: 기록 중에만. 열린 세기가 있으면 그 구간을 취소로 닫고 새로 연다
+  - `count_end`·`count_cancel`: 열린 세기가 있을 때만. 멈춘 뒤(멈춤 요청·최대 시간·상한·오류)에도 받는다. 멈춘 뒤 끝낸 구간은 기록 범위를 벗어나므로 PC 재생 표에서 쓰지 않는다
+  - `count`: `count_end`로 닫혀 아직 횟수가 없는 마지막 구간에 붙는다. 멈춘 뒤에도 받는다
+  - 시각 `t_ns`는 공기계가 받은 때를 카메라 시각으로 옮긴 값이다
+- 파일(`.hcbr`, 형식 버전 1): little-endian. 머리 `HCBR`, 버전 u16, 길이 붙은 JSON(`format`, `v`, `app_version`, `version_code`, `calc_spec`, `timebase`). 그 뒤 레코드(종류 u8, 길이 u32, 내용)
+  - 1 설정(JSON: `tune`, `roi`, `points_cap`, `config`, `zoom`, `lens_id`), 2 점 고르기(점 위치, 측정 점 수. 앞쪽이 측정 점, 나머지가 둘레 점), 3 0.1초 묶음(점별 이동·ok, 평균 밝기, 기기 상태·까닭 코드), 4 다시 잼, 5 세기 표시, 6 끝(결과 전체의 SHA-256 하나), 7 까닭 코드표, 8 면 평균 움직임
+  - 점별 이동은 공통 흔들림을 빼기 전, 점을 고른 때부터의 누적 이동이다
+  - 면 평균 움직임: 화면 전체를 16×12칸으로 나눠 칸마다 0.1초·0.2초 간격의 이동(dx, dy)만 적는다. 기울기가 너무 약해 풀 수 없는 칸은 표시값으로 둔다. 영상·밝기 무늬·기울기 세기는 적지 않는다(세기만으로도 옷과 침구의 무늬 차이로 몸의 윤곽이 보여서). 판정에는 쓰지 않고 PC 견주기에만 쓴다
+  - 면 평균 움직임은 기록 중에만 계산한다. 프레임이 두 장 넘게 밀리면 그 묶음은 건너뛰고(점 쪽은 그대로) 건너뛴 표시만 적는다
+  - 내용의 자세한 배치는 `core/BreathRecord.kt`의 `BreathRecFormat`에 적는다
+- 크기(10분): 점 약 15MB(영역 없음)~22MB(영역 있음, 기본 점 450개), 면 평균 약 9MB(두 간격). 점을 늘려 40MB를 넘을 것 같으면 0.2초 간격만 남긴다(약 5MB). 상한 40MB
+
 ## 4. 연결이 끊기고 다시 붙는 흐름
 
 ```mermaid
@@ -780,6 +823,7 @@ sequenceDiagram
 ## 5. 변경 이력
 | 날짜 | 내용 |
 |---|---|
+| 2027-01-01 | IFC-13 점 움직임 기록 추가(PM 확정, RPi 담당과 맞춤): `/breath/rec/start`·`stop`·`mark`·`status`·`file`, `DELETE /breath/rec?id=`. 면 평균 움직임(레코드 8, 상태 `grid_*`) 포함(사용자 동의, PM 전달) |
 | 2026-12-04 | 공기계 제안안에 RPi 요청 반영(감지 `event_id`, 실시간 조각 0.5초 이하, 설정 `version`). 두 담당 합의. RPi 첫 초안(`rpi-server/IFC-draft.md`)을 이 파일로 대체 |
 | 2026-12-04 | PM 결정 반영: 실시간 fMP4 + MSE 확정, 통화 시그널링 RPi 전달·미디어 직접 연결 |
 | 2026-12-04 | 통화 허용 정리: 진행 중 통화는 항상 유지, 1분 허용은 RPi가 관리 |
@@ -851,3 +895,4 @@ sequenceDiagram
 | 호흡수 추정(시험판, 요구사항 번호는 문서에서 정함) | IFC-07 `breath_*`, IFC-02 `breath`, IFC-05 `breath_*`·`stream_fov` |
 | 보안(토큰, 공기계 주소, HTTPS) | IFC-09, IFC-10, IFV-01 제약 |
 | CFG-06(앱 업데이트, 사람 승인) | IFC-12, IFC-05 `update_*` |
+| 호흡 설정 견주기(점 움직임 기록, 요구사항 번호는 문서에서 정함) | IFC-13 |

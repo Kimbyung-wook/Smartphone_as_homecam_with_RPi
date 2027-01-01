@@ -148,11 +148,11 @@ object Corners {
  * 기준 영상 하나에서 뽑은 점들을 다음 영상들에서 따라간다.
  * 항상 기준 영상과 비교하므로 프레임 사이 오차가 쌓이지 않는다. 밝기의 이득·오프셋 변화(자동 노출)는 창마다 맞춘다.
  */
-class FlowTracker(ref: Pyramid, val points: List<Feature>) {
+class FlowTracker(ref: Pyramid, override val points: List<Feature>) : PointTrack {
     /** 기준 위치에서 움직인 거리(px)와 추적 성공 여부. [track]이 채운다. */
-    val dx = FloatArray(points.size)
-    val dy = FloatArray(points.size)
-    val ok = BooleanArray(points.size) { true }
+    override val dx = FloatArray(points.size)
+    override val dy = FloatArray(points.size)
+    override val ok = BooleanArray(points.size) { true }
 
     private class Patch(val x: Float, val y: Float, val t: FloatArray, val gx: FloatArray, val gy: FloatArray,
         val std: Float, val ixx: Float, val ixy: Float, val iyy: Float)
